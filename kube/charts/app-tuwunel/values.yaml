@@ -80,6 +80,8 @@ resources:
                         # the subdirectory of the volume, the root has a `lost+found` directory
                         TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
                         TUWUNEL_ALLOW_FEDERATION: "false"
+                        # the default minimum (3 hours) outlives the addresses cilium allows for `toFQDNs`: the cached address is then blocked
+                        TUWUNEL_DNS_MIN_TTL: "10"
                         TUWUNEL_LOGIN_WITH_PASSWORD: "false" # the registration is disabled by default
                         TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: "" # the default is an emoji
                         # the client well-known (the address of the server for the clients) also enables the built in OIDC server
