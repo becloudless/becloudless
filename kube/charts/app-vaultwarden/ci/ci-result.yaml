@@ -1,0 +1,495 @@
+---
+# Source: app-vaultwarden/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vaultwarden
+  namespace: default
+spec:
+  egress:
+  - toFQDNs:
+    - matchName: authelia.test.com
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEntities:
+    - ingress
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: vaultwarden-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: vaultwarden
+      app.kubernetes.io/instance: vaultwarden
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+---
+# Source: app-vaultwarden/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vaultwarden
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vaultwarden-pre
+  - name: vaultwarden-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vaultwarden:
+        deployments:
+          vaultwarden:
+            labels:
+              app.kubernetes.io/component: vaultwarden
+              app.kubernetes.io/instance: vaultwarden
+            name: vaultwarden
+            namespace: default
+        persistentVolumeClaims:
+          vaultwarden-data:
+            name: vaultwarden-data
+            namespace: default
+        services:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+      vaultwarden-integration:
+        certManagerCertificates:
+          vaultwarden-gateway:
+            name: vaultwarden-gateway
+            namespace: default
+            secretName: tls-vaultwarden-gateway
+        httpRoutes:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+        listenerSets:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+      vaultwarden-pre:
+        externalSecrets:
+          vaultwarden-oidc:
+            name: vaultwarden-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      deployments:
+        vaultwarden:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                vaultwarden:
+                  env:
+                    DATABASE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: vaultwarden-postgresql-app
+                    DATABASE_URL: postgresql://app:$(DATABASE_PASSWORD)@vaultwarden-postgresql-rw:5432/app?sslmode=require
+                    DISABLE_ICON_DOWNLOAD: "true"
+                    DOMAIN: https://vaultwarden.test.com
+                    PASSWORD_HINTS_ALLOWED: "false"
+                    ROCKET_PORT: "8080"
+                    SIGNUPS_ALLOWED: "false"
+                    SSO_AUTH_ONLY_NOT_SESSION: "true"
+                    SSO_AUTHORITY: https://authelia.test.com
+                    SSO_CLIENT_ID:
+                      secretKeyRef:
+                        key: client-id
+                        name: ref:vaultwarden-oidc
+                    SSO_CLIENT_SECRET:
+                      secretKeyRef:
+                        key: secret
+                        name: ref:vaultwarden-oidc
+                    SSO_ENABLED: "true"
+                    SSO_ONLY: "true"
+                  image: vaultwarden/server:1.37.5
+                  name: vaultwarden
+                  ports:
+                    http:
+                      containerPort: 8080
+                  probe:
+                    httpGet:
+                      path: /alive
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    data:
+                      mountPath: /data
+                      name: data
+              securityContext:
+                fsGroup: 1000
+              volumes:
+                data:
+                  name: data
+                  persistentVolumeClaim:
+                    claimName: ref:vaultwarden-data
+      persistentVolumeClaims:
+        vaultwarden-data:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-files
+      services:
+        vaultwarden:
+          ports:
+            http:
+              port: 8080
+---
+# Source: app-vaultwarden/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vaultwarden-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vaultwarden
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vaultwarden:
+        deployments:
+          vaultwarden:
+            labels:
+              app.kubernetes.io/component: vaultwarden
+              app.kubernetes.io/instance: vaultwarden
+            name: vaultwarden
+            namespace: default
+        persistentVolumeClaims:
+          vaultwarden-data:
+            name: vaultwarden-data
+            namespace: default
+        services:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+      vaultwarden-integration:
+        certManagerCertificates:
+          vaultwarden-gateway:
+            name: vaultwarden-gateway
+            namespace: default
+            secretName: tls-vaultwarden-gateway
+        httpRoutes:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+        listenerSets:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+      vaultwarden-pre:
+        externalSecrets:
+          vaultwarden-oidc:
+            name: vaultwarden-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      certManagerCertificates:
+        vaultwarden-gateway:
+          dnsNames:
+            vaultwarden: vaultwarden.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-vaultwarden-gateway
+      httpRoutes:
+        vaultwarden:
+          hostnames:
+            vaultwarden: vaultwarden.test.com
+          parentRefs:
+            vaultwarden:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: vaultwarden
+              sectionName: vaultwarden
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:vaultwarden
+                  port: 8080
+              timeouts:
+                request: 0s
+      listenerSets:
+        vaultwarden:
+          listeners:
+            vaultwarden:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: vaultwarden.test.com
+              name: vaultwarden
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:vaultwarden-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-vaultwarden/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vaultwarden-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      vaultwarden:
+        matchLabels:
+          app.kubernetes.io/component: vaultwarden
+          app.kubernetes.io/instance: vaultwarden
+    instances: 2
+---
+# Source: app-vaultwarden/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vaultwarden-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-external-secrets
+    namespace: external-secrets
+  - name: authelia-pre
+    namespace: authelia
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vaultwarden:
+        deployments:
+          vaultwarden:
+            labels:
+              app.kubernetes.io/component: vaultwarden
+              app.kubernetes.io/instance: vaultwarden
+            name: vaultwarden
+            namespace: default
+        persistentVolumeClaims:
+          vaultwarden-data:
+            name: vaultwarden-data
+            namespace: default
+        services:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+      vaultwarden-integration:
+        certManagerCertificates:
+          vaultwarden-gateway:
+            name: vaultwarden-gateway
+            namespace: default
+            secretName: tls-vaultwarden-gateway
+        httpRoutes:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+        listenerSets:
+          vaultwarden:
+            name: vaultwarden
+            namespace: default
+      vaultwarden-pre:
+        externalSecrets:
+          vaultwarden-oidc:
+            name: vaultwarden-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      externalSecrets:
+        vaultwarden-oidc:
+          data:
+            client-id:
+              remoteRef:
+                key: authelia-oidc-vaultwarden
+                property: client-id
+              secretKey: client-id
+            secret:
+              remoteRef:
+                key: authelia-oidc-vaultwarden
+                property: secret
+              secretKey: secret
+          refreshInterval: 1h
+          secretStoreRef: ref:authelia
+      secretStores:
+        authelia:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:authelia-reader
+              remoteNamespace: authelia
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+      serviceAccounts:
+        authelia-reader:
+          automountServiceAccountToken: false

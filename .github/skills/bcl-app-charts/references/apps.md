@@ -16,6 +16,10 @@ Seafile CE 13 (`seafile-mc`) + mariadb (own HelmRelease) + valkey. Runs as root 
 
 paperless-ngx + CloudNativePG (`sslmode=require` via `PAPERLESS_DB_OPTIONS`) + valkey. Rootless uid/gid 1000, fsGroup 1000, drop ALL. Probes need a `Host: localhost` header (`PAPERLESS_URL` sets `ALLOWED_HOSTS`); `/` returns 302 which is healthy.
 
+## vaultwarden
+
+vaultwarden + CloudNativePG (`sslmode=require` in `DATABASE_URL`, `DATABASE_PASSWORD` is named before it so `$(...)` expands). The image listens on 80 and runs as root: `ROCKET_PORT=8080`, uid/gid 1000, fsGroup 1000, drop ALL and a read-only rootfs work (only `/data` is written). `/alive` is the probe. No `ADMIN_TOKEN` (no `/admin`), `DISABLE_ICON_DOWNLOAD` (no egress to the websites). SSO: callback `/identity/connect/oidc-signin`, PKCE, `client_secret_basic`, `SSO_ONLY` + `SSO_AUTH_ONLY_NOT_SESSION` (no `offline_access`); the master password is still asked to unlock.
+
 ## tuwunel + element
 
 Tuwunel (Matrix, RocksDB, no postgres): all config through `TUWUNEL_<OPTION>` env (`__` for tables, IdP = `TUWUNEL_IDENTITY_PROVIDER__0__<FIELD>`); validate with `TUWUNEL_ERROR_ON_UNKNOWN_CONFIG_OPTS=true`. `server_name` is immutable, federation disabled. Element is vouched with `TUWUNEL_OIDC_REGISTRATION_ALLOWED_REDIRECT_HOSTS`. Element image: user nginx (101), `ELEMENT_WEB_PORT=8080`, read-only rootfs needs writable `/tmp` and `/etc/nginx/conf.d` (emptyDir), config at `/app/config.json`. Docker `--tmpfs` is root-owned: add `:uid=101,gid=101` when testing non-root.

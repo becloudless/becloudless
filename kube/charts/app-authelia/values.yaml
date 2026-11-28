@@ -564,6 +564,13 @@ oidcClients:
     redirectUris:
       - https://paperless.{{ .Values.app.domain }}/accounts/oidc/authelia/login/callback/
 
+  # vaultwarden: the account is created from the email and the preferred_username (the userinfo gives them, with `email_verified`).
+  # The server uses the authorization code flow with PKCE, and its sessions are its own (`SSO_AUTH_ONLY_NOT_SESSION`): no refresh token
+  vaultwarden:
+    pkce: true
+    redirectUris:
+      - https://vaultwarden.{{ .Values.app.domain }}/identity/connect/oidc-signin
+
   # tuwunel (Matrix homeserver): the user is created from the preferred_username, the claims are read in the id token. The callback of
   # tuwunel ends with the client id, and the answer can be a form post.
   tuwunel:
