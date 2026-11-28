@@ -98,8 +98,9 @@ resources:
                             name: ref:tuwunel-oidc
                             key: secret
                         TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: https://matrix.{{ .Values.app.domain }}/_matrix/client/unstable/login/sso/callback/$(OIDC_CLIENT_ID)
-                        # the user is the `preferred_username` of authelia: no random name when it is taken, the login fails
-                        TUWUNEL_IDENTITY_PROVIDER__0__UNIQUE_ID_FALLBACKS: "false"
+                        # the user is the `preferred_username` of authelia and nothing else (not the name of the email): when it is taken, the login fails
+                        TUWUNEL_IDENTITY_PROVIDER__0__USERID_CLAIMS: '["preferred_username"]'
+                        TUWUNEL_IDENTITY_PROVIDER__0__UNIQUE_ID_FALLBACKS: "false" # no random name either
                       probe:
                         httpGet:
                           path: /_matrix/client/versions
