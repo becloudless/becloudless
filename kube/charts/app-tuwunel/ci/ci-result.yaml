@@ -3,6 +3,45 @@
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
+  name: livekit
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: tuwunel
+        app.kubernetes.io/instance: tuwunel
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: livekit
+      app.kubernetes.io/instance: tuwunel
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/instance: edge
+        k8s:io.kubernetes.pod.namespace: edge
+    toPorts:
+    - ports:
+      - port: "7881"
+        protocol: TCP
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "7880"
+        protocol: TCP
+---
+# Source: app-tuwunel/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
   name: tuwunel
   namespace: default
 spec:
@@ -28,6 +67,14 @@ spec:
     - ingress
     - host
     - remote-node
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: livekit
+        app.kubernetes.io/instance: tuwunel
     toPorts:
     - ports:
       - port: "8008"
@@ -74,7 +121,17 @@ spec:
   values:
     refs:
       tuwunel:
+        configMaps:
+          livekit-config:
+            name: livekit-config
+            namespace: default
         deployments:
+          livekit:
+            labels:
+              app.kubernetes.io/component: livekit
+              app.kubernetes.io/instance: tuwunel
+            name: livekit
+            namespace: default
           tuwunel:
             labels:
               app.kubernetes.io/component: tuwunel
@@ -86,16 +143,26 @@ spec:
             name: tuwunel-data
             namespace: default
         services:
+          livekit:
+            name: livekit
+            namespace: default
           tuwunel:
             name: tuwunel
             namespace: default
       tuwunel-integration:
         certManagerCertificates:
+          livekit-gateway:
+            name: livekit-gateway
+            namespace: default
+            secretName: tls-livekit-gateway
           tuwunel-gateway:
             name: tuwunel-gateway
             namespace: default
             secretName: tls-tuwunel-gateway
         httpRoutes:
+          livekit:
+            name: livekit
+            namespace: default
           tuwunel:
             name: tuwunel
             namespace: default
@@ -116,8 +183,66 @@ spec:
           authelia-reader:
             name: authelia-reader
             namespace: default
+        stringSecrets:
+          tuwunel-livekit:
+            name: tuwunel-livekit
+            namespace: default
     resources:
+      configMaps:
+        livekit-config:
+          data:
+            livekit.yaml: |-
+              port: 7880
+              rtc:
+                tcp_port: 7881 # the media of the clients, ICE over TCP (the edge nodes only forward TCP)
+                use_external_ip: false
+                node_ip: 203.0.113.10
+              webhook:
+                api_key: matrix
+                urls:
+                  - http://tuwunel:8008/_tuwunel/livekit/webhook
       deployments:
+        livekit:
+          replicas: 1
+          template:
+            spec:
+              containers:
+                livekit:
+                  args:
+                  - --config
+                  - /etc/livekit/livekit.yaml
+                  env:
+                    API_SECRET:
+                      secretKeyRef:
+                        key: api-secret
+                        name: ref:tuwunel-livekit
+                    LIVEKIT_KEYS: 'matrix: $(API_SECRET)'
+                  image: livekit/livekit-server:v1.13.11
+                  name: livekit
+                  ports:
+                    http:
+                      containerPort: 7880
+                    rtc-tcp:
+                      containerPort: 7881
+                  probe:
+                    httpGet:
+                      path: /
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /etc/livekit
+                      name: config
+                      readOnly: true
+              volumes:
+                config:
+                  configMap:
+                    name: ref:livekit-config
+                  name: config
         tuwunel:
           replicas: 1
           strategy:
@@ -146,13 +271,20 @@ spec:
                     TUWUNEL_IDENTITY_PROVIDER__0__NAME: Authelia
                     TUWUNEL_IDENTITY_PROVIDER__0__UNIQUE_ID_FALLBACKS: "false"
                     TUWUNEL_IDENTITY_PROVIDER__0__USERID_CLAIMS: '["preferred_username"]'
+                    TUWUNEL_LIVEKIT__API_KEY: matrix
+                    TUWUNEL_LIVEKIT__API_SECRET:
+                      secretKeyRef:
+                        key: api-secret
+                        name: ref:tuwunel-livekit
+                    TUWUNEL_LIVEKIT__URL: wss://matrix-rtc.test.com
                     TUWUNEL_LOGIN_WITH_PASSWORD: "false"
                     TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: ""
                     TUWUNEL_OIDC_REGISTRATION_ALLOWED_REDIRECT_HOSTS: '["element.test.com",
                       "io.element.android"]'
                     TUWUNEL_SERVER_NAME: matrix.test.com
                     TUWUNEL_WELL_KNOWN__CLIENT: https://matrix.test.com
-                  image: ghcr.io/matrix-construct/tuwunel:v1.9.4
+                    TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS: '[{type="livekit", url="wss://matrix-rtc.test.com"}]'
+                  image: ghcr.io/matrix-construct/tuwunel:v2.1.0
                   name: tuwunel
                   ports:
                     http:
@@ -184,6 +316,12 @@ spec:
               storage: 10Gi
           storageClassName: longhorn-db
       services:
+        livekit:
+          ports:
+            http:
+              port: 7880
+            rtc-tcp:
+              port: 7881
         tuwunel:
           ports:
             http:
@@ -234,7 +372,17 @@ spec:
   values:
     refs:
       tuwunel:
+        configMaps:
+          livekit-config:
+            name: livekit-config
+            namespace: default
         deployments:
+          livekit:
+            labels:
+              app.kubernetes.io/component: livekit
+              app.kubernetes.io/instance: tuwunel
+            name: livekit
+            namespace: default
           tuwunel:
             labels:
               app.kubernetes.io/component: tuwunel
@@ -246,16 +394,26 @@ spec:
             name: tuwunel-data
             namespace: default
         services:
+          livekit:
+            name: livekit
+            namespace: default
           tuwunel:
             name: tuwunel
             namespace: default
       tuwunel-integration:
         certManagerCertificates:
+          livekit-gateway:
+            name: livekit-gateway
+            namespace: default
+            secretName: tls-livekit-gateway
           tuwunel-gateway:
             name: tuwunel-gateway
             namespace: default
             secretName: tls-tuwunel-gateway
         httpRoutes:
+          livekit:
+            name: livekit
+            namespace: default
           tuwunel:
             name: tuwunel
             namespace: default
@@ -276,8 +434,19 @@ spec:
           authelia-reader:
             name: authelia-reader
             namespace: default
+        stringSecrets:
+          tuwunel-livekit:
+            name: tuwunel-livekit
+            namespace: default
     resources:
       certManagerCertificates:
+        livekit-gateway:
+          dnsNames:
+            livekit: matrix-rtc.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-livekit-gateway
         tuwunel-gateway:
           dnsNames:
             tuwunel: matrix.test.com
@@ -286,6 +455,23 @@ spec:
             name: letsencrypt-prod
           secretName: tls-tuwunel-gateway
       httpRoutes:
+        livekit:
+          hostnames:
+            livekit: matrix-rtc.test.com
+          parentRefs:
+            livekit:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: tuwunel
+              sectionName: livekit
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:livekit
+                  port: 7880
+              timeouts:
+                request: 0s
         tuwunel:
           hostnames:
             tuwunel: matrix.test.com
@@ -306,6 +492,19 @@ spec:
       listenerSets:
         tuwunel:
           listeners:
+            livekit:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: matrix-rtc.test.com
+              name: livekit
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:livekit-gateway
+                mode: Terminate
             tuwunel:
               allowedRoutes:
                 namespaces:
@@ -341,6 +540,8 @@ spec:
         name: bcl
         namespace: bcl
   dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
   - name: app-external-secrets
     namespace: external-secrets
   - name: authelia-pre
@@ -367,7 +568,17 @@ spec:
   values:
     refs:
       tuwunel:
+        configMaps:
+          livekit-config:
+            name: livekit-config
+            namespace: default
         deployments:
+          livekit:
+            labels:
+              app.kubernetes.io/component: livekit
+              app.kubernetes.io/instance: tuwunel
+            name: livekit
+            namespace: default
           tuwunel:
             labels:
               app.kubernetes.io/component: tuwunel
@@ -379,16 +590,26 @@ spec:
             name: tuwunel-data
             namespace: default
         services:
+          livekit:
+            name: livekit
+            namespace: default
           tuwunel:
             name: tuwunel
             namespace: default
       tuwunel-integration:
         certManagerCertificates:
+          livekit-gateway:
+            name: livekit-gateway
+            namespace: default
+            secretName: tls-livekit-gateway
           tuwunel-gateway:
             name: tuwunel-gateway
             namespace: default
             secretName: tls-tuwunel-gateway
         httpRoutes:
+          livekit:
+            name: livekit
+            namespace: default
           tuwunel:
             name: tuwunel
             namespace: default
@@ -408,6 +629,10 @@ spec:
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
+            namespace: default
+        stringSecrets:
+          tuwunel-livekit:
+            name: tuwunel-livekit
             namespace: default
     resources:
       externalSecrets:
@@ -441,3 +666,9 @@ spec:
       serviceAccounts:
         authelia-reader:
           automountServiceAccountToken: false
+      stringSecrets:
+        tuwunel-livekit:
+          fields:
+            api-secret:
+              encoding: hex
+              length: "32"

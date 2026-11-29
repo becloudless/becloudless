@@ -46,8 +46,10 @@ nodes: {}
 
 # The TCP services (not HTTP: the mail protocols) published by the edge nodes (`bcl.edge.upstream.tcpPorts`), by name: `port` is the public
 # port, `backend` the `host:port` of the server inside the cluster, which gets the PROXY header (v2) of the edge node with the address of the client.
-# This pod listens for the edge nodes on `tcpPortOffset` + `port`.
+# This pod listens for the edge nodes on `tcpPortOffset` + `port`. A server that does not read the PROXY header (a media server) sets
+# `proxyProtocol: false`: this pod then sends the plain stream (the server does not see the address of the client).
 #   smtp: {port: 25, backend: stalwart.stalwart.svc:25}
+#   media: {port: 7881, backend: livekit.tuwunel.svc:7881, proxyProtocol: false}
 tcp: {}
 tcpPortOffset: 10000
 
@@ -154,7 +156,7 @@ resources:
                     default_backend svc-{{ $name }}
 
                   backend svc-{{ $name }}
-                    server {{ $name }} {{ $svc.backend }} send-proxy-v2 resolvers cluster init-addr none
+                    server {{ $name }} {{ $svc.backend }}{{ if ne (toString $svc.proxyProtocol) "false" }} send-proxy-v2{{ end }} resolvers cluster init-addr none
                   {{- end }}
 
                   # The relay of the outgoing mails: one of the edge nodes, in turn (the connection leaves by the tunnel)

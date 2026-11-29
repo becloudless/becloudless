@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../app/schema/values.schema.json
+# yaml-language-server: $schema=./schema/values.schema.json
 
 # Tuwunel (https://github.com/matrix-construct/tuwunel): a Matrix homeserver (chat, in the Element client of `app-element`), written in
 # Rust, with its own embedded database (RocksDB), so there is no postgresql here.
@@ -15,6 +15,12 @@
 #    given by the environment (the `TUWUNEL_IDENTITY_PROVIDER__0__*` variables). The OIDC server built in tuwunel (next-gen
 #    authentication, needed by Element X) is enabled by the SSO and `well_known.client`, the web and mobile clients of Element are
 #    vouched with `oidc_registration_allowed_redirect_hosts`, the other clients get an approval page at their login.
+# Calls (the video calls of Element X, MatrixRTC): the media goes through a LiveKit server (`livekit`, in this namespace), and tuwunel
+#    issues the tokens to join a call itself (the native mode, from Element X 26.11.0: older clients can not call, they need lk-jwt-service).
+#    The signaling (WebSocket) is `matrix-rtc.<domain>` through the Gateway. The media is only TCP (ICE over TCP, port 7881): the edge nodes
+#    forward nothing else (see the `tcp` of `app-edge`, `proxyProtocol: false`), the calls work but are not as good as with UDP on a bad
+#    network. `livekit.nodeIp` is the public address the clients send the media to (the one of the edge node). LiveKit tells tuwunel who
+#    joins and leaves the calls with a webhook, the key is `matrix` and the secret is generated.
 
 resources:
 
@@ -25,6 +31,11 @@ resources:
         gateway:
           fromEntities: [ingress, host, remote-node]
           toPorts: [8008]
+        livekit: # the webhook: who joins and leaves the calls
+          fromEndpoints:
+            livekit:
+              matchLabels: {app.kubernetes.io/instance: tuwunel, app.kubernetes.io/component: livekit}
+          toPorts: [8008]
       egress:
         authelia: # the OIDC issuer is the public address of authelia
           toFQDNs:
@@ -34,7 +45,38 @@ resources:
           toEntities: [ingress]
           toPorts: [443]
 
+    livekit:
+      endpointSelector: ref:livekit
+      ingress:
+        gateway: # the signaling of the clients, and the requests of tuwunel (the public address is the gateway for the pods)
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [7880]
+        edge: # the media of the clients: the pod of `app-edge`, which gets it from the edge nodes
+          fromEndpoints:
+            edge:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
+          toPorts: [7881]
+      egress:
+        tuwunel: # the webhook
+          toEndpoints:
+            tuwunel:
+              matchLabels: {app.kubernetes.io/instance: tuwunel, app.kubernetes.io/component: tuwunel}
+          toPorts: [8008]
+
   fluxHelmReleases:
+    tuwunel-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          stringSecrets:
+            tuwunel-livekit:
+              fields:
+                api-secret: # signs the tokens of the calls, shared by tuwunel and LiveKit
+                  encoding: hex
+                  length: "32"
+
     tuwunel:
       dependsOn:
         - ref:tuwunel-pre
@@ -62,7 +104,7 @@ resources:
                   containers:
                     tuwunel:
                       name: tuwunel
-                      image: ghcr.io/matrix-construct/tuwunel:v1.9.4 # renovate: datasource=github-releases packageName=matrix-construct/tuwunel
+                      image: ghcr.io/matrix-construct/tuwunel:v2.1.0 # renovate: datasource=github-releases packageName=matrix-construct/tuwunel
                       ports:
                         http:
                           containerPort: 8008
@@ -101,6 +143,15 @@ resources:
                         # the user is the `preferred_username` of authelia and nothing else (not the name of the email): when it is taken, the login fails
                         TUWUNEL_IDENTITY_PROVIDER__0__USERID_CLAIMS: '["preferred_username"]'
                         TUWUNEL_IDENTITY_PROVIDER__0__UNIQUE_ID_FALLBACKS: "false" # no random name either
+                        # Native calls: tuwunel issues the tokens of LiveKit (`livekit` below) and removes the users who left the room from the calls.
+                        # The URL is the public one: the clients and tuwunel use it. The `livekit` transport is the one Element X 26.11 reads.
+                        TUWUNEL_LIVEKIT__URL: wss://matrix-rtc.{{ .Values.app.domain }}
+                        TUWUNEL_LIVEKIT__API_KEY: matrix
+                        TUWUNEL_LIVEKIT__API_SECRET:
+                          secretKeyRef:
+                            name: ref:tuwunel-livekit
+                            key: api-secret
+                        TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS: '[{type="livekit", url="wss://matrix-rtc.{{ .Values.app.domain }}"}]'
                       probe:
                         httpGet:
                           path: /_matrix/client/versions
@@ -120,11 +171,74 @@ resources:
                       persistentVolumeClaim:
                         claimName: ref:tuwunel-data
 
+            livekit: # the media server of the calls (https://github.com/livekit/livekit), nothing is stored
+              replicas: 1 # a call is on one server, the clients are sent to the one of `livekit.nodeIp`
+              template:
+                spec:
+                  containers:
+                    livekit:
+                      name: livekit
+                      image: livekit/livekit-server:v1.13.11 # renovate: datasource=docker packageName=livekit/livekit-server versioning=loose
+                      args: [--config, /etc/livekit/livekit.yaml]
+                      ports:
+                        http:
+                          containerPort: 7880
+                        rtc-tcp:
+                          containerPort: 7881
+                      # `API_SECRET` is named before `LIVEKIT_KEYS`: `$(NAME)` only gets the variables defined before it
+                      env:
+                        API_SECRET:
+                          secretKeyRef:
+                            name: ref:tuwunel-livekit
+                            key: api-secret
+                        LIVEKIT_KEYS: "matrix: $(API_SECRET)"
+                      probe:
+                        httpGet:
+                          path: /
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /etc/livekit
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:livekit-config
+
+          configMaps:
+            livekit-config:
+              data:
+                livekit.yaml: |
+                  port: 7880
+                  rtc:
+                    tcp_port: 7881 # the media of the clients, ICE over TCP (the edge nodes only forward TCP)
+                    use_external_ip: false
+                  {{- with .Values.livekit.nodeIp }}
+                    node_ip: {{ . }}
+                  {{- end }}
+                  webhook:
+                    api_key: matrix
+                    urls:
+                      - http://tuwunel:8008/_tuwunel/livekit/webhook
+
           services:
             tuwunel:
               ports:
                 http:
                   port: 8008
+            livekit:
+              ports:
+                http:
+                  port: 7880
+                rtc-tcp:
+                  port: 7881
 
 expose:
   tuwunel: # no forward auth: the Matrix clients can not follow the login redirect, tuwunel has its own SSO
@@ -132,6 +246,17 @@ expose:
     port: 8008
     timeouts:
       request: 0s # the long polling of the sync and the uploads of big files can be long
+  livekit: # the signaling of the calls: the clients keep a WebSocket open
+    release: tuwunel
+    hostname: matrix-rtc
+    port: 7880
+    timeouts:
+      request: 0s
 
 oidc:
   tuwunel: {}
+
+# The calls: the public address the clients send the media to (an IP, the one of the edge node: the `tcp` entry of `app-edge` forwards its
+# port 7881 to the service `livekit`). Without it LiveKit advertises its own address and the clients can not reach it.
+livekit:
+  nodeIp: ""

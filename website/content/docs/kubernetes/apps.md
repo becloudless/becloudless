@@ -50,7 +50,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `terraform` | Platform | Terraform runner for cloud resources |
 | `traefik` | Networking | Ingress controller and reverse proxy |
 | `traefik-config` | Networking | Traefik middlewares and IngressRoute defaults |
-| `tuwunel` | Productivity | Private Matrix homeserver (chat, no federation), SSO with Authelia |
+| `tuwunel` | Productivity | Private Matrix homeserver (chat and video calls with LiveKit, no federation), SSO with Authelia |
 | `vaultwarden` | Productivity | Password manager (Bitwarden compatible server), SSO with Authelia |
 | `whoami` | Networking | Request echo server to check the Gateway, TLS and the Authelia forward auth headers |
 

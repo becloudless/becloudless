@@ -172,6 +172,13 @@ spec:
               backend svc-imaps
                 server imaps stalwart.stalwart.svc:993 send-proxy-v2 resolvers cluster init-addr none
 
+              frontend tcp-media
+                bind :17881 accept-proxy
+                default_backend svc-media
+
+              backend svc-media
+                server media livekit.livekit.svc:7881 resolvers cluster init-addr none
+
               frontend tcp-smtp
                 bind :10025 accept-proxy
                 default_backend svc-smtp

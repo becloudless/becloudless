@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../base/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../base/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "defaults": {
+      "$ref": "../../base/schema/values.schema.json#/properties/defaults"
+    },
+    "resources": {
+      "$ref": "../../base/schema/values.schema.json#/properties/resources"
+    },
+    "expose": {
+      "$ref": "../../app/schema/values.schema.json#/properties/expose"
+    },
+    "oidc": {
+      "$ref": "../../app/schema/values.schema.json#/properties/oidc"
+    },
+    "livekit": {
+      "additionalProperties": false,
+      "description": "The media server of the calls.",
+      "properties": {
+        "nodeIp": {
+          "default": "",
+          "description": "The public address (an IP) the clients send the media to: the one of the edge node, which forwards the TCP port 7881 to the service `livekit` (`tcp` of `app-edge`).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "object"
+}
