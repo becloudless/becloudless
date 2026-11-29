@@ -12,7 +12,7 @@ added after them.
 Options of a client:
   - `redirectUris` (required): the redirect URIs. `{clientId}` is replaced by the client id.
   - `name`: the display name (the id with a capital by default); `scopes` (`openid profile email`).
-  - `groups`: the groups that pass with the second factor (`app_<id>`: the admin groups of the apps, `role_admin` included, are not
+  - `groups`: the groups that pass with the second factor (`app_<id>`: the admin groups of the apps are not
     enough to log in, the admin is gained on demand with app-su), `oneFactorGroups`: the groups that pass with the
     first factor only (none). `policy`: the name of a policy of authelia (`two_factor`...) used instead of the generated `<id>_authz`.
     `suGroups`: adds the groups `su_<app>` of the apps with `su` (`app.suApps`) to `groups`, for the client of app-su.

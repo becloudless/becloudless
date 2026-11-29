@@ -211,7 +211,21 @@ roleRef:
 subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: Group
-  name: oidc:role_admin
+  name: oidc:adm_kube
+---
+# Source: app-kube/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: oidc:app_kube
 ---
 # Source: app-kube/templates/loader.yaml
 apiVersion: batch/v1

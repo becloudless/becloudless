@@ -34,12 +34,12 @@ Per-app OIDC facts:
 
 ## Admin on demand (app-su)
 
-- The default OIDC access is `app_<id>` only (`role_admin` no longer passes the policy of a client); apps map their administrators to the
-  group `adm_<id>`, not to `role_admin`. `role_admin` stays in the forward-auth rules of authelia (UIs) and `oidc:role_admin` of app-kube.
-- Opt in per app: `apps.<name>.su: {}` in the registry of app-bcl (`url` = `https://<name>.<domain>/` by default, `logoutPath` = the logout
+- There is no `role_admin`: the default OIDC access is `app_<id>` only, apps map their administrators to the group `adm_<id>`, and the
+  forward-auth rules of authelia use `app_<name>` too (the UIs: `app_lldap`, `app_longhorn`...), which `apps: all` gives.
+- Opt in per app: `apps.<name>.su: {}` in the registry of app-bcl (`id` = the name of the groups when it is not the app name, ex `{id: grafana}` on `prometheus`; `url` = `https://<id>.<domain>/` by default, `""` for an app without web UI such as `kube`, `logoutPath` = the logout
   of the app, where the user lands after the elevation so that its next SSO login reads the new groups). app-bcl publishes the enabled
   ones as `app.suApps` (global-values), which app-lldap, app-authelia and app-su read.
-- Groups: `su_<id>` / `su_all` (may elevate, static, from `su:` of the user in `config.lldapUsers`: `all` or a list of app names; the user
+- Groups: `app_<id>` of every app via `apps: all` of the user (not `lldapBootstrap.allAppsExcluded`: one-factor and pushprox), `su_<id>` / `su_all` (may elevate, static, from `su:` of the user in `config.lldapUsers`: `all` or a list of app names; the user
   needs `app_<id>` too), `adm_<id>` (admin now; runtime, written by app-su, 1h fixed). `lldapBootstrap` declares `su_*` and `adm_*` from
   `app.suApps` (the bootstrap deletes undeclared groups); the lease is the list attribute `suleases` (`<id>=<RFC3339 expiry>`), kept by
   the bootstrap. The `su` lldap user (`lldap_admin`, secret `lldap-su`) is created by `lldap-post`, copied to the `su` namespace like
@@ -48,11 +48,11 @@ Per-app OIDC facts:
   `su_<id>` of `app.suApps`), chart `app-su`, exposed on `su.<domain>` without forward auth.
 - To add an app: `su: {}` in the registry, map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
   login. Not covered (no group mapping): seafile (admin set in its panel), mailu (header auth), tuwunel (first user), vaultwarden (no admin
-  page), grafana (`role_attribute_path` in app-prometheus still reads `role_admin`), forgejo, immich (`immichrole` attribute).
+  page), forgejo, immich (`immichrole` attribute).
 
 ## API server OIDC (serverKube role)
 
-`bcl.role.serverKube.oidc.enable` writes `/etc/kubernetes/authentication-config.yaml` (`apiserver.config.k8s.io/v1`) and the kubeadm `extraArgs`/`extraVolumes`. Usernames and groups are prefixed `oidc:`; `oidc:role_admin` maps to cluster-admin in `app-kube`.
+`bcl.role.serverKube.oidc.enable` writes `/etc/kubernetes/authentication-config.yaml` (`apiserver.config.k8s.io/v1`) and the kubeadm `extraArgs`/`extraVolumes`. Usernames and groups are prefixed `oidc:`; `oidc:adm_kube` (on demand with app-su, app `kube`) maps to cluster-admin and `oidc:app_kube` to `view` in `app-kube`; the client `kubernetes` accepts `app_kube`. The token carries the groups until it expires: `kubectl oidc-login clean` after an elevation. Keep `admin.conf` of a control-plane node as the break-glass.
 - The CA is inlined from `pkgs.cacert` `ca-no-trust-rules-bundle.crt`: the host `/etc/ssl/certs` symlinks are broken inside the kubeadm apiserver pod, and `security.pki.caBundle` has `TRUSTED CERTIFICATE` blocks that Go ignores.
 - The file is read at apiserver start only: a change needs an apiserver restart.
 - The container kubelet node role is not covered.

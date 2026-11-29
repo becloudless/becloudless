@@ -2,11 +2,21 @@
 
 name: Docker
 
+# A push builds the images of the changed folders (and publishes them from the default branch only). `workflow_dispatch` publishes the
+# image of one folder from the branch it is run on ("Use workflow from"), for a branch to test or to publish an image again. The tag is
+# generated (date and git state), a published tag is never overwritten.
 on:
   push:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: "The folder of the image to build and publish, with its Dockerfile (ex: docker/misc/app-su)"
+        required: true
+        type: string
 
 jobs:
   changes:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/changes.yaml
     with:
       paths: |
@@ -15,7 +25,7 @@ jobs:
 
   build:
     needs: changes
-    if: needs.changes.outputs.changed == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -47,4 +57,16 @@ jobs:
           chmod +x cli/dist/bcl-linux-amd64/bcl
 
       - name: Build/Push image
+        if: github.event_name == 'push'
         run: cli/dist/bcl-linux-amd64/bcl ci docker -L trace
+
+      - name: Build/Push the image of the selected folder
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          IMAGE_PATH: ${{ inputs.path }}
+        run: |
+          if [[ ! "$IMAGE_PATH" =~ ^docker/[A-Za-z0-9._/-]+$ || "$IMAGE_PATH" == *..* || ! -f "$IMAGE_PATH/Dockerfile" ]]; then
+            echo "::error::'$IMAGE_PATH' is not a folder of docker/ with a Dockerfile"
+            exit 1
+          fi
+          cli/dist/bcl-linux-amd64/bcl docker push --path "$IMAGE_PATH" -L trace

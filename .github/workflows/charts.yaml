@@ -2,11 +2,21 @@
 
 name: Charts
 
+# A push builds the changed charts (and publishes them from the default branch only). `workflow_dispatch` publishes one chart from the
+# branch it is run on ("Use workflow from"), for a branch to test or to publish a chart again. The version is generated (date and git
+# state), a published version is never overwritten.
 on:
   push:
+  workflow_dispatch:
+    inputs:
+      chart:
+        description: "The chart to build and publish, the name of its folder in kube/charts (ex: app-su)"
+        required: true
+        type: string
 
 jobs:
   changes:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/changes.yaml
     with:
       paths: |
@@ -15,7 +25,7 @@ jobs:
 
   build:
     needs: changes
-    if: needs.changes.outputs.changed == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.changed == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -41,12 +51,27 @@ jobs:
           chmod +x cli/dist/bcl-linux-amd64/bcl
 
       - name: Build/Push charts
+        if: github.event_name == 'push'
         run: cli/dist/bcl-linux-amd64/bcl ci chart -L trace
+
+      # Builds (validates, runs the tests of the chart) then publishes the chart as it is on the branch, with no commit of the ci-results
+      - name: Build/Push the selected chart
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CHART: ${{ inputs.chart }}
+        run: |
+          if [[ ! "$CHART" =~ ^[a-z0-9-]+$ || ! -f "kube/charts/$CHART/Chart.yaml" ]]; then
+            echo "::error::'$CHART' is not a chart of kube/charts"
+            exit 1
+          fi
+          cli/dist/bcl-linux-amd64/bcl kube chart build --path "kube/charts/$CHART" -L trace
+          cli/dist/bcl-linux-amd64/bcl kube chart push --path "kube/charts/$CHART" -L trace
 
       # The build regenerates the ci-result of every changed chart (and of the charts depending on it). A difference means the
       # branch was pushed without running `bcl kube chart build` (or, for renovate, that its postUpgradeTasks did not cover the update).
       - name: Find the stale ci-results
         id: stale
+        if: github.event_name == 'push'
         run: |
           files="$(git status --porcelain -- 'kube/charts/*/ci/ci-result.yaml' | cut -c4-)"
           if [ -z "$files" ]; then

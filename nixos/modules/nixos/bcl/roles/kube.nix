@@ -89,8 +89,8 @@ in
     oidc = {
       enable = lib.mkEnableOption ''
         the OIDC authentication of the apiserver (the users log in with authelia, `kubectl oidc-login`). The username is the claim
-        `preferred_username` and the groups are the claim `groups`, both prefixed by `oidc:` (ex `oidc:role_admin`, bound to
-        `cluster-admin` by the chart `app-kube`). The certificates and the service account tokens do not depend on it: when the issuer is
+        `preferred_username` and the groups are the claim `groups`, both prefixed by `oidc:` (ex `oidc:adm_kube`, bound to
+        `cluster-admin` by the chart `app-kube`, gained on demand with app-su). The certificates and the service account tokens do not depend on it: when the issuer is
         down, only the new logins fail, the apiserver keeps starting. The apiserver reads the configuration at its start: restart it
         (move its static pod manifest) to apply a change of the issuer or of the CA bundle
       '';

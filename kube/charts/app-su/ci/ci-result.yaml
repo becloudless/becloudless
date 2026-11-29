@@ -144,7 +144,7 @@ spec:
       configMaps:
         su-registry:
           data:
-            registry.json: '[{"id":"jellyfin","url":"https://jellyfin.test.com/"},{"id":"paperless","logoutUrl":"https://paperless.test.com/accounts/logout/","url":"https://paperless.test.com/"}]'
+            registry.json: '[{"id":"jellyfin","url":"https://jellyfin.test.com/"},{"id":"kube","url":""},{"id":"paperless","logoutUrl":"https://paperless.test.com/accounts/logout/","url":"https://paperless.test.com/"}]'
       deployments:
         su:
           replicas: 1
@@ -176,7 +176,7 @@ spec:
                       secretKeyRef:
                         key: session-secret
                         name: ref:su-generated
-                  image: ghcr.io/becloudless/app-su:0.0.0
+                  image: ghcr.io/becloudless/app-su:1.261129.1712
                   name: su
                   ports:
                     http:

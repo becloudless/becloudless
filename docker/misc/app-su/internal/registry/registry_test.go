@@ -31,6 +31,17 @@ func TestParseSortsAndFindsApps(t *testing.T) {
 	}
 }
 
+func TestAppWithoutURLStaysOnThePageOfSu(t *testing.T) {
+	appRegistry, err := Parse([]byte(`[{"id": "kube"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube, found := appRegistry.Find("kube")
+	if !found || kube.ElevationRedirectURL() != "/" {
+		t.Fatalf("an app without url must redirect to the page of app-su: %+v", kube)
+	}
+}
+
 func TestParseRejectsInvalidEntries(t *testing.T) {
 	testCases := map[string]string{
 		"invalid id":    `[{"id": "Bad_Id", "url": "https://a.example.com/"}]`,
