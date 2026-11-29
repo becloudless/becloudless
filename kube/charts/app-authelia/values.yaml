@@ -35,10 +35,11 @@ resources:
             cloudflare: {matchName: time.cloudflare.com} # TODO check why
           toPorts:
             ntp: {ports: {p123: {port: "123", protocol: UDP}}}
-        smtp: # the notifier: authelia checks the connection to the server at its start and stops if it fails
-          toFQDNs:
-            mail: {matchName: "mail.{{ .Values.app.domain }}"}
-          toPorts: [465]
+        smtp: # the notifier (`configMap.notifier.smtp`): the submission of the front of mailu (STARTTLS, with the account of authelia). Authelia checks the connection to the server at its start and stops if it fails
+          toEndpoints:
+            front:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": mailu, "k8s:app.kubernetes.io/name": mailu, "k8s:app.kubernetes.io/component": front}
+          toPorts: [10025]
 
   fluxHelmReleases:
     authelia-postgresql:
@@ -87,9 +88,12 @@ resources:
                 name: self-signed
                 kind: ClusterIssuer
 
-          # the password authelia binds to lldap with is generated in the lldap namespace (`lldap-authelia`), read as `lldap-reader`
+          # the password authelia binds to lldap with is generated in the lldap namespace (`lldap-authelia`), read as `lldap-reader`;
+          # the one of its account of mailu (the notifier) in the mailu namespace (`mailu-authelia`), read as `mailu-reader`
           serviceAccounts:
             lldap-reader:
+              automountServiceAccountToken: false
+            mailu-reader:
               automountServiceAccountToken: false
 
           secretStores:
@@ -105,6 +109,18 @@ resources:
                   auth:
                     serviceAccount:
                       name: ref:lldap-reader
+            mailu:
+              provider:
+                kubernetes:
+                  remoteNamespace: mailu
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:mailu-reader
 
           externalSecrets:
             authelia-ldap:
@@ -115,6 +131,15 @@ resources:
                   secretKey: password
                   remoteRef:
                     key: lldap-authelia
+                    property: password
+            authelia-mailu:
+              refreshInterval: 1h
+              secretStoreRef: ref:mailu
+              data:
+                password:
+                  secretKey: password
+                  remoteRef:
+                    key: mailu-authelia
                     property: password
 
     authelia-valkey:
@@ -151,12 +176,14 @@ resources:
             kind: HelmRepository
             name: authelia
       values:
+        image:
+          tag: 4.39.28 # renovate: datasource=github-releases packageName=authelia/authelia extractVersion=^v(?<version>.+)$
         ingress:
           enabled: false # Gateway instead
 
         pod:
           kind: Deployment
-          replicas: 1 # TODO the notifications are files of the pod
+          replicas: "{{ .Values.app.scaling.replicas }}"
           env:
             - name: TZ
               value: Europe/Paris
@@ -209,6 +236,7 @@ resources:
           additionalSecrets:
             authelia-generated: {}
             authelia-ldap: {}
+            authelia-mailu: {}
             authelia-postgresql-app: {}
             authelia-valkey: {}
             authelia-jwks: {}
@@ -237,14 +265,26 @@ resources:
                 path: password
           notifier:
             filesystem:
-              enabled: true
+              enabled: false # only one notifier: the notifications are the mails of `smtp`, set it to `true` (and `smtp.enabled` to `false`) without mailu
             disable_startup_check: false # in case of emergency
+            # The mail server of the cluster (mailu): the authenticated submission of its front (10025, STARTTLS with the certificate of
+            # `mail.<domain>`) with the account `authelia@<domain>`, created by the Job of `mailu-post` with the password generated in the mailu
+            # namespace and copied by the ExternalSecret `authelia-mailu` (it fails until the account exists, the pod restarts).
             smtp:
-              enabled: false
-              address: submissions://mail.{{ .Values.app.domain }}:465
+              enabled: true
+              address: submission://mailu-front.mailu.svc.cluster.local:10025
+              timeout: 30 seconds # postfix answers after the antispam (rspamd) scanned the mail, more than the 5 seconds of the default
               sender: '{{ .Values.app.name }} Authelia <authelia@{{ .Values.app.domain }}>'
-              username: authelia@{{ .Values.app.domain }}
-              password: {}
+              username: 'authelia@{{ .Values.app.domain }}'
+              disable_require_tls: false
+              password:
+                secret_name: authelia-mailu
+                value: password
+                path: password
+              tls:
+                server_name: mail.{{ .Values.app.domain }}
+                skip_verify: false
+                minimum_version: TLS1.2
 
           authentication_backend:
             file:
@@ -312,7 +352,6 @@ resources:
                   - homer.{{ .Values.app.domain }}
                   - lldap.{{ .Values.app.domain }}
                   - longhorn.{{ .Values.app.domain }}
-                  - mail.{{ .Values.app.domain }}
                   - grafana.{{ .Values.app.domain }}
                   - alertmanager.{{ .Values.app.domain }}
                   - prometheus.{{ .Values.app.domain }}
@@ -340,6 +379,12 @@ resources:
                   - jellyfin.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_jellyfin' ]
+                  - [ 'group:role_admin' ]
+                policy: two_factor
+              - domain:
+                  - mailu.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_mailu' ]
                   - [ 'group:role_admin' ]
                 policy: two_factor
               - domain:
@@ -419,6 +464,10 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: longhorn-system
+                lldap:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: lldap
                 homer:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
@@ -439,6 +488,10 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: syncthing
+                mailu:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: mailu
               to:
                 authelia:
                   group: ""
@@ -450,7 +503,8 @@ expose:
     service: authelia
     port: 80
 
-# The access control of a client is the groups `role_admin` and `app_<id>` (second factor) by default. To get a client secret by hand:
+# The access control of a client is the group `app_<id>` (second factor) by default: `role_admin` does not give access to the apps, the
+# admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:
 #   docker run --rm authelia/authelia:latest authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986
 oidcClients:
   # forgejo admin auth add-oauth --provider=openidConnect --name=authelia --key=<client id> --secret=<client secret> --auto-discover-url=https://authelia.<domain>/.well-known/openid-configuration --scopes='openid email profile'
@@ -504,12 +558,19 @@ oidcClients:
       - https://seafile.{{ .Values.app.domain }}/oauth/callback/
 
   # paperless (django-allauth): the user is created from the preferred_username and the email, the groups of the userinfo give the
-  # superusers (`role_admin`) and the groups of paperless
+  # superusers (`adm_paperless`) and the groups of paperless
   paperless:
     pkce: true
     scopes: [openid, profile, email, groups]
     redirectUris:
       - https://paperless.{{ .Values.app.domain }}/accounts/oidc/authelia/login/callback/
+
+  # vaultwarden: the account is created from the email and the preferred_username (the userinfo gives them, with `email_verified`).
+  # The server uses the authorization code flow with PKCE, and its sessions are its own (`SSO_AUTH_ONLY_NOT_SESSION`): no refresh token
+  vaultwarden:
+    pkce: true
+    redirectUris:
+      - https://vaultwarden.{{ .Values.app.domain }}/identity/connect/oidc-signin
 
   # tuwunel (Matrix homeserver): the user is created from the preferred_username, the claims are read in the id token. The callback of
   # tuwunel ends with the client id, and the answer can be a form post.
@@ -522,6 +583,16 @@ oidcClients:
     responseModes: [form_post, query]
     redirectUris:
       - https://matrix.{{ .Values.app.domain }}/_matrix/client/unstable/login/sso/callback/{clientId}
+
+  # su (app-su): the users that may elevate to the admin of an app log in (`su_all`, `su_<app>` of the apps with `su`), it reads their
+  # groups in the userinfo and writes the admin groups in lldap
+  su:
+    name: su
+    groups: [su_all]
+    suGroups: true
+    scopes: [openid, profile, email, groups]
+    redirectUris:
+      - https://su.{{ .Values.app.domain }}/callback
 
   # sftp (app-sftp): the PAM module of sshd uses the device authorization grant (the user approves on `/activate` of authelia, with the
   # second factor) and checks the token with the introspection endpoint, which needs a confidential client. The redirect URI is not

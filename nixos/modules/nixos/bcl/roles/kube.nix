@@ -5,9 +5,12 @@ let
   nodeName = n: "${config.bcl.role.kube.clusterName}${toString n}";
   nodeNumber = lib.strings.toInt(builtins.substring ((builtins.stringLength config.networking.hostName) -1)  (-1) config.networking.hostName);
   myIp = nodeIp nodeNumber;
-  kubeadmStaticConfigPath = "/etc/kubernetes/kubeadm.yaml";
-  # Copy of the static config with the etcd state decided at boot (the static one is read-only).
-  kubeadmInitConfigPath = "/run/kubeadm/kubeadm.yaml";
+  # The default name and the one set (the same by default) are both resolved locally and in the SANs of the apiserver certificate.
+  apiServerPublicDomainNames = lib.unique [ "kube.${config.bcl.global.domain}" cfg.apiServerPublicDomainName ];
+  # Items of the YAML list `certSANs` after the first one. An interpolated text is not stripped of the indentation of the '' string
+  # (8 spaces here), the continuation lines are indented as the list in the stripped text (2 spaces): with more spaces, YAML folds
+  # the items in a single one.
+  apiServerPublicDomainNamesYaml = lib.concatStringsSep "\n  - " apiServerPublicDomainNames;
   # OIDC authentication of the apiserver (structured authentication configuration, read by the apiserver at its start).
   authenticationConfigPath = "/etc/kubernetes/authentication-config.yaml";
   # The Mozilla CA bundle is inlined: the apiserver pod mounts /etc/ssl/certs of the host, whose files are symlinks into /etc/static
@@ -43,30 +46,18 @@ let
     "  readOnly: true"
     "  pathType: File"
   ];
-  etcdJoinExistingCluster = pkgs.writeShellApplication {
-    name = "etcd-join-existing-cluster";
-    runtimeInputs = [ pkgs.etcd pkgs.kubernetes pkgs.gawk pkgs.gnused pkgs.coreutils ];
-    text = lib.bcl.kube.etcdJoinExistingClusterScript {
-      memberName = nodeName nodeNumber;
-      peerUrl = "https://${myIp}:2380";
-      otherMasterEndpoints = map (n: "https://${nodeIp n}:2379")
-        (lib.filter (n: n != nodeNumber) (lib.range 1 cfg.masterNodeCount));
-      staticConfigPath = kubeadmStaticConfigPath;
-      initConfigPath = kubeadmInitConfigPath;
-    };
-  };
 in
 {
   options.bcl.role.kube = {
     clusterName = lib.mkOption {type = lib.types.str;};
-    apiServerName = lib.mkOption {
+    apiServerPublicDomainName = lib.mkOption {
       type = lib.types.str;
-      readOnly = true;
-      default = "kube.${cfg.clusterName}.${config.bcl.global.domain}";
-      defaultText = lib.literalExpression ''"kube.''${clusterName}.''${config.bcl.global.domain}"'';
+      default = "kube.${config.bcl.global.domain}";
+      defaultText = lib.literalExpression ''"kube.''${config.bcl.global.domain}"'';
       description = ''
-        Name of the apiserver of this cluster, the control plane endpoint (port 8443, the haproxy of the node): it resolves to the node
-        itself (`/etc/hosts`). It contains the name of the cluster, the global name `kube.<domain>` is shared by the clusters of the domain.
+        Public name of the apiserver, the control plane endpoint (port 8443, the haproxy of the node): it resolves to the node itself
+        (`/etc/hosts`). The default name `kube.<domain>` is always kept in the SANs of the apiserver certificate and in `/etc/hosts`,
+        next to the value set.
       '';
     };
     firstNodeIp = lib.mkOption {
@@ -77,8 +68,13 @@ in
     };
     masterNodeCount = lib.mkOption {
       type = lib.types.int;
-      default = 1;
-      description = "Number of master nodes in the cluster";
+      default = 3;
+      description = ''
+        Number of master nodes in the cluster. Lowering it turns the last masters into workers: the masters that stay remove the etcd
+        members of these nodes (see `kubeEtcdScaleDown.nix`), they keep their own `etcd-servers` until their next boot. etcd refuses to
+        remove a member when the running ones would not be a majority of the remaining members: the masters that stay have to be a
+        majority of the current members (5 to 3 works, 3 to 1 does not).
+      '';
     };
     worker = lib.mkOption {
       type = lib.types.bool;
@@ -168,10 +164,9 @@ in
         RestartSec = 30;
       };
 
-      preStart = "${etcdJoinExistingCluster}/bin/etcd-join-existing-cluster";
-
+      # preStart: see `kubeEtcdJoin.nix`
       script = ''
-        ${pkgs.kubernetes}/bin/kubeadm init --skip-phases=preflight,bootstrap-token,addon/coredns,addon/kube-proxy,show-join-command --config=${kubeadmInitConfigPath}
+        ${pkgs.kubernetes}/bin/kubeadm init --skip-phases=preflight,bootstrap-token,addon/coredns,addon/kube-proxy,show-join-command --config=${lib.bcl.kube.kubeadmInitConfigPath}
       '';
       after = [ "network-online.target" "time-sync.target" ];
       wants = [ "network-online.target" "time-sync.target" ];
@@ -247,8 +242,7 @@ in
     };
 
     networking.extraHosts = ''
-      127.0.0.1       ${cfg.apiServerName}
-      127.0.0.1       kube.${config.bcl.global.domain} # the global name, shared by the clusters of the domain
+      127.0.0.1       ${lib.concatStringsSep " " apiServerPublicDomainNames}
 
       ${nodeIp 1}   ${nodeName 1}
       ${nodeIp 2}   ${nodeName 2}
@@ -291,8 +285,7 @@ in
         apiVersion: kubeadm.k8s.io/v1beta3
         kind: ClusterConfiguration
         kubernetesVersion: stable
-        clusterName: ${cfg.clusterName}
-        controlPlaneEndpoint: ${cfg.apiServerName}:8443
+        controlPlaneEndpoint: ${cfg.apiServerPublicDomainName}:8443
         networking:
           serviceSubnet: 172.16.42.0/24
           podSubnet: 10.42.0.0/16
@@ -322,7 +315,7 @@ in
             ${lib.optionalString cfg.oidc.enable "authentication-config: ${authenticationConfigPath}"}
           ${lib.optionalString cfg.oidc.enable oidcApiServerExtraVolumes}
           certSANs:
-          - ${cfg.apiServerName}
+          - ${apiServerPublicDomainNamesYaml}
           - ${nodeIp 1}
           - ${nodeIp 2}
           - ${nodeIp 3}

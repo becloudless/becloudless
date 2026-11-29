@@ -88,6 +88,11 @@
           "backend": {
             "description": "The `host:port` of the server inside the cluster, which gets the PROXY header (v2) of the edge node with the address of the client.",
             "type": "string"
+          },
+          "proxyProtocol": {
+            "default": true,
+            "description": "Send the PROXY header to the backend. `false` for a server that does not read it: it gets the plain stream.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -103,6 +108,38 @@
     "tcpPortOffset": {
       "default": 10000,
       "description": "Added to a public port of `tcp` to get the port the pod listens on for the edge nodes (`bcl.edge.upstream.tcpPortOffset`).",
+      "maximum": 60000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "udp": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "description": "The public port, one of `bcl.edge.upstream.udpPorts` of the edge nodes. The pod listens for the edge nodes on `udpPortOffset` + `port`.",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "backend": {
+            "description": "The `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`). It gets the plain datagrams (no PROXY header) from this pod.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "backend"
+        ],
+        "type": "object"
+      },
+      "default": {},
+      "description": "The UDP services published by the edge nodes, by name.",
+      "type": "object"
+    },
+    "udpPortOffset": {
+      "default": 10000,
+      "description": "Added to a public port of `udp` to get the port the pod listens on for the edge nodes (`bcl.edge.upstream.udpPortOffset`).",
       "maximum": 60000,
       "minimum": 1,
       "type": "integer"

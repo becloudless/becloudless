@@ -1,6 +1,7 @@
 #!/bin/sh
 # Sidecar of the Syncthing instance: keeps the sync protocol listen address of the instance on the relay of the cluster, so that the
-# instance is reachable through it without any manual step in the UI. It also sets `gui.insecureAdminAccess`, which only turns off the
+# instance is reachable through it without any manual step in the UI. It also removes the GUI user (an instance restored from an
+# older configuration has them, the UI would ask for them behind authelia) and sets `gui.insecureAdminAccess`, which only turns off the
 # warning of the UI about the missing password (the access is restricted by authelia and the Gateway), and acknowledges the notification
 # about the GUI user and password.
 #
@@ -53,11 +54,28 @@ wait=2
 while true; do
   key=$(sed -n 's:.*<apikey>\(.*\)</apikey>.*:\1:p' /var/syncthing/config/config.xml 2>/dev/null || true)
   if [ -n "$key" ]; then
-    # the UI has no authentication of its own (authelia is in front of it): without this flag it warns about the remote access
-    if ! curl -sf -H "X-API-Key: $key" http://localhost:8384/rest/config/gui 2>/dev/null | tr -d ' \n' | grep -q '"insecureAdminAccess":true'; then
-      if curl -sf -X PATCH -H "X-API-Key: $key" -d '{"insecureAdminAccess":true}' http://localhost:8384/rest/config/gui >/dev/null; then
-        echo "the insecure admin access warning of the UI is disabled"
-      fi
+    # the UI has no authentication of its own (authelia is in front of it): without this flag it warns about the remote access, and
+    # the user and the password of an instance restored from an older configuration are removed (the UI asks for them otherwise)
+    gui=$(curl -sf -H "X-API-Key: $key" http://localhost:8384/rest/config/gui 2>/dev/null | tr -d ' \n' || true)
+    if [ -n "$gui" ]; then
+      # without a user the UI asks for no login (whatever the password): `password` is not sent, Syncthing hashes an empty one (it never
+      # reads back as empty), and each change of the GUI restarts its listener
+      case "$gui" in
+        *'"user":""'*) ;;
+        *)
+          if curl -sf -X PATCH -H "X-API-Key: $key" -d '{"user":""}' http://localhost:8384/rest/config/gui >/dev/null; then
+            echo "the user of the UI is removed"
+          fi
+          ;;
+      esac
+      case "$gui" in
+        *'"insecureAdminAccess":true'*) ;;
+        *)
+          if curl -sf -X PATCH -H "X-API-Key: $key" -d '{"insecureAdminAccess":true}' http://localhost:8384/rest/config/gui >/dev/null; then
+            echo "the insecure admin access warning of the UI is disabled"
+          fi
+          ;;
+      esac
     fi
     # the API escapes the `&` of the address
     current=$(curl -sf -H "X-API-Key: $key" http://localhost:8384/rest/config/options 2>/dev/null | tr -d ' \n' | sed 's/\\u0026/\&/g' || true)

@@ -9,6 +9,29 @@ let
 
   # the public ports listen on IPv4 and IPv6
   bind = port: "bind :::${toString port} v4v6";
+
+  # The UDP ports: nginx (a stream proxy keeps one session for each client address, what socat does not), to the entry point of the
+  # cluster in the tunnel. The PROXY protocol does not exist for UDP: the cluster sees the address of the tunnel (the connections leave from
+  # it, `proxy_bind`: the only source address its peer accepts). A session ends after `proxy_timeout` without a datagram. One worker: the
+  # datagrams of a client must all reach the same one.
+  udpConfig = pkgs.writeText "edge-udp-nginx.conf" ''
+    daemon off;
+    worker_processes 1;
+    pid /run/edge-udp/nginx.pid;
+    error_log stderr warn;
+    events { worker_connections 1024; }
+    stream {
+    ${lib.concatMapStringsSep "\n" (port: ''
+      server {
+        listen ${toString port} udp;
+        listen [::]:${toString port} udp ipv6only=on;
+        proxy_pass ${cfg.upstream.address}:${toString (port + cfg.upstream.udpPortOffset)};
+        proxy_bind ${cfg.address};
+        proxy_timeout 60s;
+      }
+    '') cfg.upstream.udpPorts}
+    }
+  '';
 in
 {
   options.bcl.edge = {
@@ -97,6 +120,23 @@ in
         default = 10000;
         description = "Added to a port of `tcpPorts` to get the port of the entry point of the cluster.";
       };
+
+      udpPorts = lib.mkOption {
+        type = lib.types.listOf lib.types.port;
+        default = [ ];
+        example = [ 7882 ];
+        description = ''
+          UDP ports opened to everybody and forwarded (by a proxy that keeps one session for each client) to the entry point of the
+          cluster, on the port `udpPortOffset` + the port. There is no PROXY header for UDP: the cluster does not see the address of the
+          client.
+        '';
+      };
+
+      udpPortOffset = lib.mkOption {
+        type = lib.types.ints.between 1 60000;
+        default = 10000;
+        description = "Added to a port of `udpPorts` to get the port of the entry point of the cluster.";
+      };
     };
 
     relay = {
@@ -134,7 +174,7 @@ in
 
     networking.firewall = {
       allowedTCPPorts = [ 80 443 ] ++ cfg.upstream.tcpPorts;
-      allowedUDPPorts = [ cfg.listenPort ];
+      allowedUDPPorts = [ cfg.listenPort ] ++ cfg.upstream.udpPorts;
       interfaces.${ifName}.allowedTCPPorts = lib.optional cfg.relay.enable cfg.relay.port;
     };
 
@@ -207,6 +247,25 @@ in
     systemd.services.haproxy = {
       after = [ "wireguard-${ifName}.service" ];
       wants = [ "wireguard-${ifName}.service" ];
+    };
+
+    systemd.services.edge-udp = lib.mkIf (cfg.upstream.udpPorts != [ ]) {
+      description = "UDP ports of the entry point of the cluster";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "wireguard-${ifName}.service" ];
+      wants = [ "wireguard-${ifName}.service" ];
+      serviceConfig = {
+        ExecStart = "${pkgs.nginx}/bin/nginx -e stderr -c ${udpConfig} -p /run/edge-udp/";
+        Restart = "on-failure";
+        RuntimeDirectory = "edge-udp";
+        DynamicUser = true;
+        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+      };
     };
 
     # The relay of the outgoing mails: only the cluster (the address of its entry point in the tunnel) can use it, nothing is delivered

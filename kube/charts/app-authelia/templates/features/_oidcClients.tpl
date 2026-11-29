@@ -12,8 +12,10 @@ added after them.
 Options of a client:
   - `redirectUris` (required): the redirect URIs. `{clientId}` is replaced by the client id.
   - `name`: the display name (the id with a capital by default); `scopes` (`openid profile email`).
-  - `groups`: the groups that pass with the second factor (`role_admin` and `app_<id>`), `oneFactorGroups`: the groups that pass with the
+  - `groups`: the groups that pass with the second factor (`app_<id>`: the admin groups of the apps, `role_admin` included, are not
+    enough to log in, the admin is gained on demand with app-su), `oneFactorGroups`: the groups that pass with the
     first factor only (none). `policy`: the name of a policy of authelia (`two_factor`...) used instead of the generated `<id>_authz`.
+    `suGroups`: adds the groups `su_<app>` of the apps with `su` (`app.suApps`) to `groups`, for the client of app-su.
   - `pkce`: requires PKCE (S256), `false` by default.
   - `public`: a public client, for a CLI or a SPA that can not keep a secret (kubectl): no secret, nor Role, and the client id is the id
     (it is not a secret). PKCE (S256) is always required, `false` by default.
@@ -28,7 +30,7 @@ The client ids are generated, authelia reads them from the files of the secrets 
     {{- if not (kindIs "map" $clients) }}
       {{- fail "oidcClients must be a map, keyed by the id of the OIDC client" }}
     {{- end }}
-    {{- $allowed := list "namespace" "name" "redirectUris" "scopes" "groups" "oneFactorGroups" "policy" "pkce" "public" "claimsPolicy" "tokenEndpointAuthMethod" "signingAlgorithm" "grantTypes" "responseModes" }}
+    {{- $allowed := list "namespace" "name" "redirectUris" "scopes" "groups" "oneFactorGroups" "suGroups" "policy" "pkce" "public" "claimsPolicy" "tokenEndpointAuthMethod" "signingAlgorithm" "grantTypes" "responseModes" }}
     {{- $resources := $.Values.resources | default dict }}
     {{- $releases := $resources.fluxHelmReleases | default dict }}
     {{- $backtick := "`" }}
@@ -72,7 +74,13 @@ The client ids are generated, authelia reads them from the files of the secrets 
       {{- if not $policy }}
         {{- $policy = printf "%s_authz" $id }}
         {{- $twoFactor := list }}
-        {{- range $group := ($entry.groups | default (list "role_admin" (printf "app_%s" $id))) }}
+        {{- $groups := $entry.groups | default (list (printf "app_%s" $id)) }}
+        {{- if eq (toString $entry.suGroups) "true" }}
+          {{- range $app := keys ($.Values.app.suApps | default dict) | sortAlpha }}
+            {{- $groups = append $groups (printf "su_%s" $app) }}
+          {{- end }}
+        {{- end }}
+        {{- range $group := $groups }}
           {{- $twoFactor = append $twoFactor (printf "group:%s" $group) }}
         {{- end }}
         {{- $rules := list (dict "policy" "two_factor" "subject" $twoFactor) }}

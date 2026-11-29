@@ -1,22 +1,44 @@
 # yaml-language-server: $schema=../app/schema/values.schema.json
 
-# To create by hand in the `mailu` namespace, the wireguard configuration (`wg0.conf`) of the tunnels that forward the mail ports
-# (with the PROXY protocol) to the pods, one per pod having a vpn sidecar:
-#  - `mailu-front-vpn`
-#  - `mailu-postfix-vpn`
-# The pods do not start without them.
-# The first admin account is created from the pod of the admin: `flask mailu admin <user> <domain> <password>`.
-# Not configured: Authelia (the web UI has its own login: the authentication of mailu cannot rely on a forward auth while the mail
-# is the fallback of the factors enrollment), the external relay.
+# Behind the edge nodes (app `edge`, to deploy with it): the mail ports are the ones of the edge nodes, which send the PROXY header (the address of
+# the client) through `edge` to the service `mailu-front-ext` of the front. In the cluster values of `edge`:
+#   tcp:
+#     smtp: {port: 25, backend: mailu-front-ext.mailu.svc:25}
+#     submissions: {port: 465, backend: mailu-front-ext.mailu.svc:465}
+#     imaps: {port: 993, backend: mailu-front-ext.mailu.svc:993}
+# The front reads the PROXY header on the ports of this service (`ingress.proxyProtocol`), and the policy `mailu-front` only lets `edge` in on them.
+# The outgoing mails leave directly, unless the cluster has the relay of the edge nodes (`edge-relay`, they leave from the address of an edge
+# node): in the cluster values of the release `mailu` (the credentials of the relay are the generated secret `mailu-external-relay`, so that the
+# host can be set on a release that is already installed):
+#   externalRelay:
+#     host: "[edge-relay.edge.svc.cluster.local]:2525" # the full name: postfix resolves with DNSSEC, without the search domains
+# The domain (`app.domain`) and the first admin account (`admin@<domain>`) are created by the admin at its start (`initialAccount`,
+# `flask mailu admin`, mode `ifmissing`: an existing account is never changed, so a password changed in the web UI stays). Its password is
+# generated in the secret `mailu-initial-account` (key `password`, backed up with the other generated secrets).
+# Web UI login (admin and webmail) by Authelia, so by lldap: the route of `mailu.<domain>` has the forward auth (`expose` below), the users of the
+# groups `app_mailu` sign in to Authelia, which gives the email of the user in the header `Remote-Email`. The admin
+# (`proxyAuth`) logs in the account of this email, created at the first login when its domain exists in mailu (`proxyAuth.create`: so the
+# email of the user in lldap has to be `<user>@<domain>`, as an account of mailu). Only the proxies of `proxyAuth.whitelist` (the pods of
+# the cluster: the front only lets the Gateway, and the nodes, reach its web port, see the policy `mailu-front`) are trusted for the header.
+# The accounts of the users of lldap member of `app_mailu` are created with the Job of `mailu-post` (see there), so that they exist before the first
+# login. The account created has a random password: the mail clients (IMAP, SMTP) can not use Authelia, they use the password of the account (to set in
+# the web UI) or a token. An administrator of mailu is the account of the email of its lldap user (the first one is `initialAccount`), the
+# other accounts are users. To log in with the password of an account instead (the admin of `initialAccount`):
+# `https://mailu.<domain>/sso/login?noproxyauth`.
+# The contacts and the calendars (`/webdav`) have no forward auth (the clients can not follow the redirect to the login page), they use the
+# passwords of mailu.
+# Nothing sends mails without authenticating: the postfix only lets the front and the dovecot in (policy `mailu-postfix`), the pods of the cluster
+# submit through the front (10025, the submission of dovecot: STARTTLS, authentication required, no PROXY header) with an account of mailu. The account of an
+# app is created by the Job of `mailu-post` (through the API of mailu, `api`), its password is generated here (`mailu-authelia`) and shared with
+# the app by an ExternalSecret of the namespace of the app (a Role of `mailu-pre` lets its service account read this secret only).
 
 resources:
   fluxHelmRepositories:
     mailu:
       url: https://mailu.github.io/helm-charts
 
-  # The mail ports do not reach the pods through the cluster: they come through the wireguard tunnel of the vpn sidecars of the front
-  # and of postfix, so only these two need to go out. The ports between the components are the ones of Mailu, to check with
-  # `hubble observe --verdict DROPPED` when a component is added or a feature is enabled.
+  # The mail ports reach the front from `edge` only, and the mails go out through its relay (postfix). The ports between the components are the
+  # ones of Mailu, to check with `hubble observe --verdict DROPPED` when a component is added or a feature is enabled.
   ciliumNetworkPolicies:
     mailu-front: # the proxy of the mail protocols and of the web interfaces
       endpointSelector:
@@ -25,6 +47,19 @@ resources:
         gateway:
           fromEntities: [ingress, host, remote-node]
           toPorts: [80]
+        edge: # the mail ports of the edge nodes, with the PROXY header (the ports of `front.externalService.ports`)
+          fromEndpoints:
+            edge:
+              matchLabels:
+                "k8s:io.kubernetes.pod.namespace": edge
+                "k8s:app.kubernetes.io/instance": edge
+                "k8s:app.kubernetes.io/component": edge
+          toPorts: [25, 465, 993, 995, 4190]
+        authelia: # the notifier of Authelia: the authenticated submission with STARTTLS (10025: Mailu 2024.06 has no 587, this is the port of the webmail, without the PROXY header)
+          fromEndpoints:
+            authelia:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": authelia, "k8s:app.kubernetes.io/name": authelia}
+          toPorts: [10025]
         webmail: # roundcube reaches the imap and the smtp of the users through the front
           fromEndpoints:
             webmail:
@@ -66,11 +101,6 @@ resources:
             rspamd:
               matchLabels: {app.kubernetes.io/name: mailu, app.kubernetes.io/component: rspamd}
           toPorts: [11334]
-        vpn: # the wireguard tunnel of the sidecar, the endpoint is a name of the `wg0.conf`, the port is the one of its peer
-          toFQDNs:
-            endpoint: {matchPattern: "*"}
-          toPorts:
-            wireguard: {ports: {p51820: {port: "51820", protocol: UDP}}}
 
     mailu-admin:
       endpointSelector:
@@ -84,6 +114,12 @@ resources:
                   key: app.kubernetes.io/component
                   operator: In
                   values: {front: front, postfix: postfix, dovecot: dovecot, rspamd: rspamd, webmail: webmail, webdav: webdav}
+          toPorts: [8080]
+        accounts: # the API, called by the Job of the accounts of the apps (`mailu-post`)
+          fromEndpoints:
+            accounts:
+              matchExpressions:
+                job: {key: job-name, operator: Exists}
           toPorts: [8080]
       egress:
         mariadb:
@@ -134,15 +170,17 @@ resources:
             rspamd:
               matchLabels: {app.kubernetes.io/name: mailu, app.kubernetes.io/component: rspamd}
           toPorts: [11332]
-        vpn: # the wireguard tunnel of the sidecar, the endpoint is a name of the `wg0.conf`, the port is the one of its peer
-          toFQDNs:
-            endpoint: {matchPattern: "*"}
-          toPorts:
-            wireguard: {ports: {p51820: {port: "51820", protocol: UDP}}}
-        internet: # the delivery of the mails to the mail exchangers of the recipients
-          toFQDNs:
-            any: {matchPattern: "*"}
-          toPorts: [25]
+        relay: # the outgoing mails: the relay of the edge nodes (`edge`), they leave from their address
+          toEndpoints:
+            edge:
+              matchLabels:
+                "k8s:io.kubernetes.pod.namespace": edge
+                "k8s:app.kubernetes.io/instance": edge
+                "k8s:app.kubernetes.io/component": edge
+          toPorts: [2525]
+        internet: # the outgoing mails without a relay: the smtp of the other servers, and the MTA-STS policies (https)
+          toEntities: [world]
+          toPorts: [25, 443]
 
     mailu-dovecot: # the mailboxes
       endpointSelector:
@@ -308,6 +346,17 @@ resources:
               matchLabels: {app.kubernetes.io/name: mailu, app.kubernetes.io/component: webmail}
           toPorts: [3306]
 
+    mailu-accounts: # the Job creating the accounts of the apps
+      endpointSelector:
+        matchExpressions:
+          job: {key: job-name, operator: Exists}
+      egress:
+        admin:
+          toEndpoints:
+            admin:
+              matchLabels: {app.kubernetes.io/name: mailu, app.kubernetes.io/component: admin}
+          toPorts: [8080]
+
     mailu-redis:
       endpointSelector:
         matchLabels: {app.kubernetes.io/name: redis}
@@ -357,6 +406,53 @@ resources:
                   encoding: hex
                   length: "32"
 
+            mailu-initial-account: # the password of the first admin account (`initialAccount`)
+              fields:
+                password:
+                  encoding: hex
+                  length: "32"
+
+            mailu-api: # the token of the API of mailu (`api`), used by the Job of `mailu-post`
+              fields:
+                api-token:
+                  encoding: hex
+                  length: "32"
+
+            mailu-authelia: # the password of the account of Authelia (`mailu-post`), copied to the namespace of authelia by its ExternalSecret `authelia-mailu`
+              fields:
+                password:
+                  encoding: hex
+                  length: "32"
+
+            mailu-external-relay: # the credentials of `externalRelay` (see `existingSecret` of the release): the relay of the edge nodes does not ask for them
+              fields:
+                relay-username:
+                  encoding: hex
+                  length: "8"
+                relay-password:
+                  encoding: hex
+                  length: "32"
+
+          # the `mailu-reader` service account of authelia reads `mailu-authelia` only (external-secrets reads a secret by its name (`get`),
+          # and its check of the store only looks for `get` on `secrets` in the rules, not at the names)
+          roles:
+            authelia-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ mailu-authelia ]
+                  verbs: [ get ]
+
+          roleBindings:
+            authelia-secrets-reader:
+              roleRef: ref:authelia-secrets-reader
+              subjects:
+                mailu-reader:
+                  kind: ServiceAccount
+                  name: mailu-reader
+                  namespace: authelia
+
           # certificate of the web UI (terminated by the Gateway) and of the mail protocols (served by the front of mailu)
           certManagerCertificates:
             mailu:
@@ -381,97 +477,53 @@ resources:
           sourceRef:
             kind: HelmRepository
             name: mailu
-      # The mail ports reach the pods through a wireguard tunnel: the vpn sidecar joins the tunnel and routes the traffic of the
-      # cluster back through the pod gateway.
       postRenderers:
-        vpn:
+        # The images of Mailu (front, admin, postfix, dovecot, rspamd, webmail) start as root: their `start.py` chowns the volumes, writes the
+        # generated configuration in `/etc` and `/run`, then drops the privileges itself (`drop_privs_to`, `-u rspamd`, php-fpm...). The pods
+        # are rejected by the policies of Kyverno without these annotations. The other components (tika, oletools, webdav, clamav) run as a
+        # non root user with a read only filesystem, see their values.
+        # `checksum/env`: the components read their settings from the environment (the ConfigMap `mailu-envvars`: the relay, the proxy
+        # authentication, the hostnames...), which the chart does not hash in its pods: without it a change of the values does not restart
+        # them, and they keep the old settings. The hash is the one of the values of the release, so any change of them restarts the pods.
+        skip-policies:
           kustomize:
             patches:
-              front:
+              root-images:
                 target:
                   kind: Deployment
-                  name: mailu-front
-                patch: |
+                  name: mailu-(front|admin|postfix|dovecot|rspamd|webmail)
+                patch:
                   apiVersion: apps/v1
                   kind: Deployment
                   metadata:
-                    name: mailu-front
+                    name: any
                   spec:
                     template:
                       metadata:
                         annotations:
-                          policy.bcl.tf/skipPodRestrictHostAccess: "true" # the privileged vpn sidecar
-                      spec:
-                        containers:
-                        - name: vpn
-                          image: ghcr.io/becloudless/alpine-wireguard:1.260202.1735-H7074dbd
-                          securityContext:
-                            privileged: true
-                          command: [ sh, -x, -e, -c ]
-                          args:
-                          - |
-                            wg-quick down wg0 || true
-                            wg-quick up wg0
-                            KUBE_GATEWAY=$(/sbin/ip route | awk '/default/ { print $3 }')
-                            ip route add 172.16.42.0/24 via $KUBE_GATEWAY || true
-                            ip route add 10.42.0.0/16 via $KUBE_GATEWAY || true
-                            sleep infinity
-                          livenessProbe:
-                            exec:
-                              command: [ping, -c1, -W2, 10.0.0.1]
-                            initialDelaySeconds: 10
-                            periodSeconds: 10
-                          volumeMounts:
-                          - mountPath: /etc/wireguard
-                            name: conf
-                        volumes:
-                        - name: conf
-                          secret:
-                            secretName: mailu-front-vpn
-                            defaultMode: 0400
-
-              postfix:
+                          policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
+                          policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true"
+                          checksum/env: "{{ list .Values.app.domain .Values.resources.fluxHelmReleases.mailu.values | toJson | sha256sum | trunc 16 }}"
+        # The image of ClamAV has a second entrypoint for the non root user (it does not chown the volume, it needs `/tmp`, `/var/log/clamav`
+        # and the database directory to be writable).
+        clamav-unprivileged:
+          kustomize:
+            patches:
+              clamav:
                 target:
-                  kind: Deployment
-                  name: mailu-postfix
-                patch: |
+                  kind: StatefulSet
+                  name: mailu-clamav
+                patch:
                   apiVersion: apps/v1
-                  kind: Deployment
+                  kind: StatefulSet
                   metadata:
-                    name: mailu-postfix
+                    name: mailu-clamav
                   spec:
                     template:
-                      metadata:
-                        annotations:
-                          policy.bcl.tf/skipPodRestrictHostAccess: "true" # the privileged vpn sidecar
                       spec:
                         containers:
-                        - name: vpn
-                          image: ghcr.io/becloudless/alpine-wireguard:1.260202.1735-H7074dbd
-                          securityContext:
-                            privileged: true
-                          command: [ sh, -x, -e, -c ]
-                          args:
-                          - |
-                            wg-quick down wg0 || true
-                            wg-quick up wg0
-                            KUBE_GATEWAY=$(/sbin/ip route | awk '/default/ { print $3 }')
-                            ip route add 172.16.42.0/24 via $KUBE_GATEWAY || true
-                            ip route add 10.42.0.0/16 via $KUBE_GATEWAY || true
-                            sleep infinity
-                          livenessProbe:
-                            exec:
-                              command: [ping, -c1, -W2, 10.0.0.1]
-                            initialDelaySeconds: 10
-                            periodSeconds: 10
-                          volumeMounts:
-                          - mountPath: /etc/wireguard
-                            name: conf
-                        volumes:
-                        - name: conf
-                          secret:
-                            secretName: mailu-postfix-vpn
-                            defaultMode: 0400
+                        - name: clamav
+                          command: [ /init-unprivileged ]
         # The full text search index of a mailbox (fts_flatcurve, `/mail/<user>/[.<folder>/]fts-flatcurve/<shard>`) that gets corrupt (a write
         # interrupted by a full volume or a crash) is never repaired by dovecot: its indexer crashes (`Xapian::DatabaseCorruptError`, signal 6)
         # on every delivery to the mailbox, and the search of the mailbox is broken. This sidecar checks every shard and removes the whole
@@ -485,7 +537,7 @@ resources:
                 target:
                   kind: Deployment
                   name: mailu-dovecot
-                patch: |
+                patch:
                   apiVersion: apps/v1
                   kind: Deployment
                   metadata:
@@ -559,6 +611,37 @@ resources:
         permanentSessionLifetime: 31536000 # 1y
         existingSecret: mailu
 
+        # only used when `externalRelay.host` is set (cluster values): the chart refuses to upgrade a release to a relay without the credentials
+        # it generated at the install, so they are generated by `mailu-pre`
+        externalRelay:
+          existingSecret: mailu-external-relay
+
+        initialAccount:
+          enabled: true
+          username: admin
+          domain: "{{ .Values.app.domain }}"
+          mode: ifmissing
+          existingSecret: mailu-initial-account
+          existingSecretPasswordKey: password
+
+        # the login by the forward auth of Authelia (`expose` below)
+        proxyAuth:
+          header: Remote-Email
+          create: "true"
+          whitelist: 10.42.0.0/16 # the pods of the cluster (the Gateway has an address of it, see the policy `mailu-front`)
+
+        # the admin sends it from its own process (SMTP to postfix, which the policies do not allow: nothing relays without authenticating), the
+        # first login of a user then hangs until the front times out (504). It asks to change the password, the users have none (Authelia)
+        welcomeMessage:
+          enabled: false
+
+        # the creation of the accounts of the apps (`mailu-post`). The web path `/api` of the route of the web UI is behind the forward auth too
+        api:
+          enabled: true
+          existingSecret: mailu-api
+          existingSecretTokenKey: api-token
+          webPath: /api
+
         global:
           storageClass: longhorn-db
           database:
@@ -600,11 +683,10 @@ resources:
           updateStrategy:
             type: Recreate # the volumes are ReadWriteOnce
 
-          # useless with the vpn, but required to have the proxy protocol
+          # the service `mailu-front-ext` of the mail ports, for `edge` (the PROXY protocol is enabled on the ports it exposes)
           externalService:
             enabled: true
-            type: LoadBalancer
-            externalTrafficPolicy: Cluster
+            type: ClusterIP
 
         mariadb:
           enabled: true
@@ -627,11 +709,17 @@ resources:
               enabled: true
               storageClass: longhorn-db
 
+        # `global.storageClass` is only used by clamav and the databases: the volumes of the other components need their own class, they are
+        # created without one (and stay Pending, there is no default class) otherwise.
         admin:
+          persistence:
+            storageClass: longhorn-db
           updateStrategy:
             type: Recreate
 
         postfix:
+          persistence:
+            storageClass: longhorn-db
           updateStrategy:
             type: Recreate
 
@@ -658,6 +746,8 @@ resources:
               cpu: 2
 
         rspamd:
+          persistence:
+            storageClass: longhorn-db
           updateStrategy:
             type: Recreate
           resources:
@@ -671,6 +761,25 @@ resources:
         clamav:
           persistence:
             storageClass: longhorn-files
+          # non root (the entrypoint `/init-unprivileged`, see the post renderer `clamav-unprivileged`)
+          podSecurityContext:
+            enabled: true
+            fsGroup: 1000
+          containerSecurityContext:
+            enabled: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          extraVolumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: log, mountPath: /var/log/clamav}
+          extraVolumes:
+            - {name: tmp, emptyDir: {}}
+            - {name: log, emptyDir: {}}
           resources:
             requests:
               memory: 1.5Gi
@@ -680,6 +789,8 @@ resources:
               cpu: 1
 
         webmail:
+          persistence:
+            storageClass: longhorn-db
           updateStrategy:
             type: Recreate
           resources:
@@ -692,57 +803,161 @@ resources:
 
         webdav:
           enabled: true
+          persistence:
+            storageClass: longhorn-db
           updateStrategy:
             type: Recreate
+          podSecurityContext:
+            enabled: true
+            fsGroup: 1001
+          containerSecurityContext:
+            enabled: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          extraVolumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          extraVolumes:
+            - {name: tmp, emptyDir: {}}
 
-    # the public exposure, applied once mailu is deployed and not waited for
-    mailu-integration:
-      install:
-        disableWait: true
-      upgrade:
-        disableWait: true
+        # these images already have a non root user (`nobody` and 35002)
+        oletools:
+          containerSecurityContext:
+            enabled: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+
+        tika:
+          containerSecurityContext:
+            enabled: true
+            runAsUser: 35002
+            runAsGroup: 35002
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          extraVolumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          extraVolumes:
+            - {name: tmp, emptyDir: {}}
+
+    # The accounts, created through the API of mailu once it runs:
+    #  - the account `authelia@<domain>` of the notifier of Authelia, with the password of the secret `mailu-authelia` (the account is created,
+    #    or its password is set when it exists)
+    #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`), at the email of the user (the one Authelia gives to
+    #    the web UI, `proxyAuth`), created with a random password and never changed after: the user sets its password in the web UI. A user whose
+    #    email is not in `app.domain` is skipped (logged), and the account of a user removed from the group is kept (its mails).
+    # The Job is named after its revision and the users: change the 2 of its name when its spec changes (immutable fields), or delete it to run
+    # it again (a new database).
+    mailu-post:
       dependsOn:
         - ref:mailu
-        - name: app-cert-manager
-          namespace: cert-manager
-        - name: app-gateway-api
-          namespace: gateway-api
       values:
         resources:
-          # Web UI exposed by the Cilium Gateway `shared` (cilium), TLS terminated by the Gateway.
-          # It is not protected by forward auth: mailu has its own login.
-          # The mail protocols are not exposed by the Gateway, they come through the vpn sidecars of the front and postfix pods.
-          listenerSets:
-            mailu:
-              parentRef:
-                group: gateway.networking.k8s.io
-                kind: Gateway
-                name: shared
-                namespace: cilium
-              listeners:
-                https:
-                  name: https
-                  hostname: mail.{{ .Values.app.domain }}
-                  port: 443
-                  protocol: HTTPS
-                  tls:
-                    mode: Terminate
-                    certificateRefs:
-                      tls:
-                        name: ref:certManagerCertificates/mailu
-                  allowedRoutes:
-                    namespaces:
-                      from: Same
+          jobs:
+            mailu-accounts:
+              fullNameOverride: 'mailu-accounts-{{ list 2 .Values.app.domain (.Values.app.lldapUsers | default dict) | toJson | sha256sum | trunc 10 }}'
+              backoffLimit: 0
+              activeDeadlineSeconds: 1200
+              template:
+                spec:
+                  restartPolicy: Never
+                  securityContext:
+                    runAsUser: 1000
+                    runAsGroup: 1000
+                  containers:
+                    accounts:
+                      name: accounts
+                      image: curlimages/curl:8.23.0 # renovate: versioning=loose
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
+                      command: [ sh, -ec ]
+                      args:
+                        - |
+                          api=http://mailu-admin:8080/api/v1
+                          auth="Authorization: Bearer $API_TOKEN"
+                          # the domain is created by the admin of mailu at its start (`initialAccount`)
+                          until curl -fsS -H "$auth" "$api/domain/$DOMAIN" > /dev/null; do sleep 5; done
+                          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$AUTHELIA_EMAIL")
+                          case "$code" in
+                            200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+                                   -d "{\"raw_password\":\"$AUTHELIA_PASSWORD\"}" "$api/user/$AUTHELIA_EMAIL" ;;
+                            404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
+                                   -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
+                            *) echo "unexpected status $code"; exit 1 ;;
+                          esac
+                          printf '%s\n' "$ACCOUNTS" | while read -r id email name; do
+                            case "$id" in ''|'#'*) continue ;; esac
+                            case "$email" in
+                              *"@$DOMAIN") ;;
+                              *) echo "skip $id: its email '$email' is not in $DOMAIN"; continue ;;
+                            esac
+                            name=$(printf '%s' "$name" | tr -d '"\\')
+                            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
+                            case "$code" in
+                              200) echo "$email exists" ;;
+                              404) password=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
+                                   curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
+                                     -d "{\"email\":\"$email\",\"raw_password\":\"$password\",\"displayed_name\":\"$name\",\"comment\":\"lldap user $id\"}" "$api/user" ;;
+                              *) echo "unexpected status $code for $email"; exit 1 ;;
+                            esac
+                          done
+                      env:
+                        DOMAIN: "{{ .Values.app.domain }}"
+                        AUTHELIA_EMAIL: authelia@{{ .Values.app.domain }}
+                        ACCOUNTS: |
+                          # <id> <email> <display name>, the users of lldap member of `app_mailu`
+                          {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
+                          {{- $u := $user | default dict }}
+                          {{- if has "app_mailu" ($u.groups | default list) }}
+                          {{ $id }} {{ $u.email | default "-" }} {{ $u.displayName | default $id }}
+                          {{- end }}
+                          {{- end }}
+                        API_TOKEN:
+                          secretKeyRef:
+                            name: mailu-api
+                            key: api-token
+                        AUTHELIA_PASSWORD:
+                          secretKeyRef:
+                            name: mailu-authelia
+                            key: password
 
+    # The public exposure of the web UI by `expose` below, merged with the generated release: the contacts and the calendars have no forward auth.
+    # The mail protocols are not exposed by the Gateway, they come through `edge`.
+    mailu-integration:
+      values:
+        resources:
           httpRoutes:
             mailu:
-              parentRefs:
-                mailu: ref:mailu
-              hostnames:
-                mail: mail.{{ .Values.app.domain }}
               rules:
-                root:
+                webdav: # the DAV clients can not follow the redirect to the login page: they use the passwords of mailu
+                  matches:
+                    webdav:
+                      path:
+                        type: PathPrefix
+                        value: /webdav
                   backendRefs:
                     front:
                       name: mailu-front
                       port: 80
+
+expose:
+  mailu: # the forward auth of Authelia, whose header is the one of `proxyAuth`
+    service: mailu-front
+    port: 80
+    hostname: mailu # the web UI: `mail.<domain>` is the name of the mail protocols (certificate `tls-mailu`, MX, relay)
+    auth: authelia

@@ -30,11 +30,14 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `kured` | Platform | Reboots the nodes one at a time once an upgrade is pending, blocked while a node or the control plane is in trouble |
 | `kyverno` | Security | Kubernetes policy engine (admission controller) |
 | `kyverno-config` | Security | Kyverno ClusterPolicies |
+| `livekit` | Productivity | Media server (SFU) of the Matrix calls of `tuwunel` (required by it) |
 | `lldap` | Security | Lightweight LDAP server (user directory for SSO) |
 | `longhorn` | Storage | Distributed block storage for Kubernetes |
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |
 | `metrics-server` | Platform | Kubernetes resource metrics (used by HPA and `kubectl top`) |
+| `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms) |
+| `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms) |
 | `multus` | Networking | Meta-CNI plugin for attaching multiple network interfaces to pods |
 | `multus-config` | Networking | NetworkAttachmentDefinitions for Multus |
 | `paperless` | Productivity | Document management with OCR and full text search (Paperless-ngx), SSO with Authelia |
@@ -50,7 +53,8 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `terraform` | Platform | Terraform runner for cloud resources |
 | `traefik` | Networking | Ingress controller and reverse proxy |
 | `traefik-config` | Networking | Traefik middlewares and IngressRoute defaults |
-| `tuwunel` | Productivity | Private Matrix homeserver (chat, no federation), SSO with Authelia |
+| `tuwunel` | Productivity | Private Matrix homeserver (chat and video calls with LiveKit, no federation), SSO with Authelia |
+| `vaultwarden` | Productivity | Password manager (Bitwarden compatible server), SSO with Authelia |
 | `whoami` | Networking | Request echo server to check the Gateway, TLS and the Authelia forward auth headers |
 
 ## App Directory Layout

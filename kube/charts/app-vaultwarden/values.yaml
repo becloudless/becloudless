@@ -1,0 +1,142 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Vaultwarden (https://github.com/dani-garcia/vaultwarden): a Bitwarden compatible server for the passwords of the users (web vault,
+# browser extensions, desktop and mobile apps).
+#
+# The login is the SSO of authelia only (`SSO_ONLY`): the users of the group `app_vaultwarden` get their account at
+# their first login, from their email. Authelia only authenticates: the master password is still asked to unlock the vault, and it is
+# the only key of the data (nobody can recover it). The sessions are the ones of Vaultwarden (`SSO_AUTH_ONLY_NOT_SESSION`): a user
+# is not logged out of the apps when the tokens of authelia expire, but is not logged out either when the access is removed in authelia.
+# Not configured: the administration page (`ADMIN_TOKEN` is not set, `/admin` is disabled), the mails, the icons of the websites (the
+# server would call the websites of the passwords of the users, and has no egress for it).
+# The attachments, the sends and the key signing the tokens are in the volume `vaultwarden-data`, the rest is in the database.
+
+resources:
+
+  ciliumNetworkPolicies:
+    vaultwarden:
+      endpointSelector: ref:vaultwarden
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8080]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: vaultwarden-postgresql}
+          toPorts: [5432]
+        authelia: # the OIDC issuer is the public address of authelia
+          toFQDNs:
+            authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
+          toPorts: [443]
+        gateway: # the public addresses of the cluster are the gateway for the pods
+          toEntities: [ingress]
+          toPorts: [443]
+
+  fluxHelmReleases:
+    vaultwarden-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          vaultwarden:
+            matchLabels: {app.kubernetes.io/instance: vaultwarden, app.kubernetes.io/component: vaultwarden}
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    vaultwarden:
+      dependsOn:
+        - ref:vaultwarden-pre
+        - ref:vaultwarden-postgresql
+      values:
+        resources:
+          persistentVolumeClaims:
+            vaultwarden-data:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 5Gi
+
+          deployments:
+            vaultwarden:
+              replicas: 1 # the attachments are in a volume that only one pod can use
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    fsGroup: 1000
+                  containers:
+                    vaultwarden:
+                      name: vaultwarden
+                      image: vaultwarden/server:1.37.5 # renovate: datasource=docker packageName=vaultwarden/server versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8080
+                      # The variables are sorted by name when the pod is rendered, and `$(NAME)` only gets the variables defined before it:
+                      # `DATABASE_PASSWORD` is named before `DATABASE_URL`.
+                      env:
+                        ROCKET_PORT: "8080" # the image listens on the port 80
+                        DOMAIN: https://vaultwarden.{{ .Values.app.domain }}
+                        DATABASE_PASSWORD:
+                          secretKeyRef:
+                            name: vaultwarden-postgresql-app
+                            key: password
+                        DATABASE_URL: postgresql://app:$(DATABASE_PASSWORD)@vaultwarden-postgresql-rw:5432/app?sslmode=require
+                        SIGNUPS_ALLOWED: "false" # the accounts are created by the SSO (`SSO_SIGNUPS_ALLOWED`, the access is the one of authelia)
+                        PASSWORD_HINTS_ALLOWED: "false" # without mails the hint of a user would be shown to anybody on the login page
+                        DISABLE_ICON_DOWNLOAD: "true"
+                        # SSO with authelia, the callback is /identity/connect/oidc-signin
+                        SSO_ENABLED: "true"
+                        SSO_ONLY: "true"
+                        SSO_AUTHORITY: https://authelia.{{ .Values.app.domain }}
+                        SSO_AUTH_ONLY_NOT_SESSION: "true"
+                        SSO_CLIENT_ID:
+                          secretKeyRef:
+                            name: ref:vaultwarden-oidc
+                            key: client-id
+                        SSO_CLIENT_SECRET:
+                          secretKeyRef:
+                            name: ref:vaultwarden-oidc
+                            key: secret
+                      probe:
+                        httpGet:
+                          path: /alive
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        data:
+                          name: data
+                          mountPath: /data
+                  volumes:
+                    data:
+                      name: data
+                      persistentVolumeClaim:
+                        claimName: ref:vaultwarden-data
+
+          services:
+            vaultwarden:
+              ports:
+                http:
+                  port: 8080
+
+expose:
+  vaultwarden: # no forward auth: the apps and the browser extensions can not follow the login redirect, Vaultwarden has its own SSO
+    port: 8080
+    timeouts:
+      request: 0s # the notifications (WebSocket) and the uploads of attachments can be long
+
+oidc:
+  vaultwarden: {}

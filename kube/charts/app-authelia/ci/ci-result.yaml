@@ -29,11 +29,14 @@ spec:
     - ports:
       - port: "5432"
         protocol: TCP
-  - toFQDNs:
-    - matchName: mail.test.com
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: front
+        k8s:app.kubernetes.io/name: mailu
+        k8s:io.kubernetes.pod.namespace: mailu
     toPorts:
     - ports:
-      - port: "465"
+      - port: "10025"
         protocol: TCP
   - toEndpoints:
     - matchLabels:
@@ -104,7 +107,6 @@ spec:
           - homer.test.com
           - lldap.test.com
           - longhorn.test.com
-          - mail.test.com
           - grafana.test.com
           - alertmanager.test.com
           - prometheus.test.com
@@ -133,6 +135,12 @@ spec:
           policy: two_factor
           subject:
           - - group:app_jellyfin
+          - - group:role_admin
+        - domain:
+          - mailu.test.com
+          policy: two_factor
+          subject:
+          - - group:app_mailu
           - - group:role_admin
         - domain:
           - forgejo.test.com
@@ -195,14 +203,12 @@ spec:
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_forgejo
             immich_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_immich
               - policy: one_factor
                 subject:
@@ -212,50 +218,57 @@ spec:
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_jellyfin
             kubernetes_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_kubernetes
             paperless_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_paperless
             seafile_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_seafile
             seerr_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_seerr
             sftp_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_sftp
+            su_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:su_all
+                - group:su_jellyfin
+                - group:su_paperless
             tuwunel_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_tuwunel
+            vaultwarden_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:app_vaultwarden
           claims_policies:
             grafana:
               id_token:
@@ -493,6 +506,29 @@ spec:
             token_endpoint_auth_method: client_secret_basic
             userinfo_signed_response_alg: none
           - access_token_signed_response_alg: none
+            authorization_policy: su_authz
+            client_id: '{{ secret "/secrets/authelia-oidc-su/client-id" }}'
+            client_name: su
+            client_secret:
+              path: /config/oidc-su.hash
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: ""
+            pre_configured_consent_duration: 1 year
+            public: false
+            redirect_uris:
+            - https://su.test.com/callback
+            require_pkce: false
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
+            - groups
+            token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
             authorization_policy: tuwunel_authz
             claims_policy: tuwunel
             client_id: '{{ secret "/secrets/authelia-oidc-tuwunel/client-id" }}'
@@ -521,6 +557,28 @@ spec:
             - groups
             token_endpoint_auth_method: client_secret_post
             userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
+            authorization_policy: vaultwarden_authz
+            client_id: '{{ secret "/secrets/authelia-oidc-vaultwarden/client-id" }}'
+            client_name: Vaultwarden
+            client_secret:
+              path: /config/oidc-vaultwarden.hash
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: S256
+            pre_configured_consent_duration: 1 year
+            public: false
+            redirect_uris:
+            - https://vaultwarden.test.com/identity/connect/oidc-signin
+            require_pkce: true
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
+            token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
           enabled: true
           hmac_secret:
             secret_name: authelia-generated
@@ -544,12 +602,21 @@ spec:
       notifier:
         disable_startup_check: false
         filesystem:
-          enabled: true
-        smtp:
-          address: submissions://mail.test.com:465
           enabled: false
-          password: {}
+        smtp:
+          address: submission://mailu-front.mailu.svc.cluster.local:10025
+          disable_require_tls: false
+          enabled: true
+          password:
+            path: password
+            secret_name: authelia-mailu
+            value: password
           sender: test Authelia <authelia@test.com>
+          timeout: 30 seconds
+          tls:
+            minimum_version: TLS1.2
+            server_name: mail.test.com
+            skip_verify: false
           username: authelia@test.com
       password_policy:
         zxcvbn:
@@ -595,6 +662,8 @@ spec:
         issuer: test Authelia
       webauthn:
         display_name: test Authelia
+    image:
+      tag: 4.39.28
     ingress:
       enabled: false
     pod:
@@ -612,7 +681,7 @@ spec:
       - command:
         - sh
         - -ec
-        - |
+        - |-
           for dir in /secrets/authelia-oidc-*; do
             client=${dir#/secrets/authelia-oidc-}
             hash=$(authelia crypto hash generate pbkdf2 --variant sha512 --password "$(cat $dir/secret)" | sed 's/^Digest: //')
@@ -653,11 +722,17 @@ spec:
         - mountPath: /secrets/authelia-oidc-sftp
           name: secret-authelia-oidc-sftp
           readOnly: true
+        - mountPath: /secrets/authelia-oidc-su
+          name: secret-authelia-oidc-su
+          readOnly: true
         - mountPath: /secrets/authelia-oidc-tuwunel
           name: secret-authelia-oidc-tuwunel
           readOnly: true
+        - mountPath: /secrets/authelia-oidc-vaultwarden
+          name: secret-authelia-oidc-vaultwarden
+          readOnly: true
       kind: Deployment
-      replicas: 1
+      replicas: 2
       securityContext:
         container:
           allowPrivilegeEscalation: false
@@ -676,6 +751,7 @@ spec:
         authelia-generated: {}
         authelia-jwks: {}
         authelia-ldap: {}
+        authelia-mailu: {}
         authelia-oidc-forgejo: {}
         authelia-oidc-grafana: {}
         authelia-oidc-immich: {}
@@ -684,7 +760,9 @@ spec:
         authelia-oidc-seafile: {}
         authelia-oidc-seerr: {}
         authelia-oidc-sftp: {}
+        authelia-oidc-su: {}
         authelia-oidc-tuwunel: {}
+        authelia-oidc-vaultwarden: {}
         authelia-postgresql-app: {}
         authelia-valkey: {}
 ---
@@ -759,6 +837,9 @@ spec:
           authelia-ldap:
             name: authelia-ldap
             namespace: default
+          authelia-mailu:
+            name: authelia-mailu
+            namespace: default
         roleBindings:
           forgejo-secrets-reader:
             name: forgejo-secrets-reader
@@ -784,8 +865,14 @@ spec:
           sftp-secrets-reader:
             name: sftp-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
+            namespace: default
+          vaultwarden-secrets-reader:
+            name: vaultwarden-secrets-reader
             namespace: default
         roles:
           forgejo-secrets-reader:
@@ -812,16 +899,28 @@ spec:
           sftp-secrets-reader:
             name: sftp-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
+            namespace: default
+          vaultwarden-secrets-reader:
+            name: vaultwarden-secrets-reader
             namespace: default
         secretStores:
           lldap:
             name: lldap
             namespace: default
+          mailu:
+            name: mailu
+            namespace: default
         serviceAccounts:
           lldap-reader:
             name: lldap-reader
+            namespace: default
+          mailu-reader:
+            name: mailu-reader
             namespace: default
         stringSecrets:
           authelia-generated:
@@ -851,8 +950,14 @@ spec:
           authelia-oidc-sftp:
             name: authelia-oidc-sftp
             namespace: default
+          authelia-oidc-su:
+            name: authelia-oidc-su
+            namespace: default
           authelia-oidc-tuwunel:
             name: authelia-oidc-tuwunel
+            namespace: default
+          authelia-oidc-vaultwarden:
+            name: authelia-oidc-vaultwarden
             namespace: default
     resources:
       certManagerCertificates:
@@ -907,10 +1012,18 @@ spec:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: homer
+            lldap:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: lldap
             longhorn:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: longhorn-system
+            mailu:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: mailu
             prometheus:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
@@ -1051,6 +1164,9 @@ spec:
           authelia-ldap:
             name: authelia-ldap
             namespace: default
+          authelia-mailu:
+            name: authelia-mailu
+            namespace: default
         roleBindings:
           forgejo-secrets-reader:
             name: forgejo-secrets-reader
@@ -1076,8 +1192,14 @@ spec:
           sftp-secrets-reader:
             name: sftp-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
+            namespace: default
+          vaultwarden-secrets-reader:
+            name: vaultwarden-secrets-reader
             namespace: default
         roles:
           forgejo-secrets-reader:
@@ -1104,16 +1226,28 @@ spec:
           sftp-secrets-reader:
             name: sftp-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
+            namespace: default
+          vaultwarden-secrets-reader:
+            name: vaultwarden-secrets-reader
             namespace: default
         secretStores:
           lldap:
             name: lldap
             namespace: default
+          mailu:
+            name: mailu
+            namespace: default
         serviceAccounts:
           lldap-reader:
             name: lldap-reader
+            namespace: default
+          mailu-reader:
+            name: mailu-reader
             namespace: default
         stringSecrets:
           authelia-generated:
@@ -1143,8 +1277,14 @@ spec:
           authelia-oidc-sftp:
             name: authelia-oidc-sftp
             namespace: default
+          authelia-oidc-su:
+            name: authelia-oidc-su
+            namespace: default
           authelia-oidc-tuwunel:
             name: authelia-oidc-tuwunel
+            namespace: default
+          authelia-oidc-vaultwarden:
+            name: authelia-oidc-vaultwarden
             namespace: default
     resources:
       certManagerCertificates:
@@ -1164,6 +1304,15 @@ spec:
               secretKey: password
           refreshInterval: 1h
           secretStoreRef: ref:lldap
+        authelia-mailu:
+          data:
+            password:
+              remoteRef:
+                key: mailu-authelia
+                property: password
+              secretKey: password
+          refreshInterval: 1h
+          secretStoreRef: ref:mailu
       roleBindings:
         forgejo-secrets-reader:
           roleRef: ref:forgejo-secrets-reader
@@ -1221,6 +1370,13 @@ spec:
               kind: ServiceAccount
               name: authelia-reader
               namespace: sftp
+        su-secrets-reader:
+          roleRef: ref:su-secrets-reader
+          subjects:
+            authelia-reader:
+              kind: ServiceAccount
+              name: authelia-reader
+              namespace: su
         tuwunel-secrets-reader:
           roleRef: ref:tuwunel-secrets-reader
           subjects:
@@ -1228,6 +1384,13 @@ spec:
               kind: ServiceAccount
               name: authelia-reader
               namespace: tuwunel
+        vaultwarden-secrets-reader:
+          roleRef: ref:vaultwarden-secrets-reader
+          subjects:
+            authelia-reader:
+              kind: ServiceAccount
+              name: authelia-reader
+              namespace: vaultwarden
       roles:
         forgejo-secrets-reader:
           rules:
@@ -1317,6 +1480,17 @@ spec:
               - secrets
               verbs:
               - get
+        su-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - authelia-oidc-su
+              resources:
+              - secrets
+              verbs:
+              - get
         tuwunel-secrets-reader:
           rules:
             secrets:
@@ -1324,6 +1498,17 @@ spec:
               - ""
               resourceNames:
               - authelia-oidc-tuwunel
+              resources:
+              - secrets
+              verbs:
+              - get
+        vaultwarden-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - authelia-oidc-vaultwarden
               resources:
               - secrets
               verbs:
@@ -1341,8 +1526,22 @@ spec:
                   key: ca.crt
                   name: kube-root-ca.crt
                   type: ConfigMap
+        mailu:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:mailu-reader
+              remoteNamespace: mailu
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
       serviceAccounts:
         lldap-reader:
+          automountServiceAccountToken: false
+        mailu-reader:
           automountServiceAccountToken: false
       stringSecrets:
         authelia-generated:
@@ -1385,7 +1584,15 @@ spec:
           fields:
             client-id: {}
             secret: {}
+        authelia-oidc-su:
+          fields:
+            client-id: {}
+            secret: {}
         authelia-oidc-tuwunel:
+          fields:
+            client-id: {}
+            secret: {}
+        authelia-oidc-vaultwarden:
           fields:
             client-id: {}
             secret: {}

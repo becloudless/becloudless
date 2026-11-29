@@ -45,6 +45,15 @@ spec:
         protocol: TCP
       - port: "6360"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: su
+        k8s:app.kubernetes.io/instance: su
+        k8s:io.kubernetes.pod.namespace: su
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
 ---
 # Source: app-lldap/templates/loader.yaml
 apiVersion: cilium.io/v2
@@ -161,9 +170,15 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -174,6 +189,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-su:
+            name: lldap-su
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -390,9 +408,15 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -403,6 +427,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-su:
+            name: lldap-su
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -457,6 +484,28 @@ spec:
                 backend:
                   name: ref:lldap
                   port: 17170
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
       listenerSets:
         lldap:
           listeners:
@@ -598,9 +647,15 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -611,6 +666,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-su:
+            name: lldap-su
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -652,6 +710,7 @@ spec:
               {"name":"app_immich"}
               {"name":"app_immich_one_factor"}
               {"name":"app_jellyfin"}
+              {"name":"app_mailu"}
               {"name":"app_paperless"}
               {"name":"app_pushprox"}
               {"name":"app_seafile"}
@@ -659,16 +718,23 @@ spec:
               {"name":"app_sftp"}
               {"name":"app_syncthing"}
               {"name":"app_tuwunel"}
-            users-schema.json: '[{"attributeType":"INTEGER","isEditable":false,"isList":false,"isVisible":true,"name":"immichquota"},{"attributeType":"STRING","isEditable":false,"isList":false,"isVisible":true,"name":"immichrole"},{"attributeType":"STRING","isEditable":false,"isList":false,"isVisible":true,"name":"sshpublickey"}]'
+              {"name":"app_vaultwarden"}
+              {"name":"su_all"}
+              {"name":"su_jellyfin"}
+              {"name":"adm_jellyfin"}
+              {"name":"su_paperless"}
+              {"name":"adm_paperless"}
+            users-schema.json: '[{"attributeType":"INTEGER","isEditable":false,"isList":false,"isVisible":true,"name":"immichquota"},{"attributeType":"STRING","isEditable":false,"isList":false,"isVisible":true,"name":"immichrole"},{"attributeType":"STRING","isEditable":false,"isList":false,"isVisible":true,"name":"sshpublickey"},{"attributeType":"STRING","isEditable":false,"isList":true,"isVisible":true,"name":"suleases"}]'
             users.json: |-
               {"displayName":"Authelia","email":"authelia@test.com","groups":["lldap_password_manager","lldap_strict_readonly"],"id":"authelia","password_file":"/secrets/authelia/password"}
-              {"email":"guest@test.com","id":"guest"}
-              {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_admin","role_user"],"id":"n0rad","immichquota":45,"immichrole":"admin"}
+              {"displayName":"su","email":"su@test.com","groups":["lldap_admin"],"id":"su","password_file":"/secrets/su/password"}
+              {"email":"guest@test.com","groups":["app_jellyfin","su_jellyfin"],"id":"guest"}
+              {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_admin","role_user","app_jellyfin","app_paperless","su_all"],"id":"n0rad","immichquota":45,"immichrole":"admin"}
       jobs:
         lldap-bootstrap:
           activeDeadlineSeconds: 600
           backoffLimit: 0
-          fullNameOverride: lldap-bootstrap-1a05a9c513
+          fullNameOverride: lldap-bootstrap-c1e4dc160c
           template:
             spec:
               containers:
@@ -709,6 +775,10 @@ spec:
                       mountPath: /setup
                       name: setup
                       readOnly: true
+                    su:
+                      mountPath: /secrets/su
+                      name: su
+                      readOnly: true
               restartPolicy: Never
               securityContext:
                 runAsGroup: 1000
@@ -722,6 +792,10 @@ spec:
                   configMap:
                     name: ref:lldap-bootstrap
                   name: setup
+                su:
+                  name: su
+                  secret:
+                    secretName: ref:lldap-su
 ---
 # Source: app-lldap/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -869,9 +943,15 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -882,6 +962,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-su:
+            name: lldap-su
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -928,6 +1011,13 @@ spec:
               kind: ServiceAccount
               name: lldap-reader
               namespace: authelia
+        su-secrets-reader:
+          roleRef: ref:su-secrets-reader
+          subjects:
+            lldap-reader:
+              kind: ServiceAccount
+              name: lldap-reader
+              namespace: su
       roles:
         authelia-secrets-reader:
           rules:
@@ -936,6 +1026,17 @@ spec:
               - ""
               resourceNames:
               - lldap-authelia
+              resources:
+              - secrets
+              verbs:
+              - get
+        su-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - lldap-su
               resources:
               - secrets
               verbs:
@@ -956,6 +1057,9 @@ spec:
               fieldName: LLDAP_LDAP_USER_DN
             user-pass:
               fieldName: LLDAP_LDAP_USER_PASS
+        lldap-su:
+          fields:
+            password: {}
 ---
 # Source: app-lldap/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -1050,9 +1154,15 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -1063,6 +1173,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-su:
+            name: lldap-su
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:

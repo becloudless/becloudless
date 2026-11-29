@@ -5,6 +5,7 @@
 #
 #   client -> edge node (haproxy: 80/443, by the SNI / Host) -> WireGuard tunnel -> this pod (haproxy) -> Gateway `shared` of the cluster
 #   client -> edge node (haproxy: the `tcp` ports, 25/465/993 for a mail server) -> tunnel -> this pod -> the service of the mail server
+#   client -> edge node (nginx: the `udp` ports, the media of the calls) -> tunnel -> this pod (nginx, a session for each client) -> the service of the server
 #   mail server -> this pod (service `edge-relay`: the outgoing mails) -> tunnel -> postfix of an edge node -> the internet, from the address of the edge node
 #
 # The pod dials every edge node (the edge nodes only listen), so the cluster needs no open port nor public address. Each haproxy sends the address of the
@@ -16,7 +17,7 @@
 # (`addresses` of the Gateway `shared` in `cilium-post`), that nobody uses.
 #
 # The `tcp` services (the mail ports) do not go through the Gateway: this pod sends the PROXY header to the service of the server, which must read
-# it from this pod only (stalwart: `overrideProxyTrustedNetworks` of its mail listeners, see its chart).
+# it from this pod only (stalwart: `overrideProxyTrustedNetworks` of its mail listeners, see its chart; mailu: `ingress.proxyProtocol`, see its chart).
 #
 # Order of the change on a running cluster: deploy this app with `nodes` and the secret but no `loadBalancerIP` (the service takes any address),
 # then move the Gateway and set the Cilium values above, then set `loadBalancerIP`. The names of the apps point to the public addresses of the
@@ -46,10 +47,21 @@ nodes: {}
 
 # The TCP services (not HTTP: the mail protocols) published by the edge nodes (`bcl.edge.upstream.tcpPorts`), by name: `port` is the public
 # port, `backend` the `host:port` of the server inside the cluster, which gets the PROXY header (v2) of the edge node with the address of the client.
-# This pod listens for the edge nodes on `tcpPortOffset` + `port`.
+# This pod listens for the edge nodes on `tcpPortOffset` + `port`. A server that does not read the PROXY header (a media server) sets
+# `proxyProtocol: false`: this pod then sends the plain stream (the server does not see the address of the client).
 #   smtp: {port: 25, backend: stalwart.stalwart.svc:25}
+#   media: {port: 7881, backend: livekit.livekit.svc:7881, proxyProtocol: false}
 tcp: {}
 tcpPortOffset: 10000
+
+# The UDP services (the media of the calls) published by the edge nodes (`bcl.edge.upstream.udpPorts`), by name: `port` is the public port,
+# `backend` the `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`: nginx does
+# not use the search domains, and resolves it when a client comes, so the pod starts without the server). There is no PROXY header for UDP: the
+# server sees the address of this pod. This pod listens for the edge nodes on `udpPortOffset` + `port`, one session for each client (it ends after
+# 60 seconds without a datagram).
+#   media: {port: 7882, backend: livekit.livekit.svc.cluster.local:7882}
+udp: {}
+udpPortOffset: 10000
 
 # The relay of the outgoing mails: the Service `edge-relay` (port 2525) sends to the postfix of the edge nodes (`bcl.edge.relay`,
 # same port), so the mails leave from the public address of an edge node (one of them, in turn).
@@ -154,7 +166,7 @@ resources:
                     default_backend svc-{{ $name }}
 
                   backend svc-{{ $name }}
-                    server {{ $name }} {{ $svc.backend }} send-proxy-v2 resolvers cluster init-addr none
+                    server {{ $name }} {{ $svc.backend }}{{ if ne (toString $svc.proxyProtocol) "false" }} send-proxy-v2{{ end }} resolvers cluster init-addr none
                   {{- end }}
 
                   # The relay of the outgoing mails: one of the edge nodes, in turn (the connection leaves by the tunnel)
@@ -187,6 +199,32 @@ resources:
                   {{- end }}
                   ip link set wg0 mtu 1380 up
                   exec sleep infinity
+
+                # The `udp` services (nginx, a stream proxy keeps a session for each client): the edge nodes send to the tunnel address of this pod.
+                # The resolver is the one of the pod (nginx does not read `resolv.conf`), the names of the backends are resolved when a client comes.
+                udp.sh: |
+                  set -eu
+                  resolver=$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf)
+                  sed "s/__RESOLVER__/$resolver/" /config/nginx.conf > /tmp/nginx.conf
+                  exec nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;'
+
+                nginx.conf: |
+                  worker_processes 1;
+                  pid /tmp/nginx.pid;
+                  error_log stderr warn;
+                  events { worker_connections 1024; }
+                  stream {
+                    resolver __RESOLVER__ valid=10s ipv6=off;
+                  {{- $udpOffset := int .Values.udpPortOffset }}
+                  {{- range $name, $svc := .Values.udp }}
+                    server {
+                      listen {{ add (int $svc.port) $udpOffset }} udp;
+                      set $backend {{ $svc.backend }};
+                      proxy_pass $backend;
+                      proxy_timeout 60s;
+                    }
+                  {{- end }}
+                  }
 
           deployments:
             edge:
@@ -255,6 +293,22 @@ resources:
                           name: haproxy-config
                           mountPath: /usr/local/etc/haproxy
                           readOnly: true
+                    udp:
+                      name: udp
+                      image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine # renovate: versioning=loose
+                      command: [ sh, /config/udp.sh ]
+                      securityContext:
+                        runAsNonRoot: true
+                        runAsUser: 101 # nginx
+                        runAsGroup: 101
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: udp-config
+                          mountPath: /config
+                          readOnly: true
                   volumes:
                     wireguard-config:
                       name: wireguard-config
@@ -262,6 +316,10 @@ resources:
                         name: ref:config
                     haproxy-config:
                       name: haproxy-config
+                      configMap:
+                        name: ref:config
+                    udp-config:
+                      name: udp-config
                       configMap:
                         name: ref:config
                     wireguard-key:

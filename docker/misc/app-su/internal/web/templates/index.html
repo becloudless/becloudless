@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>su</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 36rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
+h1 { font-size: 1.4rem; }
+ul { list-style: none; padding: 0; }
+li { display: flex; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid #ddd; }
+.name { flex: 1; font-weight: 600; }
+.state { color: #a40; font-size: .9rem; }
+form { margin: 0; }
+button { padding: .35rem .8rem; cursor: pointer; }
+.note { color: #666; font-size: .85rem; margin-top: 1.5rem; }
+</style>
+</head>
+<body>
+<h1>Admin access for {{.UserID}}</h1>
+{{if .Apps}}
+<ul>
+{{range $app := .Apps}}
+  <li>
+    <span class="name">{{$app.ID}}</span>
+    {{if $app.Elevated}}<span class="state">admin until {{$app.ExpiresAt}}</span>{{end}}
+    <form method="post" action="/elevate/{{$app.ID}}">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+      <button type="submit">{{if $app.Elevated}}Extend{{else}}Elevate{{end}} ({{$.Duration}})</button>
+    </form>
+    {{if $app.Elevated}}
+    <form method="post" action="/drop/{{$app.ID}}">
+      <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
+      <button type="submit">Drop</button>
+    </form>
+    {{end}}
+  </li>
+{{end}}
+</ul>
+<p class="note">The app reads the new rights when you log in to it: elevating sends you there. If you are still not admin, log out of the app and log in again.</p>
+{{else}}
+<p>No app can be elevated by this account.</p>
+{{end}}
+</body>
+</html>

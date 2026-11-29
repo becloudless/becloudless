@@ -1,0 +1,159 @@
+# yaml-language-server: $schema=./schema/values.schema.json
+
+# LiveKit (https://github.com/livekit/livekit): the media server (SFU) of the calls of Matrix (MatrixRTC, the video calls of Element X from 26.11.0),
+# for the homeserver of `app-tuwunel`. Nothing is stored. Tuwunel issues the tokens to join a call itself (the native mode: older clients can not
+# call, they need lk-jwt-service), and LiveKit tells it who joins and leaves the calls with a webhook.
+# The signaling (WebSocket) is `livekit.<domain>` through the Gateway (`expose` below). The media is UDP 7882 (one port for every call, ICE) and
+# TCP 7881 (the fallback of the clients that can not use UDP): both are published by the edge nodes (the `udp` and the `tcp` of `app-edge`, the
+# latter with `proxyProtocol: false`, and `bcl.edge.upstream.udpPorts` / `tcpPorts` of the nodes, which open the ports). LiveKit does not see the
+# address of the clients (no PROXY header for the media). `nodeIp` is the public address the clients send the media to (the one of the edge node).
+# The key is `matrix` and the secret (`livekit-keys`) is generated here, and copied in the namespace of tuwunel by external-secrets (the store
+# `livekit`, the service account `livekit-reader`, which the role of `livekit-pre` allows to read this secret only), as `jellyfin` and `seerr`.
+# Nothing here depends on tuwunel: its webhook just fails while it is not there.
+
+resources:
+
+  ciliumNetworkPolicies:
+    livekit:
+      endpointSelector: ref:livekit
+      ingress:
+        gateway: # the signaling of the clients, and the requests of tuwunel (the public address is the gateway for the pods)
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [7880]
+        edge: # the media of the clients: the pod of `app-edge`, which gets it from the edge nodes
+          fromEndpoints:
+            edge:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
+          toPorts:
+            media:
+              ports:
+                tcp: {port: "7881", protocol: TCP}
+                udp: {port: "7882", protocol: UDP}
+      egress:
+        tuwunel: # the webhook
+          toEndpoints:
+            tuwunel:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": tuwunel, "k8s:app.kubernetes.io/instance": tuwunel, "k8s:app.kubernetes.io/component": tuwunel}
+          toPorts: [8008]
+
+  fluxHelmReleases:
+    livekit-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          stringSecrets:
+            livekit-keys:
+              fields:
+                api-secret: # signs the tokens of the calls, shared by LiveKit and tuwunel
+                  encoding: hex
+                  length: "32"
+
+          # lets the app `tuwunel` (its SecretStore) read the secret of the key, and only this secret
+          roles:
+            livekit-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ livekit-keys ]
+                  verbs: [ get ]
+
+          roleBindings:
+            livekit-secrets-reader:
+              roleRef: ref:livekit-secrets-reader
+              subjects:
+                livekit-reader:
+                  kind: ServiceAccount
+                  name: livekit-reader
+                  namespace: tuwunel
+
+    livekit:
+      dependsOn:
+        - ref:livekit-pre
+      values:
+        resources:
+          deployments:
+            livekit:
+              replicas: 1 # a call is on one server, the clients are sent to the one of `nodeIp`
+              template:
+                spec:
+                  containers:
+                    livekit:
+                      name: livekit
+                      image: livekit/livekit-server:v1.13.11 # renovate: datasource=docker packageName=livekit/livekit-server versioning=loose
+                      args: [--config, /etc/livekit/livekit.yaml]
+                      ports:
+                        http:
+                          containerPort: 7880
+                        rtc-tcp:
+                          containerPort: 7881
+                        rtc-udp:
+                          containerPort: 7882
+                          protocol: UDP
+                      # `API_SECRET` is named before `LIVEKIT_KEYS`: `$(NAME)` only gets the variables defined before it
+                      env:
+                        API_SECRET:
+                          secretKeyRef:
+                            name: ref:livekit-keys
+                            key: api-secret
+                        LIVEKIT_KEYS: "matrix: $(API_SECRET)"
+                      probe:
+                        httpGet:
+                          path: /
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /etc/livekit
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:livekit-config
+
+          configMaps:
+            livekit-config:
+              data:
+                livekit.yaml: |
+                  port: 7880
+                  rtc:
+                    tcp_port: 7881 # the media of the clients that can not use UDP (ICE over TCP)
+                    udp_port: 7882 # the media of the clients, one port for every call (and not a range, only one is published)
+                    use_external_ip: false
+                  {{- with .Values.nodeIp }}
+                    node_ip: {{ . }}
+                  {{- end }}
+                  webhook:
+                    api_key: matrix
+                    urls:
+                      - http://tuwunel.tuwunel:8008/_tuwunel/livekit/webhook
+
+          services:
+            livekit:
+              ports:
+                http:
+                  port: 7880
+                rtc-tcp:
+                  port: 7881
+                rtc-udp:
+                  port: 7882
+                  protocol: UDP
+
+expose:
+  livekit: # the signaling of the calls: the clients keep a WebSocket open
+    hostname: livekit
+    port: 7880
+    timeouts:
+      request: 0s
+
+# The public address the clients send the media to (an IP, the one of the edge node: the `tcp` and `udp` entries of `app-edge` forward its ports
+# 7881 and 7882 to the service `livekit`). Without it LiveKit advertises its own address and the clients can not reach it.
+nodeIp: ""
