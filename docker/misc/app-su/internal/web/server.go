@@ -55,10 +55,11 @@ type Server struct {
 	codec         *session.Codec
 	publicURL     *url.URL
 	logger        *slog.Logger
+	now           func() time.Time
 }
 
 func NewServer(appRegistry *registry.Registry, elevator Elevator, authenticator Authenticator, codec *session.Codec, publicURL *url.URL, logger *slog.Logger) *Server {
-	return &Server{registry: appRegistry, elevator: elevator, authenticator: authenticator, codec: codec, publicURL: publicURL, logger: logger}
+	return &Server{registry: appRegistry, elevator: elevator, authenticator: authenticator, codec: codec, publicURL: publicURL, logger: logger, now: time.Now}
 }
 
 func (server *Server) Handler() http.Handler {
@@ -167,7 +168,23 @@ func (server *Server) handleCallback(writer http.ResponseWriter, request *http.R
 type appView struct {
 	ID        string
 	Elevated  bool
+	TimeLeft  string
 	ExpiresAt string
+}
+
+// formatTimeLeft is the time before the end of a lease, rounded up to the minute (the page is rendered once, there is no live countdown:
+// the content security policy forbids scripts).
+func formatTimeLeft(left time.Duration) string {
+	minutes := int((left + time.Minute - 1) / time.Minute)
+	switch {
+	case minutes <= 0:
+		return "ending"
+	case minutes < 60:
+		return fmt.Sprintf("%d min left", minutes)
+	case minutes%60 == 0:
+		return fmt.Sprintf("%d h left", minutes/60)
+	}
+	return fmt.Sprintf("%d h %02d min left", minutes/60, minutes%60)
 }
 
 func (server *Server) handleIndex(writer http.ResponseWriter, request *http.Request) {
@@ -193,6 +210,7 @@ func (server *Server) handleIndex(writer http.ResponseWriter, request *http.Requ
 		view := appView{ID: app.ID}
 		if expiresAt, elevated := active[app.ID]; elevated {
 			view.Elevated = true
+			view.TimeLeft = formatTimeLeft(expiresAt.Sub(server.now()))
 			view.ExpiresAt = expiresAt.UTC().Format("15:04 UTC")
 		}
 		views = append(views, view)

@@ -23,7 +23,7 @@ button { padding: .35rem .8rem; cursor: pointer; }
 {{range $app := .Apps}}
   <li>
     <span class="name">{{$app.ID}}</span>
-    {{if $app.Elevated}}<span class="state">admin until {{$app.ExpiresAt}}</span>{{end}}
+    {{if $app.Elevated}}<span class="state" title="until {{$app.ExpiresAt}}">admin, {{$app.TimeLeft}}</span>{{end}}
     <form method="post" action="/elevate/{{$app.ID}}">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
       <button type="submit">{{if $app.Elevated}}Extend{{else}}Elevate{{end}} ({{$.Duration}})</button>
