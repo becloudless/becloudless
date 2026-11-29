@@ -104,6 +104,8 @@
               (final: prev: {
                 bcl = self.packages.${final.stdenv.hostPlatform.system} or {};
               })
+              # snowfall only loads the overlays/ dir of the downstream src, not bcl's
+              (import ./overlays/element-desktop { })
             ];
 
           });
