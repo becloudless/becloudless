@@ -35,6 +35,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |
 | `metrics-server` | Platform | Kubernetes resource metrics (used by HPA and `kubectl top`) |
+| `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms) |
 | `multus` | Networking | Meta-CNI plugin for attaching multiple network interfaces to pods |
 | `multus-config` | Networking | NetworkAttachmentDefinitions for Multus |
 | `paperless` | Productivity | Document management with OCR and full text search (Paperless-ngx), SSO with Authelia |

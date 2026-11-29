@@ -66,6 +66,15 @@ spec:
     - ports:
       - port: "443"
         protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: mautrix-signal
+        k8s:app.kubernetes.io/instance: mautrix-signal
+        k8s:io.kubernetes.pod.namespace: mautrix-signal
+    toPorts:
+    - ports:
+      - port: "29328"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: tuwunel
@@ -83,6 +92,15 @@ spec:
     - matchLabels:
         app.kubernetes.io/component: livekit
         app.kubernetes.io/instance: tuwunel
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: mautrix-signal
+        k8s:app.kubernetes.io/instance: mautrix-signal
+        k8s:io.kubernetes.pod.namespace: mautrix-signal
     toPorts:
     - ports:
       - port: "8008"
@@ -183,6 +201,14 @@ spec:
           tuwunel-oidc:
             name: tuwunel-oidc
             namespace: default
+        roleBindings:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
+        roles:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
         secretStores:
           authelia:
             name: authelia
@@ -192,6 +218,9 @@ spec:
             name: authelia-reader
             namespace: default
         stringSecrets:
+          mautrix-signal-appservice:
+            name: mautrix-signal-appservice
+            namespace: default
           tuwunel-livekit:
             name: tuwunel-livekit
             namespace: default
@@ -270,6 +299,20 @@ spec:
                         name: ref:tuwunel-oidc
                     TUWUNEL_ADDRESS: 0.0.0.0
                     TUWUNEL_ALLOW_FEDERATION: "false"
+                    TUWUNEL_APPSERVICE__SIGNAL__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:mautrix-signal-appservice
+                    TUWUNEL_APPSERVICE__SIGNAL__DEVICE_MANAGEMENT: "true"
+                    TUWUNEL_APPSERVICE__SIGNAL__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:mautrix-signal-appservice
+                    TUWUNEL_APPSERVICE__SIGNAL__MSC3202_TRANSACTION_EXTENSIONS: "true"
+                    TUWUNEL_APPSERVICE__SIGNAL__RECEIVE_EPHEMERAL: "true"
+                    TUWUNEL_APPSERVICE__SIGNAL__SENDER_LOCALPART: signalbot
+                    TUWUNEL_APPSERVICE__SIGNAL__URL: http://mautrix-signal.mautrix-signal:29328
+                    TUWUNEL_APPSERVICE__SIGNAL__USERS: '[{exclusive=true, regex="^@signal(bot|_[^:]+):"}]'
                     TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
                     TUWUNEL_DNS_MIN_TTL: "10"
                     TUWUNEL_IDENTITY_PROVIDER__0__BRAND: Authelia
@@ -441,6 +484,14 @@ spec:
           tuwunel-oidc:
             name: tuwunel-oidc
             namespace: default
+        roleBindings:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
+        roles:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
         secretStores:
           authelia:
             name: authelia
@@ -450,6 +501,9 @@ spec:
             name: authelia-reader
             namespace: default
         stringSecrets:
+          mautrix-signal-appservice:
+            name: mautrix-signal-appservice
+            namespace: default
           tuwunel-livekit:
             name: tuwunel-livekit
             namespace: default
@@ -637,6 +691,14 @@ spec:
           tuwunel-oidc:
             name: tuwunel-oidc
             namespace: default
+        roleBindings:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
+        roles:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
         secretStores:
           authelia:
             name: authelia
@@ -646,6 +708,9 @@ spec:
             name: authelia-reader
             namespace: default
         stringSecrets:
+          mautrix-signal-appservice:
+            name: mautrix-signal-appservice
+            namespace: default
           tuwunel-livekit:
             name: tuwunel-livekit
             namespace: default
@@ -665,6 +730,26 @@ spec:
               secretKey: secret
           refreshInterval: 1h
           secretStoreRef: ref:authelia
+      roleBindings:
+        mautrix-signal-secrets-reader:
+          roleRef: ref:mautrix-signal-secrets-reader
+          subjects:
+            tuwunel-reader:
+              kind: ServiceAccount
+              name: tuwunel-reader
+              namespace: mautrix-signal
+      roles:
+        mautrix-signal-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - mautrix-signal-appservice
+              resources:
+              - secrets
+              verbs:
+              - get
       secretStores:
         authelia:
           provider:
@@ -682,6 +767,14 @@ spec:
         authelia-reader:
           automountServiceAccountToken: false
       stringSecrets:
+        mautrix-signal-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
+              encoding: hex
+              length: "32"
         tuwunel-livekit:
           fields:
             api-secret:

@@ -22,6 +22,10 @@
 #    latter with `proxyProtocol: false`, and `bcl.edge.upstream.udpPorts` / `tcpPorts` of the nodes, which open the ports). LiveKit does not
 #    see the address of the clients (no PROXY header for the media). `livekit.nodeIp` is the public address the clients send the media to (the
 #    one of the edge node). LiveKit tells tuwunel who joins and leaves the calls with a webhook, the key is `matrix` and the secret is generated.
+# Bridges (application services): the Signal one is the app `mautrix-signal`, which is optional. Tuwunel registers it by its environment
+#    (`TUWUNEL_APPSERVICE__SIGNAL__*`, loaded at the start: with no bridge the address does not answer and nothing else changes) and generates its
+#    tokens in the secret `mautrix-signal-appservice`, which the bridge copies in its namespace with external-secrets (the role
+#    `mautrix-signal-secrets-reader` lets the service account `tuwunel-reader` of the namespace `mautrix-signal` read this secret, and only it).
 
 resources:
 
@@ -37,7 +41,17 @@ resources:
             livekit:
               matchLabels: {app.kubernetes.io/instance: tuwunel, app.kubernetes.io/component: livekit}
           toPorts: [8008]
+        mautrix-signal: # the bridge to Signal (app `mautrix-signal`): the encryption keys and the users it creates
+          fromEndpoints:
+            mautrix-signal:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-signal, "k8s:app.kubernetes.io/instance": mautrix-signal, "k8s:app.kubernetes.io/component": mautrix-signal}
+          toPorts: [8008]
       egress:
+        mautrix-signal: # the events for the bridge
+          toEndpoints:
+            mautrix-signal:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-signal, "k8s:app.kubernetes.io/instance": mautrix-signal, "k8s:app.kubernetes.io/component": mautrix-signal}
+          toPorts: [29328]
         authelia: # the OIDC issuer is the public address of authelia
           toFQDNs:
             authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
@@ -85,6 +99,33 @@ resources:
                 api-secret: # signs the tokens of the calls, shared by tuwunel and LiveKit
                   encoding: hex
                   length: "32"
+            mautrix-signal-appservice: # the registration of the bridge to Signal, copied by the app `mautrix-signal`
+              fields:
+                as-token: # the bridge to tuwunel
+                  encoding: hex
+                  length: "32"
+                hs-token: # tuwunel to the bridge
+                  encoding: hex
+                  length: "32"
+
+          # lets the app `mautrix-signal` (its SecretStore) read the tokens of its registration, and only this secret
+          roles:
+            mautrix-signal-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ mautrix-signal-appservice ]
+                  verbs: [ get ]
+
+          roleBindings:
+            mautrix-signal-secrets-reader:
+              roleRef: ref:mautrix-signal-secrets-reader
+              subjects:
+                tuwunel-reader:
+                  kind: ServiceAccount
+                  name: tuwunel-reader
+                  namespace: mautrix-signal
 
     tuwunel:
       dependsOn:
@@ -161,6 +202,22 @@ resources:
                             name: ref:tuwunel-livekit
                             key: api-secret
                         TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS: '[{type="livekit", url="wss://matrix-rtc.{{ .Values.app.domain }}"}]'
+                        # The bridge to Signal (app `mautrix-signal`), an application service: the users it manages are the bot and `signal_<id>`.
+                        TUWUNEL_APPSERVICE__SIGNAL__URL: http://mautrix-signal.mautrix-signal:29328
+                        TUWUNEL_APPSERVICE__SIGNAL__AS_TOKEN:
+                          secretKeyRef:
+                            name: ref:mautrix-signal-appservice
+                            key: as-token
+                        TUWUNEL_APPSERVICE__SIGNAL__HS_TOKEN:
+                          secretKeyRef:
+                            name: ref:mautrix-signal-appservice
+                            key: hs-token
+                        TUWUNEL_APPSERVICE__SIGNAL__SENDER_LOCALPART: signalbot
+                        TUWUNEL_APPSERVICE__SIGNAL__USERS: '[{exclusive=true, regex="^@signal(bot|_[^:]+):"}]'
+                        TUWUNEL_APPSERVICE__SIGNAL__RECEIVE_EPHEMERAL: "true" # typing and read receipts
+                        # the encryption of the rooms of the bridge: the keys without a sync loop (MSC3202), and its devices (MSC4190)
+                        TUWUNEL_APPSERVICE__SIGNAL__MSC3202_TRANSACTION_EXTENSIONS: "true"
+                        TUWUNEL_APPSERVICE__SIGNAL__DEVICE_MANAGEMENT: "true"
                       probe:
                         httpGet:
                           path: /_matrix/client/versions
