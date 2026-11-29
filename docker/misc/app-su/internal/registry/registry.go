@@ -29,9 +29,13 @@ func (app App) LoginGroup() string       { return appLoginPrefix + app.ID }
 func (app App) AdminGroup() string       { return appAdminPrefix + app.ID }
 
 // The browser goes through the logout of the app first, so that its next login reads the new groups.
+// An app without web UI (the Kubernetes API) has no URL: the browser stays on the page of app-su.
 func (app App) ElevationRedirectURL() string {
 	if app.LogoutURL != "" {
 		return app.LogoutURL
+	}
+	if app.URL == "" {
+		return "/"
 	}
 	return app.URL
 }
@@ -69,8 +73,10 @@ func Parse(content []byte) (*Registry, error) {
 		}
 		seenIdentifiers[app.ID] = true
 
-		if err := validateWebURL(app.URL); err != nil {
-			return nil, fmt.Errorf("registry: app %q url: %w", app.ID, err)
+		if app.URL != "" {
+			if err := validateWebURL(app.URL); err != nil {
+				return nil, fmt.Errorf("registry: app %q url: %w", app.ID, err)
+			}
 		}
 		if app.LogoutURL != "" {
 			if err := validateWebURL(app.LogoutURL); err != nil {

@@ -130,7 +130,15 @@ func (server *Server) handleCallback(writer http.ResponseWriter, request *http.R
 		return
 	}
 	query := request.URL.Query()
-	if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(expected.State)) != 1 || query.Get("code") == "" {
+	if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(expected.State)) != 1 {
+		http.Error(writer, "invalid login response", http.StatusBadRequest)
+		return
+	}
+	if query.Get("error") == "access_denied" {
+		http.Error(writer, "access denied: your user is not allowed to elevate (needs the lldap group su_all or su_<app>)", http.StatusForbidden)
+		return
+	}
+	if query.Get("code") == "" {
 		http.Error(writer, "invalid login response", http.StatusBadRequest)
 		return
 	}

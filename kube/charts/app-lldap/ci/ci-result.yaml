@@ -703,16 +703,23 @@ spec:
         lldap-bootstrap:
           data:
             groups.json: |-
-              {"name":"role_admin"}
               {"name":"role_user"}
               {"name":"role_editor"}
+              {"name":"app_alertmanager"}
+              {"name":"app_fluxwebhook"}
               {"name":"app_forgejo"}
+              {"name":"app_grafana"}
               {"name":"app_immich"}
               {"name":"app_immich_one_factor"}
               {"name":"app_jellyfin"}
+              {"name":"app_kube"}
+              {"name":"app_lldap"}
+              {"name":"app_longhorn"}
               {"name":"app_mailu"}
               {"name":"app_paperless"}
+              {"name":"app_prometheus"}
               {"name":"app_pushprox"}
+              {"name":"app_rutorrent"}
               {"name":"app_seafile"}
               {"name":"app_seerr"}
               {"name":"app_sftp"}
@@ -722,6 +729,8 @@ spec:
               {"name":"su_all"}
               {"name":"su_jellyfin"}
               {"name":"adm_jellyfin"}
+              {"name":"su_kube"}
+              {"name":"adm_kube"}
               {"name":"su_paperless"}
               {"name":"adm_paperless"}
             users-schema.json: '[{"attributeType":"INTEGER","isEditable":false,"isList":false,"isVisible":true,"name":"immichquota"},{"attributeType":"STRING","isEditable":false,"isList":false,"isVisible":true,"name":"immichrole"},{"attributeType":"STRING","isEditable":false,"isList":false,"isVisible":true,"name":"sshpublickey"},{"attributeType":"STRING","isEditable":false,"isList":true,"isVisible":true,"name":"suleases"}]'
@@ -729,12 +738,12 @@ spec:
               {"displayName":"Authelia","email":"authelia@test.com","groups":["lldap_password_manager","lldap_strict_readonly"],"id":"authelia","password_file":"/secrets/authelia/password"}
               {"displayName":"su","email":"su@test.com","groups":["lldap_admin"],"id":"su","password_file":"/secrets/su/password"}
               {"email":"guest@test.com","groups":["app_jellyfin","su_jellyfin"],"id":"guest"}
-              {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_admin","role_user","app_jellyfin","app_paperless","su_all"],"id":"n0rad","immichquota":45,"immichrole":"admin"}
+              {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_user","app_jellyfin","app_paperless","app_alertmanager","app_fluxwebhook","app_forgejo","app_grafana","app_immich","app_kube","app_lldap","app_longhorn","app_mailu","app_prometheus","app_rutorrent","app_seafile","app_seerr","app_sftp","app_syncthing","app_tuwunel","app_vaultwarden","su_all"],"id":"n0rad","immichquota":45,"immichrole":"admin"}
       jobs:
         lldap-bootstrap:
           activeDeadlineSeconds: 600
           backoffLimit: 0
-          fullNameOverride: lldap-bootstrap-c1e4dc160c
+          fullNameOverride: lldap-bootstrap-ab535b669d
           template:
             spec:
               containers:

@@ -347,18 +347,41 @@ resources:
           access_control:
             default_policy: deny
             rules:
+              # the UIs of the cluster: the group `app_<name>` of each (`apps: all` of a user gives them), second factor
               - domain:
-                  - forgejo.{{ .Values.app.domain }}
-                  - homer.{{ .Values.app.domain }}
                   - lldap.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_lldap' ]
+                policy: two_factor
+              - domain:
                   - longhorn.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_longhorn' ]
+                policy: two_factor
+              - domain:
                   - grafana.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_grafana' ]
+                policy: two_factor
+              - domain:
                   - alertmanager.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_alertmanager' ]
+                policy: two_factor
+              - domain:
                   - prometheus.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_prometheus' ]
+                policy: two_factor
+              - domain:
                   - fluxwebhook.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_fluxwebhook' ]
+                policy: two_factor
+              - domain:
                   - rutorrent.{{ .Values.app.domain }}
                 subject:
-                  - [ 'group:role_admin' ]
+                  - [ 'group:app_rutorrent' ]
                 policy: two_factor
               - domain_regex: # the Syncthing instance of a user (app-syncthing): the `User` named group has to be the username (no subject needed)
                   - '^(?P<User>[a-z0-9-]+)\.syncthing\.{{ regexQuoteMeta .Values.app.domain }}$'
@@ -367,43 +390,36 @@ resources:
                   - homer.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:role_user' ]
-                  - [ 'group:role_admin' ]
                 policy: one_factor
               - domain:
                   - seerr.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_seerr' ]
-                  - [ 'group:role_admin' ]
                 policy: two_factor
               - domain:
                   - jellyfin.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_jellyfin' ]
-                  - [ 'group:role_admin' ]
                 policy: two_factor
               - domain:
                   - mailu.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_mailu' ]
-                  - [ 'group:role_admin' ]
                 policy: two_factor
               - domain:
                   - forgejo.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_forgejo' ]
-                  - [ 'group:role_admin' ]
                 policy: two_factor
               - domain:
                   - pushprox.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_pushprox' ]
-                  - [ 'group:role_admin' ]
                 policy: one_factor
               - domain:
                   - immich.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_immich' ]
-                  - [ 'group:role_admin' ]
                 policy: two_factor
               - domain:
                   - immich.{{ .Values.app.domain }}
@@ -503,7 +519,7 @@ expose:
     service: authelia
     port: 80
 
-# The access control of a client is the group `app_<id>` (second factor) by default: `role_admin` does not give access to the apps, the
+# The access control of a client is the group `app_<id>` (second factor) by default: the UIs and the apps have their `app_<name>` group, the
 # admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:
 #   docker run --rm authelia/authelia:latest authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986
 oidcClients:
@@ -516,7 +532,7 @@ oidcClients:
 
   grafana:
     namespace: prometheus
-    policy: two_factor
+    groups: [app_grafana] # the login of grafana, its admin is `adm_grafana` (app-su, the app `prometheus` with the id `grafana`)
     pkce: true
     claimsPolicy: grafana
     scopes: [openid, profile, groups, email]
@@ -617,6 +633,7 @@ oidcClients:
     name: Kubernetes
     public: true
     claimsPolicy: kubernetes
+    groups: [app_kube] # the id of the app of app-su, not the id of the client
     scopes: [openid, profile, email, groups, offline_access]
     grantTypes: [authorization_code, refresh_token]
     redirectUris:

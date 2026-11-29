@@ -6,22 +6,33 @@ lldapBootstrap:
   image: lldap/lldap:2026-09-22-debian-rootless # renovate: versioning=loose
   # the groups the apps authorize (see the access control of authelia and the roles of the apps)
   groups:
-    - role_admin
     - role_user
     - role_editor
+    - app_alertmanager # the UIs of the cluster, the forward auth of authelia
+    - app_fluxwebhook
     - app_forgejo
+    - app_grafana
     - app_immich
     - app_immich_one_factor
     - app_jellyfin
+    - app_kube # reads the Kubernetes API (`oidc:app_kube`, app-kube)
+    - app_lldap
+    - app_longhorn
     - app_mailu
     - app_paperless
+    - app_prometheus
     - app_pushprox
+    - app_rutorrent
     - app_seafile
     - app_seerr
     - app_sftp
     - app_syncthing
     - app_tuwunel
     - app_vaultwarden
+  # the `app_*` groups `apps: all` of a user does NOT give: not logins of an app (the first skips the second factor, the second reads the metrics)
+  allAppsExcluded:
+    - app_immich_one_factor
+    - app_pushprox
   # the custom attributes of the users, used by the OIDC claims of authelia and by the apps
   userSchema:
     - name: immichquota
@@ -297,9 +308,11 @@ resources:
     #     n0rad:
     #       displayName: n0rad
     #       email: n0rad@example.com
-    #       groups: [ role_admin, role_user, app_jellyfin, app_paperless ]
+    #       groups: [ role_user ]
+    #       apps: all # member of the group `app_<id>` of every app (the login of the apps), not of `lldapBootstrap.allAppsExcluded`;
+    #                 # otherwise list the `app_<id>` in `groups`. Not an attribute of lldap, the groups are made from it.
     #       su: all # may elevate to the admin of every app with `su`. A list of app names (`[ jellyfin ]`) for some of them only: the groups
-    #               # `su_<app>`. Needs the group `app_<app>` too. Not an attribute of lldap, the groups are made from it.
+    #               # `su_<app>`. Needs the login of the app (`app_<app>`, see `apps`) too. Not an attribute of lldap, the groups are made from it.
     #       immichrole: admin
     #       immichquota: 45
     # No password is set, a user gets one from the lldap web UI (admin).
@@ -318,12 +331,13 @@ resources:
                   {{- range $name := .Values.lldapBootstrap.groups }}
                   {{ toJson (dict "name" $name) }}
                   {{- end }}
-                  {{- if .Values.app.suApps }}
                   {{ toJson (dict "name" "su_all") }}
                   {{- range $id, $_ := .Values.app.suApps }}
+                  {{- if not (has (printf "app_%s" $id) $.Values.lldapBootstrap.groups) }}
+                  {{ toJson (dict "name" (printf "app_%s" $id)) }}
+                  {{- end }}
                   {{ toJson (dict "name" (printf "su_%s" $id)) }}
                   {{ toJson (dict "name" (printf "adm_%s" $id)) }}
-                  {{- end }}
                   {{- end }}
                 users.json: | # one JSON object per user
                   {{ toJson (dict "id" "authelia" "displayName" "Authelia" "email" (printf "authelia@%s" .Values.app.domain) "password_file" "/secrets/authelia/password" "groups" (list "lldap_password_manager" "lldap_strict_readonly")) }}
@@ -332,6 +346,16 @@ resources:
                   {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
                   {{- $user = $user | default dict }}
                   {{- $groups := $user.groups | default list }}
+                  {{- if eq (toString (get $user "apps" | default "")) "all" }}
+                  {{- range $group := $.Values.lldapBootstrap.groups }}
+                  {{- if and (hasPrefix "app_" $group) (not (has $group $.Values.lldapBootstrap.allAppsExcluded)) }}
+                  {{- $groups = append $groups $group }}
+                  {{- end }}
+                  {{- end }}
+                  {{- range $appId, $_ := $suApps }}
+                  {{- $groups = append $groups (printf "app_%s" $appId) }}
+                  {{- end }}
+                  {{- end }}
                   {{- if eq (toString (get $user "su" | default "")) "all" }}
                   {{- $groups = append $groups "su_all" }}
                   {{- else if $user.su }}
@@ -340,7 +364,7 @@ resources:
                   {{- $groups = append $groups (printf "su_%s" $appId) }}
                   {{- end }}
                   {{- end }}
-                  {{ toJson (merge (dict "id" $id "groups" $groups) (omit $user "su" "groups")) }}
+                  {{ toJson (merge (dict "id" $id "groups" ($groups | uniq)) (omit $user "su" "apps" "groups")) }}
                   {{- end }}
                 users-schema.json: '{{ toJson .Values.lldapBootstrap.userSchema }}'
 

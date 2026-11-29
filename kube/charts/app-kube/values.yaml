@@ -71,18 +71,30 @@ resources:
           name: node-repair
           namespace: "{{ .Release.Namespace }}"
 
-    # the users of authelia (OIDC authentication of the apiserver, `bcl.role.kube.oidc` of the nixos module) of the group
-    # `role_admin` of lldap: the groups of the id token are prefixed by `oidc:`
+    # the users of authelia (OIDC authentication of the apiserver, `bcl.role.kube.oidc` of the nixos module), the groups of the id token are
+    # prefixed by `oidc:`. `kube` is an app of app-su: `app_kube` reads the cluster (the ClusterRole `view`, no secrets), `adm_kube` is
+    # cluster-admin on demand (1h, `kubectl oidc-login clean` then a new login to get the group in the token)
     oidc-admin:
       roleRef:
         apiGroup: rbac.authorization.k8s.io
         kind: ClusterRole
         name: cluster-admin
       subjects:
-        role-admin:
+        adm-kube:
           apiGroup: rbac.authorization.k8s.io
           kind: Group
-          name: "oidc:role_admin"
+          name: "oidc:adm_kube"
+
+    oidc-view:
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: view
+      subjects:
+        app-kube:
+          apiGroup: rbac.authorization.k8s.io
+          kind: Group
+          name: "oidc:app_kube"
 
     kube-apiserver-kubelet-client:
       labels:
