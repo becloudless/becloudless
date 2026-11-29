@@ -1,0 +1,395 @@
+---
+# Source: app-mautrix-whatsapp/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mautrix-whatsapp
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: mautrix-whatsapp-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: tuwunel
+        k8s:app.kubernetes.io/instance: tuwunel
+        k8s:io.kubernetes.pod.namespace: tuwunel
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - toFQDNs:
+    - matchPattern: '**.whatsapp.com'
+    - matchPattern: '**.whatsapp.net'
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: mautrix-whatsapp
+      app.kubernetes.io/instance: mautrix-whatsapp
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: tuwunel
+        k8s:app.kubernetes.io/instance: tuwunel
+        k8s:io.kubernetes.pod.namespace: tuwunel
+    toPorts:
+    - ports:
+      - port: "29318"
+        protocol: TCP
+---
+# Source: app-mautrix-whatsapp/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: mautrix-whatsapp
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: mautrix-whatsapp-pre
+  - name: mautrix-whatsapp-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      mautrix-whatsapp:
+        configMaps:
+          mautrix-whatsapp-config:
+            name: mautrix-whatsapp-config
+            namespace: default
+        deployments:
+          mautrix-whatsapp:
+            labels:
+              app.kubernetes.io/component: mautrix-whatsapp
+              app.kubernetes.io/instance: mautrix-whatsapp
+            name: mautrix-whatsapp
+            namespace: default
+        services:
+          mautrix-whatsapp:
+            name: mautrix-whatsapp
+            namespace: default
+      mautrix-whatsapp-pre:
+        externalSecrets:
+          mautrix-whatsapp-appservice:
+            name: mautrix-whatsapp-appservice
+            namespace: default
+        secretStores:
+          tuwunel:
+            name: tuwunel
+            namespace: default
+        serviceAccounts:
+          tuwunel-reader:
+            name: tuwunel-reader
+            namespace: default
+        stringSecrets:
+          mautrix-whatsapp-pickle:
+            name: mautrix-whatsapp-pickle
+            namespace: default
+    resources:
+      configMaps:
+        mautrix-whatsapp-config:
+          data:
+            config.yaml: |-
+              homeserver:
+                address: http://tuwunel.tuwunel:8008
+                domain: matrix.test.com
+              appservice:
+                address: http://mautrix-whatsapp.mautrix-whatsapp:29318
+                hostname: 0.0.0.0
+                port: 29318
+                id: whatsapp
+                bot:
+                  username: whatsappbot # `sender_localpart` of the registration of tuwunel
+              database:
+                type: postgres # the `uri` (with the password) is `BRIDGE_DATABASE__URI`
+              bridge:
+                permissions: # every user of the server can link its account
+                  "matrix.test.com": user
+              backfill:
+                enabled: true # the history the phone sends at the login: the recent chats get their room and their last messages
+                max_initial_messages: 50
+              matrix:
+                federate_rooms: false # the federation is disabled
+              provisioning:
+                shared_secret: disable
+              encryption:
+                allow: true
+                default: true # the rooms of the bridge are encrypted
+                appservice: true # MSC3202: the keys without a sync loop, enabled in the registration of tuwunel
+                msc4190: true # the devices of the bridge, enabled in the registration of tuwunel
+              env_config_prefix: BRIDGE_
+              logging:
+                min_level: info
+                writers:
+                  - type: stdout
+                    format: json
+      deployments:
+        mautrix-whatsapp:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                mautrix-whatsapp:
+                  args:
+                  - cp /template/config.yaml /config/config.yaml && exec /usr/bin/mautrix-whatsapp
+                    -c /config/config.yaml
+                  command:
+                  - /bin/sh
+                  - -c
+                  env:
+                    A_DATABASE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: mautrix-whatsapp-postgresql-app
+                    BRIDGE_APPSERVICE__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:mautrix-whatsapp-appservice
+                    BRIDGE_APPSERVICE__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:mautrix-whatsapp-appservice
+                    BRIDGE_DATABASE__URI: postgres://app:$(A_DATABASE_PASSWORD)@mautrix-whatsapp-postgresql-rw:5432/app?sslmode=require
+                    BRIDGE_ENCRYPTION__PICKLE_KEY:
+                      secretKeyRef:
+                        key: pickle-key
+                        name: ref:mautrix-whatsapp-pickle
+                  image: dock.mau.dev/mautrix/whatsapp:v0.2611.0
+                  name: mautrix-whatsapp
+                  ports:
+                    http:
+                      containerPort: 29318
+                  probe:
+                    httpGet:
+                      path: /_matrix/mau/live
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1337
+                    runAsUser: 1337
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    template:
+                      mountPath: /template
+                      name: template
+                      readOnly: true
+                    tmp:
+                      mountPath: /tmp
+                      name: tmp
+              volumes:
+                config:
+                  emptyDir: {}
+                  name: config
+                template:
+                  configMap:
+                    name: ref:mautrix-whatsapp-config
+                  name: template
+                tmp:
+                  emptyDir: {}
+                  name: tmp
+      services:
+        mautrix-whatsapp:
+          ports:
+            http:
+              port: 29318
+---
+# Source: app-mautrix-whatsapp/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: mautrix-whatsapp-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      mautrix-whatsapp:
+        matchLabels:
+          app.kubernetes.io/component: mautrix-whatsapp
+          app.kubernetes.io/instance: mautrix-whatsapp
+    instances: 2
+---
+# Source: app-mautrix-whatsapp/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: mautrix-whatsapp-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-external-secrets
+    namespace: external-secrets
+  - name: app-secret-generator
+    namespace: secret-generator
+  - name: tuwunel-pre
+    namespace: tuwunel
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      mautrix-whatsapp:
+        configMaps:
+          mautrix-whatsapp-config:
+            name: mautrix-whatsapp-config
+            namespace: default
+        deployments:
+          mautrix-whatsapp:
+            labels:
+              app.kubernetes.io/component: mautrix-whatsapp
+              app.kubernetes.io/instance: mautrix-whatsapp
+            name: mautrix-whatsapp
+            namespace: default
+        services:
+          mautrix-whatsapp:
+            name: mautrix-whatsapp
+            namespace: default
+      mautrix-whatsapp-pre:
+        externalSecrets:
+          mautrix-whatsapp-appservice:
+            name: mautrix-whatsapp-appservice
+            namespace: default
+        secretStores:
+          tuwunel:
+            name: tuwunel
+            namespace: default
+        serviceAccounts:
+          tuwunel-reader:
+            name: tuwunel-reader
+            namespace: default
+        stringSecrets:
+          mautrix-whatsapp-pickle:
+            name: mautrix-whatsapp-pickle
+            namespace: default
+    resources:
+      externalSecrets:
+        mautrix-whatsapp-appservice:
+          data:
+            as-token:
+              remoteRef:
+                key: mautrix-whatsapp-appservice
+                property: as-token
+              secretKey: as-token
+            hs-token:
+              remoteRef:
+                key: mautrix-whatsapp-appservice
+                property: hs-token
+              secretKey: hs-token
+          refreshInterval: 1h
+          secretStoreRef: ref:tuwunel
+      secretStores:
+        tuwunel:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:tuwunel-reader
+              remoteNamespace: tuwunel
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+      serviceAccounts:
+        tuwunel-reader:
+          automountServiceAccountToken: false
+      stringSecrets:
+        mautrix-whatsapp-pickle:
+          fields:
+            pickle-key:
+              encoding: hex
+              length: "32"

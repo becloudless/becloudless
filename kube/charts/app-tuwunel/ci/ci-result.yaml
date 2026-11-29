@@ -34,6 +34,15 @@ spec:
     - ports:
       - port: "29328"
         protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: mautrix-whatsapp
+        k8s:app.kubernetes.io/instance: mautrix-whatsapp
+        k8s:io.kubernetes.pod.namespace: mautrix-whatsapp
+    toPorts:
+    - ports:
+      - port: "29318"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: tuwunel
@@ -61,6 +70,15 @@ spec:
         k8s:app.kubernetes.io/component: mautrix-signal
         k8s:app.kubernetes.io/instance: mautrix-signal
         k8s:io.kubernetes.pod.namespace: mautrix-signal
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: mautrix-whatsapp
+        k8s:app.kubernetes.io/instance: mautrix-whatsapp
+        k8s:io.kubernetes.pod.namespace: mautrix-whatsapp
     toPorts:
     - ports:
       - port: "8008"
@@ -148,9 +166,15 @@ spec:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
+            namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -169,6 +193,9 @@ spec:
         stringSecrets:
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
+            namespace: default
+          mautrix-whatsapp-appservice:
+            name: mautrix-whatsapp-appservice
             namespace: default
     resources:
       deployments:
@@ -201,6 +228,20 @@ spec:
                     TUWUNEL_APPSERVICE__SIGNAL__SENDER_LOCALPART: signalbot
                     TUWUNEL_APPSERVICE__SIGNAL__URL: http://mautrix-signal.mautrix-signal:29328
                     TUWUNEL_APPSERVICE__SIGNAL__USERS: '[{exclusive=true, regex="^@signal(bot|_[^:]+):"}]'
+                    TUWUNEL_APPSERVICE__WHATSAPP__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:mautrix-whatsapp-appservice
+                    TUWUNEL_APPSERVICE__WHATSAPP__DEVICE_MANAGEMENT: "true"
+                    TUWUNEL_APPSERVICE__WHATSAPP__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:mautrix-whatsapp-appservice
+                    TUWUNEL_APPSERVICE__WHATSAPP__MSC3202_TRANSACTION_EXTENSIONS: "true"
+                    TUWUNEL_APPSERVICE__WHATSAPP__RECEIVE_EPHEMERAL: "true"
+                    TUWUNEL_APPSERVICE__WHATSAPP__SENDER_LOCALPART: whatsappbot
+                    TUWUNEL_APPSERVICE__WHATSAPP__URL: http://mautrix-whatsapp.mautrix-whatsapp:29318
+                    TUWUNEL_APPSERVICE__WHATSAPP__USERS: '[{exclusive=true, regex="^@whatsapp(bot|_[^:]+):"}]'
                     TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
                     TUWUNEL_DNS_MIN_TTL: "10"
                     TUWUNEL_IDENTITY_PROVIDER__0__BRAND: Authelia
@@ -350,9 +391,15 @@ spec:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
+            namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -371,6 +418,9 @@ spec:
         stringSecrets:
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
+            namespace: default
+          mautrix-whatsapp-appservice:
+            name: mautrix-whatsapp-appservice
             namespace: default
     resources:
       certManagerCertificates:
@@ -508,9 +558,15 @@ spec:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
+            namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -529,6 +585,9 @@ spec:
         stringSecrets:
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
+            namespace: default
+          mautrix-whatsapp-appservice:
+            name: mautrix-whatsapp-appservice
             namespace: default
     resources:
       externalSecrets:
@@ -563,6 +622,13 @@ spec:
               kind: ServiceAccount
               name: tuwunel-reader
               namespace: mautrix-signal
+        mautrix-whatsapp-secrets-reader:
+          roleRef: ref:mautrix-whatsapp-secrets-reader
+          subjects:
+            tuwunel-reader:
+              kind: ServiceAccount
+              name: tuwunel-reader
+              namespace: mautrix-whatsapp
       roles:
         mautrix-signal-secrets-reader:
           rules:
@@ -571,6 +637,17 @@ spec:
               - ""
               resourceNames:
               - mautrix-signal-appservice
+              resources:
+              - secrets
+              verbs:
+              - get
+        mautrix-whatsapp-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - mautrix-whatsapp-appservice
               resources:
               - secrets
               verbs:
@@ -607,6 +684,14 @@ spec:
           automountServiceAccountToken: false
       stringSecrets:
         mautrix-signal-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
+              encoding: hex
+              length: "32"
+        mautrix-whatsapp-appservice:
           fields:
             as-token:
               encoding: hex

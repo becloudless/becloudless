@@ -21,10 +21,11 @@
 #    role `livekit-secrets-reader` lets the service account `livekit-reader` of this namespace read this secret, and only it). LiveKit tells tuwunel
 #    who joins and leaves the calls with a webhook. The signaling (WebSocket) is `livekit.<domain>` and the media is published by the edge nodes,
 #    see `app-livekit`.
-# Bridges (application services): the Signal one is the app `mautrix-signal`, which is optional. Tuwunel registers it by its environment
-#    (`TUWUNEL_APPSERVICE__SIGNAL__*`, loaded at the start: with no bridge the address does not answer and nothing else changes) and generates its
-#    tokens in the secret `mautrix-signal-appservice`, which the bridge copies in its namespace with external-secrets (the role
-#    `mautrix-signal-secrets-reader` lets the service account `tuwunel-reader` of the namespace `mautrix-signal` read this secret, and only it).
+# Bridges (application services): the Signal one is the app `mautrix-signal` and the WhatsApp one the app `mautrix-whatsapp`, both optional. Tuwunel
+#    registers them by its environment (`TUWUNEL_APPSERVICE__<ID>__*`, loaded at the start: with no bridge the address does not answer and nothing
+#    else changes) and generates their tokens in the secrets `mautrix-<network>-appservice`, which each bridge copies in its namespace with
+#    external-secrets (the role `mautrix-<network>-secrets-reader` lets the service account `tuwunel-reader` of the namespace `mautrix-<network>`
+#    read this secret, and only it).
 
 resources:
 
@@ -45,12 +46,22 @@ resources:
             mautrix-signal:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-signal, "k8s:app.kubernetes.io/instance": mautrix-signal, "k8s:app.kubernetes.io/component": mautrix-signal}
           toPorts: [8008]
+        mautrix-whatsapp: # the bridge to WhatsApp (app `mautrix-whatsapp`): the encryption keys and the users it creates
+          fromEndpoints:
+            mautrix-whatsapp:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-whatsapp, "k8s:app.kubernetes.io/instance": mautrix-whatsapp, "k8s:app.kubernetes.io/component": mautrix-whatsapp}
+          toPorts: [8008]
       egress:
         mautrix-signal: # the events for the bridge
           toEndpoints:
             mautrix-signal:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-signal, "k8s:app.kubernetes.io/instance": mautrix-signal, "k8s:app.kubernetes.io/component": mautrix-signal}
           toPorts: [29328]
+        mautrix-whatsapp: # the events for the bridge
+          toEndpoints:
+            mautrix-whatsapp:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-whatsapp, "k8s:app.kubernetes.io/instance": mautrix-whatsapp, "k8s:app.kubernetes.io/component": mautrix-whatsapp}
+          toPorts: [29318]
         authelia: # the OIDC issuer is the public address of authelia
           toFQDNs:
             authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
@@ -113,6 +124,14 @@ resources:
                 hs-token: # tuwunel to the bridge
                   encoding: hex
                   length: "32"
+            mautrix-whatsapp-appservice: # the registration of the bridge to WhatsApp, copied by the app `mautrix-whatsapp`
+              fields:
+                as-token: # the bridge to tuwunel
+                  encoding: hex
+                  length: "32"
+                hs-token: # tuwunel to the bridge
+                  encoding: hex
+                  length: "32"
 
           # lets the app `mautrix-signal` (its SecretStore) read the tokens of its registration, and only this secret
           roles:
@@ -123,6 +142,14 @@ resources:
                   resources: [ secrets ]
                   resourceNames: [ mautrix-signal-appservice ]
                   verbs: [ get ]
+            # the same for the app `mautrix-whatsapp`
+            mautrix-whatsapp-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ mautrix-whatsapp-appservice ]
+                  verbs: [ get ]
 
           roleBindings:
             mautrix-signal-secrets-reader:
@@ -132,6 +159,13 @@ resources:
                   kind: ServiceAccount
                   name: tuwunel-reader
                   namespace: mautrix-signal
+            mautrix-whatsapp-secrets-reader:
+              roleRef: ref:mautrix-whatsapp-secrets-reader
+              subjects:
+                tuwunel-reader:
+                  kind: ServiceAccount
+                  name: tuwunel-reader
+                  namespace: mautrix-whatsapp
 
     tuwunel:
       dependsOn:
@@ -224,6 +258,21 @@ resources:
                         # the encryption of the rooms of the bridge: the keys without a sync loop (MSC3202), and its devices (MSC4190)
                         TUWUNEL_APPSERVICE__SIGNAL__MSC3202_TRANSACTION_EXTENSIONS: "true"
                         TUWUNEL_APPSERVICE__SIGNAL__DEVICE_MANAGEMENT: "true"
+                        # The bridge to WhatsApp (app `mautrix-whatsapp`), the same: the users it manages are the bot and `whatsapp_<number>`.
+                        TUWUNEL_APPSERVICE__WHATSAPP__URL: http://mautrix-whatsapp.mautrix-whatsapp:29318
+                        TUWUNEL_APPSERVICE__WHATSAPP__AS_TOKEN:
+                          secretKeyRef:
+                            name: ref:mautrix-whatsapp-appservice
+                            key: as-token
+                        TUWUNEL_APPSERVICE__WHATSAPP__HS_TOKEN:
+                          secretKeyRef:
+                            name: ref:mautrix-whatsapp-appservice
+                            key: hs-token
+                        TUWUNEL_APPSERVICE__WHATSAPP__SENDER_LOCALPART: whatsappbot
+                        TUWUNEL_APPSERVICE__WHATSAPP__USERS: '[{exclusive=true, regex="^@whatsapp(bot|_[^:]+):"}]'
+                        TUWUNEL_APPSERVICE__WHATSAPP__RECEIVE_EPHEMERAL: "true" # typing and read receipts
+                        TUWUNEL_APPSERVICE__WHATSAPP__MSC3202_TRANSACTION_EXTENSIONS: "true"
+                        TUWUNEL_APPSERVICE__WHATSAPP__DEVICE_MANAGEMENT: "true"
                       probe:
                         httpGet:
                           path: /_matrix/client/versions
