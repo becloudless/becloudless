@@ -7,6 +7,13 @@ metadata:
   namespace: default
 spec:
   egress:
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: mautrix-signal-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
   - toFQDNs:
     - matchPattern: '*.signal.org'
     toPorts:
@@ -54,8 +61,7 @@ spec:
         namespace: bcl
   dependsOn:
   - name: mautrix-signal-pre
-  - name: app-longhorn
-    namespace: longhorn-system
+  - name: mautrix-signal-postgresql
   driftDetection:
     mode: enabled
   healthCheckExprs:
@@ -88,10 +94,6 @@ spec:
               app.kubernetes.io/component: mautrix-signal
               app.kubernetes.io/instance: mautrix-signal
             name: mautrix-signal
-            namespace: default
-        persistentVolumeClaims:
-          mautrix-signal-data:
-            name: mautrix-signal-data
             namespace: default
         services:
           mautrix-signal:
@@ -130,8 +132,7 @@ spec:
                 bot:
                   username: signalbot # `sender_localpart` of the registration of tuwunel
               database:
-                type: sqlite3-fk-wal
-                uri: "file:/data/signal.db?_txlock=immediate"
+                type: postgres # the `uri` (with the password) is `BRIDGE_DATABASE__URI`
               bridge:
                 permissions: # every user of the server can link its account
                   "matrix.test.com": user
@@ -166,6 +167,10 @@ spec:
                   - /bin/sh
                   - -c
                   env:
+                    A_DATABASE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: mautrix-signal-postgresql-app
                     BRIDGE_APPSERVICE__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -174,6 +179,7 @@ spec:
                       secretKeyRef:
                         key: hs-token
                         name: ref:mautrix-signal-appservice
+                    BRIDGE_DATABASE__URI: postgres://app:$(A_DATABASE_PASSWORD)@mautrix-signal-postgresql-rw:5432/app?sslmode=require
                     BRIDGE_ENCRYPTION__PICKLE_KEY:
                       secretKeyRef:
                         key: pickle-key
@@ -196,9 +202,6 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    data:
-                      mountPath: /data
-                      name: data
                     template:
                       mountPath: /template
                       name: template
@@ -206,16 +209,10 @@ spec:
                     tmp:
                       mountPath: /tmp
                       name: tmp
-              securityContext:
-                fsGroup: 1337
               volumes:
                 config:
                   emptyDir: {}
                   name: config
-                data:
-                  name: data
-                  persistentVolumeClaim:
-                    claimName: ref:mautrix-signal-data
                 template:
                   configMap:
                     name: ref:mautrix-signal-config
@@ -223,17 +220,60 @@ spec:
                 tmp:
                   emptyDir: {}
                   name: tmp
-      persistentVolumeClaims:
-        mautrix-signal-data:
-          resources:
-            requests:
-              storage: 1Gi
-          storageClassName: longhorn-db
       services:
         mautrix-signal:
           ports:
             http:
               port: 29328
+---
+# Source: app-mautrix-signal/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: mautrix-signal-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      mautrix-signal:
+        matchLabels:
+          app.kubernetes.io/component: mautrix-signal
+          app.kubernetes.io/instance: mautrix-signal
+    instances: 2
 ---
 # Source: app-mautrix-signal/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -289,10 +329,6 @@ spec:
               app.kubernetes.io/component: mautrix-signal
               app.kubernetes.io/instance: mautrix-signal
             name: mautrix-signal
-            namespace: default
-        persistentVolumeClaims:
-          mautrix-signal-data:
-            name: mautrix-signal-data
             namespace: default
         services:
           mautrix-signal:

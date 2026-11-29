@@ -6,10 +6,10 @@
 # rooms and the contacts `@signal_<id>:matrix.<domain>`, and the rooms are encrypted between Matrix and the bridge (MSC3202 and MSC4190).
 # The bridge is an application service registered by tuwunel (its environment, see `app-tuwunel`): the tokens of the registration are generated
 # there (`mautrix-signal-appservice`) and copied here by external-secrets (the store `tuwunel`, the service account `tuwunel-reader`, which the
-# role of `tuwunel-pre` allows to read this secret only). The database (SQLite: the Signal keys of the devices and the Matrix keys of the
-# bridge) is on the volume `mautrix-signal-data`, and the pickle key which encrypts the Matrix keys in it is generated here: without the
-# secret and the volume a new login is needed. The federation of tuwunel is disabled, so are the rooms of the bridge. The only egress is the
-# servers of Signal (`*.signal.org`).
+# role of `tuwunel-pre` allows to read this secret only). The database (PostgreSQL, CloudNativePG: the Signal keys of the devices and the Matrix
+# keys of the bridge) is the cluster `mautrix-signal-postgresql`, and the pickle key which encrypts the Matrix keys in it is generated here:
+# without the secret and the database a new login is needed. The federation of tuwunel is disabled, so are the rooms of the bridge. The only
+# egress is the database and the servers of Signal (`*.signal.org`).
 
 resources:
 
@@ -28,6 +28,11 @@ resources:
             tuwunel:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": tuwunel, "k8s:app.kubernetes.io/instance": tuwunel, "k8s:app.kubernetes.io/component": tuwunel}
           toPorts: [8008]
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: mautrix-signal-postgresql}
+          toPorts: [5432]
         signal: # the servers of Signal (chat, storage, cdn, ...)
           toFQDNs:
             signal: {matchPattern: "*.signal.org"}
@@ -86,20 +91,29 @@ resources:
                   encoding: hex
                   length: "32"
 
+    mautrix-signal-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          mautrix-signal:
+            matchLabels: {app.kubernetes.io/instance: mautrix-signal, app.kubernetes.io/component: mautrix-signal}
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
     mautrix-signal:
       dependsOn:
         - ref:mautrix-signal-pre
-        - name: app-longhorn
-          namespace: longhorn-system
+        - ref:mautrix-signal-postgresql
       values:
         resources:
-          persistentVolumeClaims:
-            mautrix-signal-data:
-              storageClassName: longhorn-db
-              resources:
-                requests:
-                  storage: 1Gi
-
           configMaps:
             mautrix-signal-config: # only what differs from the defaults of the bridge
               data:
@@ -115,8 +129,7 @@ resources:
                     bot:
                       username: signalbot # `sender_localpart` of the registration of tuwunel
                   database:
-                    type: sqlite3-fk-wal
-                    uri: "file:/data/signal.db?_txlock=immediate"
+                    type: postgres # the `uri` (with the password) is `BRIDGE_DATABASE__URI`
                   bridge:
                     permissions: # every user of the server can link its account
                       "matrix.{{ .Values.app.domain }}": user
@@ -138,19 +151,17 @@ resources:
 
           deployments:
             mautrix-signal:
-              replicas: 1 # the database is SQLite, on the volume
+              replicas: 1 # one bridge at a time (the database is the PostgreSQL cluster)
               strategy:
                 type: Recreate
               template:
                 spec:
-                  securityContext:
-                    fsGroup: 1337 # the volume is writable by the user of the container
                   containers:
                     mautrix-signal:
                       name: mautrix-signal
                       # tags of the form `v0.<yymm>.<patch>`, the registry also has the one of every commit
                       image: dock.mau.dev/mautrix/signal:v0.2611.0 # renovate: datasource=docker packageName=dock.mau.dev/mautrix/signal versioning=regex:^v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
-                      # The entrypoint of the image is not used (it writes in /data, where the volume is). The bridge adds the keys missing
+                      # The entrypoint of the image is not used (it writes in /data). The bridge adds the keys missing
                       # from its configuration (the defaults) by rewriting the file it reads: it is a copy of the ConfigMap, in a volume.
                       command: [/bin/sh, -c]
                       args:
@@ -158,8 +169,14 @@ resources:
                       ports:
                         http:
                           containerPort: 29328
-                      # `BRIDGE_<KEY>` sets a key of the configuration (`env_config_prefix`, `__` goes down in a table), the secrets are not in the ConfigMap
+                      # `BRIDGE_<KEY>` sets a key of the configuration (`env_config_prefix`, `__` goes down in a table), the secrets are not in the ConfigMap.
+                      # The variables are sorted by name when the pod is rendered, and `$(NAME)` only gets the variables defined before it:
+                      # `A_DATABASE_PASSWORD` is named before `BRIDGE_DATABASE__URI`.
                       env:
+                        A_DATABASE_PASSWORD:
+                          secretKeyRef:
+                            name: mautrix-signal-postgresql-app
+                            key: password
                         BRIDGE_APPSERVICE__AS_TOKEN:
                           secretKeyRef:
                             name: ref:mautrix-signal-appservice
@@ -168,6 +185,7 @@ resources:
                           secretKeyRef:
                             name: ref:mautrix-signal-appservice
                             key: hs-token
+                        BRIDGE_DATABASE__URI: postgres://app:$(A_DATABASE_PASSWORD)@mautrix-signal-postgresql-rw:5432/app?sslmode=require
                         BRIDGE_ENCRYPTION__PICKLE_KEY:
                           secretKeyRef:
                             name: ref:mautrix-signal-pickle
@@ -182,9 +200,6 @@ resources:
                           drop:
                             all: ALL
                       volumeMounts:
-                        data:
-                          name: data
-                          mountPath: /data
                         template:
                           name: template
                           mountPath: /template
@@ -196,10 +211,6 @@ resources:
                           name: tmp
                           mountPath: /tmp
                   volumes:
-                    data:
-                      name: data
-                      persistentVolumeClaim:
-                        claimName: ref:mautrix-signal-data
                     template:
                       name: template
                       configMap:
