@@ -54,6 +54,9 @@ in
       # Nix
       nixos-anywhere
 
+      # Communication (its desktop entry registers the element:// scheme used by the SSO login)
+      element-desktop
+
       # Media
       finamp jellyfin-desktop ffmpeg x264 x265 flac
       # mplayer mpv vlc
