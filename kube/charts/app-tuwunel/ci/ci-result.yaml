@@ -29,6 +29,8 @@ spec:
     - ports:
       - port: "7881"
         protocol: TCP
+      - port: "7882"
+        protocol: UDP
   - fromEntities:
     - ingress
     - host
@@ -194,7 +196,8 @@ spec:
             livekit.yaml: |-
               port: 7880
               rtc:
-                tcp_port: 7881 # the media of the clients, ICE over TCP (the edge nodes only forward TCP)
+                tcp_port: 7881 # the media of the clients that can not use UDP (ICE over TCP)
+                udp_port: 7882 # the media of the clients, one port for every call (and not a range, only one is published)
                 use_external_ip: false
                 node_ip: 203.0.113.10
               webhook:
@@ -224,6 +227,9 @@ spec:
                       containerPort: 7880
                     rtc-tcp:
                       containerPort: 7881
+                    rtc-udp:
+                      containerPort: 7882
+                      protocol: UDP
                   probe:
                     httpGet:
                       path: /
@@ -322,6 +328,9 @@ spec:
               port: 7880
             rtc-tcp:
               port: 7881
+            rtc-udp:
+              port: 7882
+              protocol: UDP
         tuwunel:
           ports:
             http:

@@ -112,6 +112,38 @@
       "minimum": 1,
       "type": "integer"
     },
+    "udp": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "description": "The public port, one of `bcl.edge.upstream.udpPorts` of the edge nodes. The pod listens for the edge nodes on `udpPortOffset` + `port`.",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "backend": {
+            "description": "The `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`). It gets the plain datagrams (no PROXY header) from this pod.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "backend"
+        ],
+        "type": "object"
+      },
+      "default": {},
+      "description": "The UDP services published by the edge nodes, by name.",
+      "type": "object"
+    },
+    "udpPortOffset": {
+      "default": 10000,
+      "description": "Added to a public port of `udp` to get the port the pod listens on for the edge nodes (`bcl.edge.upstream.udpPortOffset`).",
+      "maximum": 60000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "loadBalancerIP": {
       "default": "",
       "description": "The address of the LoadBalancer Service that takes the connections of the LAN and of the cluster (the former address of the Gateway). Empty: the service takes any address.",

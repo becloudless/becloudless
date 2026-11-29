@@ -195,6 +195,25 @@ spec:
                 balance roundrobin
                 server edge1 10.99.0.1:2525 check
                 server edge2 10.99.0.2:2525 check
+            nginx.conf: |-
+              worker_processes 1;
+              pid /tmp/nginx.pid;
+              error_log stderr warn;
+              events { worker_connections 1024; }
+              stream {
+                resolver __RESOLVER__ valid=10s ipv6=off;
+                server {
+                  listen 17882 udp;
+                  set $backend livekit.livekit.svc.cluster.local:7882;
+                  proxy_pass $backend;
+                  proxy_timeout 60s;
+                }
+              }
+            udp.sh: |-
+              set -eu
+              resolver=$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf)
+              sed "s/__RESOLVER__/$resolver/" /config/nginx.conf > /tmp/nginx.conf
+              exec nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;'
             up.sh: |-
               set -eu
               ip link show wg0 > /dev/null 2>&1 || ip link add wg0 type wireguard
@@ -248,6 +267,24 @@ spec:
                       mountPath: /usr/local/etc/haproxy
                       name: haproxy-config
                       readOnly: true
+                udp:
+                  command:
+                  - sh
+                  - /config/udp.sh
+                  image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine
+                  name: udp
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 101
+                    runAsNonRoot: true
+                    runAsUser: 101
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: udp-config
+                      readOnly: true
                 wireguard:
                   command:
                   - sh
@@ -276,6 +313,10 @@ spec:
                   configMap:
                     name: ref:config
                   name: haproxy-config
+                udp-config:
+                  configMap:
+                    name: ref:config
+                  name: udp-config
                 wireguard-config:
                   configMap:
                     name: ref:config
