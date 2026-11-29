@@ -1,0 +1,175 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# su: the admin of an app, gained on demand.
+#
+# The apps do not give any admin right by default: the users of the group `app_<app>` log in to an app as simple users. A user allowed
+# to elevate (member of `su_<app>`, or `su_all`, in `lldapUsers`; and of `app_<app>`) opens `https://su.<domain>/` (logged in with
+# authelia, `oidcClients.su`) and elevates to the apps of the list (the apps with `su` in the registry of app-bcl, `app.suApps`): the
+# user gets the group `adm_<app>` in lldap for one hour (`suleases` of the user, app-su removes the group when the lease ends), and goes
+# back to the app (the logout of the app when it has one: `su.logoutPath`), whose next login through authelia has the group in its
+# claims. The app maps `adm_<app>` to its administrators. The duration is fixed, the apps do not choose it. The user is the one of
+# the session of authelia: the one that clicks is the one that elevates.
+# The service has no state besides lldap: its password is `lldap-su` (member of `lldap_admin`, created by `lldap-post`, copied here
+# with external-secrets). One replica: the reconciler (every 30s) removes the groups of the expired leases.
+#
+# The image is built from `docker/misc/app-su`. Its tag is the placeholder `0.0.0` until the image is published.
+
+resources:
+
+  ciliumNetworkPolicies:
+    su:
+      endpointSelector: ref:su
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8080]
+      egress:
+        lldap: # the API of lldap
+          toEndpoints:
+            lldap:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": lldap, "k8s:app.kubernetes.io/instance": lldap, "k8s:app.kubernetes.io/component": lldap}
+          toPorts: [17170]
+        authelia: # the OIDC issuer is the public address of authelia
+          toFQDNs:
+            authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
+          toPorts: [443]
+        gateway: # the public addresses of the cluster are the gateway for the pods
+          toEntities: [ingress]
+          toPorts: [443]
+
+  fluxHelmReleases:
+
+    su-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+        - name: app-external-secrets
+          namespace: external-secrets
+      values:
+        resources:
+          stringSecrets:
+            su-generated:
+              fields:
+                session-secret: # signs the sessions, 32 characters at least
+                  encoding: hex
+                  length: "64"
+
+          # the password of lldap is generated in the lldap namespace (`lldap-su`), read as `lldap-reader`
+          serviceAccounts:
+            lldap-reader:
+              automountServiceAccountToken: false
+
+          secretStores:
+            lldap:
+              provider:
+                kubernetes:
+                  remoteNamespace: lldap
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:lldap-reader
+
+          externalSecrets:
+            su-lldap:
+              refreshInterval: 1h
+              secretStoreRef: ref:lldap
+              data:
+                password:
+                  secretKey: password
+                  remoteRef:
+                    key: lldap-su
+                    property: password
+
+    su:
+      dependsOn:
+        - ref:su-pre
+        - name: app-lldap # the API of lldap, and the password of its `su` user
+          namespace: lldap
+        - name: app-authelia # the OIDC issuer
+          namespace: authelia
+      values:
+        resources:
+          configMaps:
+            su-registry: # the apps that can be elevated: `app.suApps`
+              data:
+                registry.json: |
+                  {{- $apps := list }}
+                  {{- range $id, $app := (.Values.app.suApps | default dict) }}
+                  {{- $apps = append $apps (merge (dict "id" $id) $app) }}
+                  {{- end }}
+                  {{ toJson $apps }}
+
+          deployments:
+            su:
+              replicas: 1 # the reconciler removes the expired groups, one is enough
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    runAsUser: 65532
+                    runAsGroup: 65532
+                  containers:
+                    su:
+                      name: su
+                      image: ghcr.io/becloudless/app-su:0.0.0 # the placeholder until the image of docker/misc/app-su is published
+                      ports:
+                        http:
+                          containerPort: 8080
+                      env:
+                        PUBLIC_URL: https://su.{{ .Values.app.domain }}
+                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
+                        OIDC_CLIENT_ID:
+                          secretKeyRef:
+                            name: ref:su-oidc
+                            key: client-id
+                        OIDC_CLIENT_SECRET:
+                          secretKeyRef:
+                            name: ref:su-oidc
+                            key: secret
+                        SESSION_SECRET:
+                          secretKeyRef:
+                            name: ref:su-generated
+                            key: session-secret
+                        LLDAP_URL: http://lldap.lldap.svc.cluster.local:17170
+                        LLDAP_USERNAME: su
+                        LLDAP_PASSWORD:
+                          secretKeyRef:
+                            name: ref:su-lldap
+                            key: password
+                        REGISTRY_FILE: /config/registry.json
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      securityContext:
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:su-registry
+
+          services:
+            su:
+              ports:
+                http:
+                  port: 8080
+
+expose:
+  su: # no forward auth: the service has its own login with authelia (OIDC)
+    port: 8080
+
+oidc:
+  su: {}

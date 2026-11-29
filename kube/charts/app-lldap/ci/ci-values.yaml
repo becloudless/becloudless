@@ -2,6 +2,12 @@ app:
   domain: test.com
   name: test
   lldapdn: dc=test,dc=com
+  suApps:
+    jellyfin:
+      url: https://jellyfin.test.com/
+    paperless:
+      url: https://paperless.test.com/
+      logoutUrl: https://paperless.test.com/accounts/logout/
   lldapUsers:
     n0rad:
       displayName: n0rad
@@ -9,7 +15,14 @@ app:
       groups:
         - role_admin
         - role_user
+        - app_jellyfin
+        - app_paperless
+      su: all
       immichrole: admin
       immichquota: 45
     guest:
       email: guest@test.com
+      groups:
+        - app_jellyfin
+      su:
+        - jellyfin

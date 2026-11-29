@@ -203,14 +203,12 @@ spec:
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_forgejo
             immich_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_immich
               - policy: one_factor
                 subject:
@@ -220,56 +218,56 @@ spec:
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_jellyfin
             kubernetes_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_kubernetes
             paperless_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_paperless
             seafile_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_seafile
             seerr_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_seerr
             sftp_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_sftp
+            su_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:su_all
+                - group:su_jellyfin
+                - group:su_paperless
             tuwunel_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_tuwunel
             vaultwarden_authz:
               default_policy: deny
               rules:
               - policy: two_factor
                 subject:
-                - group:role_admin
                 - group:app_vaultwarden
           claims_policies:
             grafana:
@@ -508,6 +506,29 @@ spec:
             token_endpoint_auth_method: client_secret_basic
             userinfo_signed_response_alg: none
           - access_token_signed_response_alg: none
+            authorization_policy: su_authz
+            client_id: '{{ secret "/secrets/authelia-oidc-su/client-id" }}'
+            client_name: su
+            client_secret:
+              path: /config/oidc-su.hash
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: ""
+            pre_configured_consent_duration: 1 year
+            public: false
+            redirect_uris:
+            - https://su.test.com/callback
+            require_pkce: false
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
+            - groups
+            token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
             authorization_policy: tuwunel_authz
             claims_policy: tuwunel
             client_id: '{{ secret "/secrets/authelia-oidc-tuwunel/client-id" }}'
@@ -701,6 +722,9 @@ spec:
         - mountPath: /secrets/authelia-oidc-sftp
           name: secret-authelia-oidc-sftp
           readOnly: true
+        - mountPath: /secrets/authelia-oidc-su
+          name: secret-authelia-oidc-su
+          readOnly: true
         - mountPath: /secrets/authelia-oidc-tuwunel
           name: secret-authelia-oidc-tuwunel
           readOnly: true
@@ -736,6 +760,7 @@ spec:
         authelia-oidc-seafile: {}
         authelia-oidc-seerr: {}
         authelia-oidc-sftp: {}
+        authelia-oidc-su: {}
         authelia-oidc-tuwunel: {}
         authelia-oidc-vaultwarden: {}
         authelia-postgresql-app: {}
@@ -840,6 +865,9 @@ spec:
           sftp-secrets-reader:
             name: sftp-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
             namespace: default
@@ -870,6 +898,9 @@ spec:
             namespace: default
           sftp-secrets-reader:
             name: sftp-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
@@ -918,6 +949,9 @@ spec:
             namespace: default
           authelia-oidc-sftp:
             name: authelia-oidc-sftp
+            namespace: default
+          authelia-oidc-su:
+            name: authelia-oidc-su
             namespace: default
           authelia-oidc-tuwunel:
             name: authelia-oidc-tuwunel
@@ -1158,6 +1192,9 @@ spec:
           sftp-secrets-reader:
             name: sftp-secrets-reader
             namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
             namespace: default
@@ -1188,6 +1225,9 @@ spec:
             namespace: default
           sftp-secrets-reader:
             name: sftp-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
             namespace: default
           tuwunel-secrets-reader:
             name: tuwunel-secrets-reader
@@ -1236,6 +1276,9 @@ spec:
             namespace: default
           authelia-oidc-sftp:
             name: authelia-oidc-sftp
+            namespace: default
+          authelia-oidc-su:
+            name: authelia-oidc-su
             namespace: default
           authelia-oidc-tuwunel:
             name: authelia-oidc-tuwunel
@@ -1327,6 +1370,13 @@ spec:
               kind: ServiceAccount
               name: authelia-reader
               namespace: sftp
+        su-secrets-reader:
+          roleRef: ref:su-secrets-reader
+          subjects:
+            authelia-reader:
+              kind: ServiceAccount
+              name: authelia-reader
+              namespace: su
         tuwunel-secrets-reader:
           roleRef: ref:tuwunel-secrets-reader
           subjects:
@@ -1430,6 +1480,17 @@ spec:
               - secrets
               verbs:
               - get
+        su-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - authelia-oidc-su
+              resources:
+              - secrets
+              verbs:
+              - get
         tuwunel-secrets-reader:
           rules:
             secrets:
@@ -1520,6 +1581,10 @@ spec:
             client-id: {}
             secret: {}
         authelia-oidc-sftp:
+          fields:
+            client-id: {}
+            secret: {}
+        authelia-oidc-su:
           fields:
             client-id: {}
             secret: {}

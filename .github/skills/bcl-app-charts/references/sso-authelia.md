@@ -6,7 +6,7 @@
 - The bind user `authelia` is created by `lldap-post`; its password is a generated StringSecret `lldap-authelia`, copied into the authelia namespace by external-secrets (SecretStore `lldap` in the authelia namespace with `remoteNamespace: lldap`, ServiceAccount `lldap-reader`, Role/RoleBinding in the lldap namespace created by `lldap-pre`).
 - lldap custom attribute names cannot contain `_` (use `immichquota`, not `immich_quota`). Claim names keep their underscores.
 - `lldap-post` deletes every user and group that is not declared (`DO_CLEANUP`). Before adopting an existing lldap database, list its users and groups and declare all of them (`config.lldapUsers`, `lldapBootstrap.groups` = union with the chart default), otherwise they are deleted.
-- The `lldap-post` Job name is a hash of `lldapBootstrap` + `lldapUsers` only. Job spec changes need a `global.lldapBootstrap.revision` bump (immutable fields).
+- The `lldap-post` Job name is a hash of `lldapBootstrap` + `lldapUsers` + `suApps` only. Job spec changes need a `global.lldapBootstrap.revision` bump (immutable fields).
 - Users are declared once in `config.lldapUsers` of the `apps` chart; they reach every app as `global.lldapUsers` through the global-values ConfigMap (lldap-post and syncthing use it).
 - JWKS: mounted from the cert-manager secret `authelia-jwks` via `secret.additionalSecrets` (`/secrets/authelia-jwks/tls.{key,crt}`). LDAPS goes through the Let's Encrypt certificate of `lldaps.<domain>`.
 - Manual per cluster (authelia namespace): secret `authelia` (`notifier.smtp.password.txt`, `authentication.ldap.password.txt`, `storage.encryption.key`) and `authelia-oidc` (`oidc.client.<name>.value`).
@@ -24,13 +24,31 @@ Per-app OIDC facts:
 | App | Redirect / auth specifics |
 |-----|---------------------------|
 | seafile | `client_secret_basic`, no PKCE. SSO users are regular users only; a local admin `admin@<domain>` has a generated `admin-password`. |
-| paperless | PKCE S256, `client_secret_basic`, callback `/accounts/oidc/authelia/login/callback/`, scope `groups`. `PAPERLESS_DISABLE_REGULAR_LOGIN` removes the form and `/admin/login/` redirects to it: no web login for a local admin, only API (basic auth/token). SSO `role_admin` becomes superuser; groups sync by name (create group `app_paperless` in the app by hand). |
+| paperless | PKCE S256, `client_secret_basic`, callback `/accounts/oidc/authelia/login/callback/`, scope `groups`. `PAPERLESS_DISABLE_REGULAR_LOGIN` removes the form and `/admin/login/` redirects to it: no web login for a local admin, only API (basic auth/token). SSO `adm_paperless` becomes superuser; groups sync by name (create group `app_paperless` in the app by hand). |
 | vaultwarden | callback `/identity/connect/oidc-signin` (the server, for every client app), PKCE S256, `client_secret_basic`, scopes `openid profile email` (the userinfo gives `email_verified` and `preferred_username`). `SSO_ONLY` removes the email + master password login, the master password still unlocks the vault. |
 | tuwunel | callback `/_matrix/client/unstable/login/sso/callback/<client_id>` (ends with the client id), `claims_policy` id_token, `client_secret_post`, response modes `form_post` + `query`. Users = `preferred_username`; the first SSO user is admin. |
 | seerr | upstream preview OIDC image (mutable tag, pinned digest). Config only in `settings.json` (`main.oidcLogin`, `main.applicationUrl`, `oidc.providers[]`). Redirects `/login` and `/profile/settings/linked-accounts`. Default auth `client_secret_post`. |
 | sftp | device flow client (`urn:ietf:params:oauth:grant-type:device_code`, confidential, dummy https redirect); the introspection endpoint needs `username` equal to the ssh user. |
 | jellyfin | plugin `9p4/jellyfin-plugin-sso` (archived), see [apps.md](./apps.md). |
 | kubernetes apiserver | public client `kubernetes`, redirect `http://127.0.0.1:8000` and `:18000` (kubelogin `--oidc-redirect-url-hostname=127.0.0.1`). |
+
+## Admin on demand (app-su)
+
+- The default OIDC access is `app_<id>` only (`role_admin` no longer passes the policy of a client); apps map their administrators to the
+  group `adm_<id>`, not to `role_admin`. `role_admin` stays in the forward-auth rules of authelia (UIs) and `oidc:role_admin` of app-kube.
+- Opt in per app: `apps.<name>.su: {}` in the registry of app-bcl (`url` = `https://<name>.<domain>/` by default, `logoutPath` = the logout
+  of the app, where the user lands after the elevation so that its next SSO login reads the new groups). app-bcl publishes the enabled
+  ones as `app.suApps` (global-values), which app-lldap, app-authelia and app-su read.
+- Groups: `su_<id>` / `su_all` (may elevate, static, from `su:` of the user in `config.lldapUsers`: `all` or a list of app names; the user
+  needs `app_<id>` too), `adm_<id>` (admin now; runtime, written by app-su, 1h fixed). `lldapBootstrap` declares `su_*` and `adm_*` from
+  `app.suApps` (the bootstrap deletes undeclared groups); the lease is the list attribute `suleases` (`<id>=<RFC3339 expiry>`), kept by
+  the bootstrap. The `su` lldap user (`lldap_admin`, secret `lldap-su`) is created by `lldap-post`, copied to the `su` namespace like
+  `lldap-authelia`.
+- The service: `docker/misc/app-su` (Go, one replica, OIDC client `su` with scopes `groups`, `oidcClients.su.suGroups: true` adds the
+  `su_<id>` of `app.suApps`), chart `app-su`, exposed on `su.<domain>` without forward auth.
+- To add an app: `su: {}` in the registry, map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
+  login. Not covered (no group mapping): seafile (admin set in its panel), mailu (header auth), tuwunel (first user), vaultwarden (no admin
+  page), grafana (`role_attribute_path` in app-prometheus still reads `role_admin`), forgejo, immich (`immichrole` attribute).
 
 ## API server OIDC (serverKube role)
 

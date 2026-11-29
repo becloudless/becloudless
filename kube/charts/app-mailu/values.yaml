@@ -16,7 +16,7 @@
 # `flask mailu admin`, mode `ifmissing`: an existing account is never changed, so a password changed in the web UI stays). Its password is
 # generated in the secret `mailu-initial-account` (key `password`, backed up with the other generated secrets).
 # Web UI login (admin and webmail) by Authelia, so by lldap: the route of `mailu.<domain>` has the forward auth (`expose` below), the users of the
-# groups `app_mailu` and `role_admin` sign in to Authelia, which gives the email of the user in the header `Remote-Email`. The admin
+# groups `app_mailu` sign in to Authelia, which gives the email of the user in the header `Remote-Email`. The admin
 # (`proxyAuth`) logs in the account of this email, created at the first login when its domain exists in mailu (`proxyAuth.create`: so the
 # email of the user in lldap has to be `<user>@<domain>`, as an account of mailu). Only the proxies of `proxyAuth.whitelist` (the pods of
 # the cluster: the front only lets the Gateway, and the nodes, reach its web port, see the policy `mailu-front`) are trusted for the header.

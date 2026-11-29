@@ -41,6 +41,24 @@ kind: Namespace
 metadata:
   annotations:
     helm.sh/resource-policy: keep
+  name: elevated
+spec: {}
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: elevated-elsewhere
+spec: {}
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   name: flux-system
 spec: {}
 ---
@@ -113,6 +131,24 @@ kind: ServiceAccount
 metadata:
   annotations:
     helm.sh/resource-policy: keep
+  name: flux-elevated
+  namespace: elevated
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: flux-elevated-elsewhere
+  namespace: elevated-elsewhere
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   name: flux-flux
   namespace: flux-system
 ---
@@ -161,6 +197,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -175,6 +219,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -189,6 +241,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -203,6 +263,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -217,6 +285,58 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
+kind: ConfigMap
+metadata:
+  name: global-values
+  namespace: elevated
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+data:
+  values.yaml: |-
+    app:
+      domain: test.com
+      lldapUsers: {}
+      lldapdn: dc=test,dc=com
+      name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
+kind: ConfigMap
+metadata:
+  name: global-values
+  namespace: elevated-elsewhere
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+data:
+  values.yaml: |-
+    app:
+      domain: test.com
+      lldapUsers: {}
+      lldapdn: dc=test,dc=com
+      name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -231,6 +351,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -245,6 +373,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -259,6 +395,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -273,6 +417,14 @@ data:
       lldapUsers: {}
       lldapdn: dc=test,dc=com
       name: test
+      suApps:
+        elevated:
+          url: https://elevated.test.com/
+        elevated-elsewhere:
+          url: https://other.test.com/
+        something:
+          logoutUrl: https://something.test.com/logout
+          url: https://something.test.com/
 kind: ConfigMap
 metadata:
   name: global-values
@@ -411,6 +563,54 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: backup-restore
+  namespace: elevated
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - create
+  - patch
+- apiGroups:
+  - secretgenerator.mittwald.de
+  resources:
+  - stringsecrets
+  verbs:
+  - get
+  - list
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-restore
+  namespace: elevated-elsewhere
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - create
+  - patch
+- apiGroups:
+  - secretgenerator.mittwald.de
+  resources:
+  - stringsecrets
+  verbs:
+  - get
+  - list
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-restore
   namespace: something
 rules:
 - apiGroups:
@@ -435,6 +635,36 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: backup-restore
+  namespace: elevated
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: backup-restore
+subjects:
+- kind: ServiceAccount
+  name: backup-restore
+  namespace: backup-restore
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-restore
+  namespace: elevated-elsewhere
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: backup-restore
+subjects:
+- kind: ServiceAccount
+  name: backup-restore
+  namespace: backup-restore
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-restore
   namespace: something
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -444,6 +674,40 @@ subjects:
 - kind: ServiceAccount
   name: backup-restore
   namespace: backup-restore
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: flux-elevated
+  namespace: elevated
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: flux-elevated
+  namespace: elevated
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: flux-elevated-elsewhere
+  namespace: elevated-elsewhere
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: flux-elevated-elsewhere
+  namespace: elevated-elsewhere
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -878,6 +1142,110 @@ spec:
   valuesFrom:
   - kind: ConfigMap
     name: global-values
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: restore-elevated
+  namespace: backup-restore
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/restore-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: default
+  dependsOn:
+  - name: app-backup-restore
+    namespace: backup-restore
+  - name: backup-restore-pre
+    namespace: backup-restore
+  - name: longhorn-backup
+    namespace: backup-restore
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 1h
+  interval: 1h
+  rollback:
+    cleanupOnFail: true
+  serviceAccountName: flux-backup-restore
+  timeout: 1h
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 1h
+  values:
+    restore:
+      namespace: elevated
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: restore-elevated-elsewhere
+  namespace: backup-restore
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/restore-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: default
+  dependsOn:
+  - name: app-backup-restore
+    namespace: backup-restore
+  - name: backup-restore-pre
+    namespace: backup-restore
+  - name: longhorn-backup
+    namespace: backup-restore
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 1h
+  interval: 1h
+  rollback:
+    cleanupOnFail: true
+  serviceAccountName: flux-backup-restore
+  timeout: 1h
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 1h
+  values:
+    restore:
+      namespace: elevated-elsewhere
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2

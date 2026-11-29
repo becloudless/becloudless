@@ -503,7 +503,8 @@ expose:
     service: authelia
     port: 80
 
-# The access control of a client is the groups `role_admin` and `app_<id>` (second factor) by default. To get a client secret by hand:
+# The access control of a client is the group `app_<id>` (second factor) by default: `role_admin` does not give access to the apps, the
+# admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:
 #   docker run --rm authelia/authelia:latest authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986
 oidcClients:
   # forgejo admin auth add-oauth --provider=openidConnect --name=authelia --key=<client id> --secret=<client secret> --auto-discover-url=https://authelia.<domain>/.well-known/openid-configuration --scopes='openid email profile'
@@ -557,7 +558,7 @@ oidcClients:
       - https://seafile.{{ .Values.app.domain }}/oauth/callback/
 
   # paperless (django-allauth): the user is created from the preferred_username and the email, the groups of the userinfo give the
-  # superusers (`role_admin`) and the groups of paperless
+  # superusers (`adm_paperless`) and the groups of paperless
   paperless:
     pkce: true
     scopes: [openid, profile, email, groups]
@@ -582,6 +583,16 @@ oidcClients:
     responseModes: [form_post, query]
     redirectUris:
       - https://matrix.{{ .Values.app.domain }}/_matrix/client/unstable/login/sso/callback/{clientId}
+
+  # su (app-su): the users that may elevate to the admin of an app log in (`su_all`, `su_<app>` of the apps with `su`), it reads their
+  # groups in the userinfo and writes the admin groups in lldap
+  su:
+    name: su
+    groups: [su_all]
+    suGroups: true
+    scopes: [openid, profile, email, groups]
+    redirectUris:
+      - https://su.{{ .Values.app.domain }}/callback
 
   # sftp (app-sftp): the PAM module of sshd uses the device authorization grant (the user approves on `/activate` of authelia, with the
   # second factor) and checks the token with the introspection endpoint, which needs a confidential client. The redirect URI is not

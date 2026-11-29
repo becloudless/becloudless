@@ -41,7 +41,7 @@
             "type": "array"
           },
           "groups": {
-            "description": "The groups that pass with the second factor (`role_admin` and `app_<id>` by default).",
+            "description": "The groups that pass with the second factor (`app_<id>` by default).",
             "items": {
               "type": "string"
             },
@@ -105,6 +105,11 @@
             "default": "none",
             "description": "The signing algorithm of the access token and of the userinfo.",
             "type": "string"
+          },
+          "suGroups": {
+            "default": false,
+            "description": "Adds the groups `su_<app>` of the apps with `su` to `groups` (the client of app-su).",
+            "type": "boolean"
           },
           "tokenEndpointAuthMethod": {
             "default": "client_secret_basic",

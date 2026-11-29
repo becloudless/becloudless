@@ -18,7 +18,7 @@ config:
   # name: # deduced from domain by default
   # ldapdn: # deduced from domain by default (dc=example,dc=com)
   # lldapUsers: # TODO probably not a good idea to be in global config. the users of the cluster, created in lldap and given an instance by some apps (syncthing), keyed by user id
-  #   n0rad: {displayName: n0rad, email: n0rad@example.com, groups: [role_admin, role_user]}
+  #   n0rad: {displayName: n0rad, email: n0rad@example.com, groups: [role_admin, role_user], su: all} # `su`: `all` or a list of app names
   # scaling: # the scale of the apps (see `app.scaling` of the `app` chart): replicas of the stateless parts (2 by default), instances of the databases (2 by default)
   #   replicas: 2
   #   dbReplicas: 3
@@ -200,6 +200,12 @@ apps:
     appChart:
       name: app-whoami
 
+  su: # the admin of the apps gained on demand for one hour (the apps with `su`), by the users allowed in lldap (`su_<app>`, `su_all`)
+    groups:
+      cluster: true
+    appChart:
+      name: app-su
+
   # extra
   prometheus:
     groups:
@@ -232,6 +238,7 @@ apps:
       extra: true
     appChart:
       name: app-jellyfin
+    su: {}
 
   seerr:
     groups:
@@ -250,6 +257,7 @@ apps:
       extra: true
     appChart:
       name: app-paperless
+    su: {}
 
   vaultwarden:
     groups:

@@ -5,7 +5,7 @@
 #    the server is `app.name`;
 #  - SSO with Authelia with the SSO plugin https://github.com/9p4/jellyfin-plugin-sso (archived, the last release is pinned and checked
 #    by its checksum), installed by the `sso-plugin` init container from the image. The `Sign in with Authelia` button is added on the login page of
-#    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `role_admin` are administrators.
+#    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `adm_jellyfin` (gained on demand with app-su) are administrators.
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
 # The media library is the `/data` directory of an SFTP user of the NAS (`bcl.role.nas`), mounted read only by app-csi-rclone: the

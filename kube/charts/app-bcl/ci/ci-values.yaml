@@ -12,11 +12,21 @@ apps:
     appChart:
       name: app-something
     restore: true
+    su:
+      logoutPath: /logout
     values:
       resources:
         fluxHelmReleases:
           something-config:
             enabled: true
+  elevated:
+    su: {}
+  elevated-elsewhere:
+    su:
+      url: https://other.test.com/
+  elevated-disabled:
+    enabled: false
+    su: {}
 
 resources:
   fluxGitRepositories:

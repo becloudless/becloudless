@@ -5,8 +5,8 @@
 # The login page only shows the SSO button (and redirects to it): there is no login form, not even for the local administrator. The
 # local administrator `paperless_admin` (password: the `admin-password` key of `paperless-generated`) can only use the API (basic
 # authentication, or a token from `/api/token/`), it is the way in when authelia is down.
-# SSO: the users of the groups `app_paperless` and `role_admin` are created at their first login, from their `preferred_username` and
-# their email. The members of `role_admin` are the superusers. The other groups of authelia are synchronized with the groups of
+# SSO: the users of the group `app_paperless` are created at their first login, from their `preferred_username` and
+# their email. The members of `adm_paperless` (gained on demand with app-su) are the superusers. The other groups of authelia are synchronized with the groups of
 # paperless of the same name, at each login: the permissions of a user come from them, and a user without any group can do nothing.
 # Create a group named `app_paperless` in the administration of paperless, with the permissions the users should have. The provider
 # settings are given by the environment (see `PAPERLESS_SOCIALACCOUNT_PROVIDERS`).
@@ -194,7 +194,7 @@ resources:
                         PAPERLESS_SOCIALACCOUNT_PROVIDERS: '{"openid_connect":{"SCOPE":["openid","profile","email","groups"],"OAUTH_PKCE_ENABLED":true,"APPS":[{"provider_id":"authelia","name":"Authelia","client_id":"$(OIDC_CLIENT_ID)","secret":"$(OIDC_CLIENT_SECRET)","settings":{"server_url":"https://authelia.{{ .Values.app.domain }}","token_auth_method":"client_secret_basic"}}]}}'
                         PAPERLESS_SOCIAL_AUTO_SIGNUP: "true"
                         PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS: "true"
-                        PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP: role_admin
+                        PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP: adm_paperless
                         PAPERLESS_ACCOUNT_EMAIL_VERIFICATION: none # no mails are sent, authelia verified the address
                         PAPERLESS_DISABLE_REGULAR_LOGIN: "true"
                         PAPERLESS_REDIRECT_LOGIN_TO_SSO: "true"
