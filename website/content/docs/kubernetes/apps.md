@@ -30,6 +30,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `kured` | Platform | Reboots the nodes one at a time once an upgrade is pending, blocked while a node or the control plane is in trouble |
 | `kyverno` | Security | Kubernetes policy engine (admission controller) |
 | `kyverno-config` | Security | Kyverno ClusterPolicies |
+| `livekit` | Productivity | Media server (SFU) of the Matrix calls of `tuwunel` (required by it) |
 | `lldap` | Security | Lightweight LDAP server (user directory for SSO) |
 | `longhorn` | Storage | Distributed block storage for Kubernetes |
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |

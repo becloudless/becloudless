@@ -1,0 +1,440 @@
+---
+# Source: app-livekit/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: livekit
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: tuwunel
+        k8s:app.kubernetes.io/instance: tuwunel
+        k8s:io.kubernetes.pod.namespace: tuwunel
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: livekit
+      app.kubernetes.io/instance: livekit
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/instance: edge
+        k8s:io.kubernetes.pod.namespace: edge
+    toPorts:
+    - ports:
+      - port: "7881"
+        protocol: TCP
+      - port: "7882"
+        protocol: UDP
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "7880"
+        protocol: TCP
+---
+# Source: app-livekit/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: livekit
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: livekit-pre
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      livekit:
+        configMaps:
+          livekit-config:
+            name: livekit-config
+            namespace: default
+        deployments:
+          livekit:
+            labels:
+              app.kubernetes.io/component: livekit
+              app.kubernetes.io/instance: livekit
+            name: livekit
+            namespace: default
+        services:
+          livekit:
+            name: livekit
+            namespace: default
+      livekit-integration:
+        certManagerCertificates:
+          livekit-gateway:
+            name: livekit-gateway
+            namespace: default
+            secretName: tls-livekit-gateway
+        httpRoutes:
+          livekit:
+            name: livekit
+            namespace: default
+        listenerSets:
+          livekit:
+            name: livekit
+            namespace: default
+      livekit-pre:
+        roleBindings:
+          livekit-secrets-reader:
+            name: livekit-secrets-reader
+            namespace: default
+        roles:
+          livekit-secrets-reader:
+            name: livekit-secrets-reader
+            namespace: default
+        stringSecrets:
+          livekit-keys:
+            name: livekit-keys
+            namespace: default
+    resources:
+      configMaps:
+        livekit-config:
+          data:
+            livekit.yaml: |-
+              port: 7880
+              rtc:
+                tcp_port: 7881 # the media of the clients that can not use UDP (ICE over TCP)
+                udp_port: 7882 # the media of the clients, one port for every call (and not a range, only one is published)
+                use_external_ip: false
+                node_ip: 203.0.113.10
+              webhook:
+                api_key: matrix
+                urls:
+                  - http://tuwunel.tuwunel:8008/_tuwunel/livekit/webhook
+      deployments:
+        livekit:
+          replicas: 1
+          template:
+            spec:
+              containers:
+                livekit:
+                  args:
+                  - --config
+                  - /etc/livekit/livekit.yaml
+                  env:
+                    API_SECRET:
+                      secretKeyRef:
+                        key: api-secret
+                        name: ref:livekit-keys
+                    LIVEKIT_KEYS: 'matrix: $(API_SECRET)'
+                  image: livekit/livekit-server:v1.13.11
+                  name: livekit
+                  ports:
+                    http:
+                      containerPort: 7880
+                    rtc-tcp:
+                      containerPort: 7881
+                    rtc-udp:
+                      containerPort: 7882
+                      protocol: UDP
+                  probe:
+                    httpGet:
+                      path: /
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /etc/livekit
+                      name: config
+                      readOnly: true
+              volumes:
+                config:
+                  configMap:
+                    name: ref:livekit-config
+                  name: config
+      services:
+        livekit:
+          ports:
+            http:
+              port: 7880
+            rtc-tcp:
+              port: 7881
+            rtc-udp:
+              port: 7882
+              protocol: UDP
+---
+# Source: app-livekit/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: livekit-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: livekit
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      livekit:
+        configMaps:
+          livekit-config:
+            name: livekit-config
+            namespace: default
+        deployments:
+          livekit:
+            labels:
+              app.kubernetes.io/component: livekit
+              app.kubernetes.io/instance: livekit
+            name: livekit
+            namespace: default
+        services:
+          livekit:
+            name: livekit
+            namespace: default
+      livekit-integration:
+        certManagerCertificates:
+          livekit-gateway:
+            name: livekit-gateway
+            namespace: default
+            secretName: tls-livekit-gateway
+        httpRoutes:
+          livekit:
+            name: livekit
+            namespace: default
+        listenerSets:
+          livekit:
+            name: livekit
+            namespace: default
+      livekit-pre:
+        roleBindings:
+          livekit-secrets-reader:
+            name: livekit-secrets-reader
+            namespace: default
+        roles:
+          livekit-secrets-reader:
+            name: livekit-secrets-reader
+            namespace: default
+        stringSecrets:
+          livekit-keys:
+            name: livekit-keys
+            namespace: default
+    resources:
+      certManagerCertificates:
+        livekit-gateway:
+          dnsNames:
+            livekit: livekit.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-livekit-gateway
+      httpRoutes:
+        livekit:
+          hostnames:
+            livekit: livekit.test.com
+          parentRefs:
+            livekit:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: livekit
+              sectionName: livekit
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:livekit
+                  port: 7880
+              timeouts:
+                request: 0s
+      listenerSets:
+        livekit:
+          listeners:
+            livekit:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: livekit.test.com
+              name: livekit
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:livekit-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-livekit/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: livekit-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      livekit:
+        configMaps:
+          livekit-config:
+            name: livekit-config
+            namespace: default
+        deployments:
+          livekit:
+            labels:
+              app.kubernetes.io/component: livekit
+              app.kubernetes.io/instance: livekit
+            name: livekit
+            namespace: default
+        services:
+          livekit:
+            name: livekit
+            namespace: default
+      livekit-integration:
+        certManagerCertificates:
+          livekit-gateway:
+            name: livekit-gateway
+            namespace: default
+            secretName: tls-livekit-gateway
+        httpRoutes:
+          livekit:
+            name: livekit
+            namespace: default
+        listenerSets:
+          livekit:
+            name: livekit
+            namespace: default
+      livekit-pre:
+        roleBindings:
+          livekit-secrets-reader:
+            name: livekit-secrets-reader
+            namespace: default
+        roles:
+          livekit-secrets-reader:
+            name: livekit-secrets-reader
+            namespace: default
+        stringSecrets:
+          livekit-keys:
+            name: livekit-keys
+            namespace: default
+    resources:
+      roleBindings:
+        livekit-secrets-reader:
+          roleRef: ref:livekit-secrets-reader
+          subjects:
+            livekit-reader:
+              kind: ServiceAccount
+              name: livekit-reader
+              namespace: tuwunel
+      roles:
+        livekit-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - livekit-keys
+              resources:
+              - secrets
+              verbs:
+              - get
+      stringSecrets:
+        livekit-keys:
+          fields:
+            api-secret:
+              encoding: hex
+              length: "32"

@@ -50,7 +50,7 @@ nodes: {}
 # This pod listens for the edge nodes on `tcpPortOffset` + `port`. A server that does not read the PROXY header (a media server) sets
 # `proxyProtocol: false`: this pod then sends the plain stream (the server does not see the address of the client).
 #   smtp: {port: 25, backend: stalwart.stalwart.svc:25}
-#   media: {port: 7881, backend: livekit.tuwunel.svc:7881, proxyProtocol: false}
+#   media: {port: 7881, backend: livekit.livekit.svc:7881, proxyProtocol: false}
 tcp: {}
 tcpPortOffset: 10000
 
@@ -59,7 +59,7 @@ tcpPortOffset: 10000
 # not use the search domains, and resolves it when a client comes, so the pod starts without the server). There is no PROXY header for UDP: the
 # server sees the address of this pod. This pod listens for the edge nodes on `udpPortOffset` + `port`, one session for each client (it ends after
 # 60 seconds without a datagram).
-#   media: {port: 7882, backend: livekit.tuwunel.svc.cluster.local:7882}
+#   media: {port: 7882, backend: livekit.livekit.svc.cluster.local:7882}
 udp: {}
 udpPortOffset: 10000
 
