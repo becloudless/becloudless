@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../app/schema/values.schema.json
 
 # The first user to register in the web UI becomes the admin of immich: not used, `immich-post` creates the account `immich-admin`
-# and the admins are the users of lldap whose `immichrole` is `admin`.
+# and the admins are the users of the lldap group `adm_immich` (app-su, the claim `immich_role` of authelia).
 # SSO: the OAuth login with authelia, the users are created at their first login.
 # The configuration file of immich (`immich-config`, see `immich-pre`) disables the settings of the web UI (they are read only), and the
 # settings it does not hold are the defaults of immich: it holds the OAuth login and the settings changed from the defaults.
@@ -273,8 +273,8 @@ resources:
 
     # The web UI shows the registration of the first admin until an admin exists, and the OAuth login is on the login page that
     # it redirects from: an account of immich has to exist before anyone can log in with authelia. It is created here through the API,
-    # before the public exposure (`immich-integration` waits for this release). From then on the admins are the users whose
-    # `immichrole` attribute is `admin` in lldap, and the registration is refused by immich (the server already has an admin).
+    # before the public exposure (`immich-integration` waits for this release). From then on the admins are the users of
+    # the lldap group `adm_immich` (app-su), and the registration is refused by immich (the server already has an admin).
     # The account is only a way back if the password login is enabled again (the `enable-password-login` command of `immich-admin`
     # in the server pod), its password is the `immich-admin` secret.
     immich-post:

@@ -48,7 +48,7 @@ Per-app OIDC facts:
   `su_<id>` of `app.suApps`), chart `app-su`, exposed on `su.<domain>` without forward auth.
 - To add an app: `su: {}` in the registry, map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
   login. Not covered (no group mapping): seafile (admin set in its panel), mailu (header auth), tuwunel (first user), vaultwarden (no admin
-  page), forgejo, immich (`immichrole` attribute).
+  page). Mapped: longhorn (no claim: the access rules of authelia give `app_longhorn` GET/HEAD/OPTIONS only and everything to `adm_longhorn`, with `refresh_interval: always`), forgejo (`adminGroup: adm_forgejo` of the login source, `groups` scope), immich (Authelia attribute `immich_role` computed from `adm_immich`).
 
 ## API server OIDC (serverKube role)
 

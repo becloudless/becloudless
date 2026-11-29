@@ -115,6 +115,7 @@ apps:
     namespace: longhorn-system
     appChart:
       name: app-longhorn
+    su: {} # read only UI for `app_longhorn`, writes for `adm_longhorn` (the access rules of authelia)
     restore: false # the restore of every app waits for it (it creates the volumes from the backups): it would wait for itself
 
   kyverno:
@@ -221,6 +222,7 @@ apps:
       extra: true
     appChart:
       name: app-forgejo
+    su: {} # `adm_forgejo` is the administrator group of the login source
 
   csi-rclone:
     groups:
@@ -332,6 +334,7 @@ apps:
       extra: true
     appChart:
       name: app-immich
+    su: {} # `adm_immich` gives the claim `immich_role: admin`
 
   edge: # the entry point of the cluster through the edge nodes (WireGuard tunnels), needs the secret of its key, see the chart
     enabled: false # in no group: a cluster enables it

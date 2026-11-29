@@ -125,7 +125,9 @@ resources:
               provider: openidConnect
               existingSecret: forgejo-oidc
               autoDiscoverUrl: https://authelia.{{ .Values.app.domain }}/.well-known/openid-configuration
-              scopes: openid email profile
+              scopes: openid email profile groups
+              groupClaimName: groups
+              adminGroup: adm_forgejo # administrator while in the group (app-su), updated at every login
 
           config:
             APP_NAME: "{{ .Values.app.name }} forgejo"

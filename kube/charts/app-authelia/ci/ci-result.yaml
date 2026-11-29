@@ -111,6 +111,15 @@ spec:
           - longhorn.test.com
           policy: two_factor
           subject:
+          - - group:adm_longhorn
+        - domain:
+          - longhorn.test.com
+          methods:
+          - GET
+          - HEAD
+          - OPTIONS
+          policy: two_factor
+          subject:
           - - group:app_longhorn
         - domain:
           - grafana.test.com
@@ -194,10 +203,6 @@ spec:
                 multi_valued: false
                 name: immichquota
                 value_type: integer
-              immichrole:
-                multi_valued: false
-                name: immichrole
-                value_type: string
           base_dn: dc=test,dc=com
           enabled: true
           implementation: lldap
@@ -210,6 +215,11 @@ spec:
             server_name: lldaps.test.com
             skip_verify: false
           user: UID=authelia,OU=people,dc=test,dc=com
+        refresh_interval: always
+      definitions:
+        user_attributes:
+          immich_role:
+            expression: '"adm_immich" in groups ? "admin" : "user"'
       identity_providers:
         oidc:
           authorization_policies:
@@ -302,7 +312,7 @@ spec:
                 immich_quota:
                   attribute: immichquota
                 immich_role:
-                  attribute: immichrole
+                  attribute: immich_role
             kubernetes:
               id_token:
               - email
@@ -336,6 +346,7 @@ spec:
             - openid
             - email
             - profile
+            - groups
             token_endpoint_auth_method: client_secret_basic
             userinfo_signed_response_alg: none
           - access_token_signed_response_alg: none

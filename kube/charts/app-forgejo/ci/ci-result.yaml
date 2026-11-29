@@ -159,11 +159,13 @@ spec:
         serviceMonitor:
           enabled: false
       oauth:
-      - autoDiscoverUrl: https://authelia.test.com/.well-known/openid-configuration
+      - adminGroup: adm_forgejo
+        autoDiscoverUrl: https://authelia.test.com/.well-known/openid-configuration
         existingSecret: forgejo-oidc
+        groupClaimName: groups
         name: authelia
         provider: openidConnect
-        scopes: openid email profile
+        scopes: openid email profile groups
     ingress:
       enabled: false
     persistence:
