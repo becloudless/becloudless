@@ -42,6 +42,10 @@ resources:
           toFQDNs:
             authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
           toPorts: [443]
+        livekit: # the room API of LiveKit (get_token) is the public address of the signaling, which resolves to the edge nodes and not to the Gateway
+          toFQDNs:
+            livekit: {matchName: "matrix-rtc.{{ .Values.app.domain }}"}
+          toPorts: [443]
         gateway: # the public addresses of the cluster are the gateway for the pods
           toEntities: [ingress]
           toPorts: [443]
