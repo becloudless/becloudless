@@ -74,6 +74,17 @@ in
         VMs must leave the host what it needs by itself.
       '';
     };
+    allowVmSwap = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Let the host swap out the memory of the VMs (machine.slice). It is off by default: the host does not know which pages of a
+        guest are cold, so it stalls the guests on pages they believe are in RAM, and a page the guest then swaps itself is read back
+        from the host swap first. With it off the guests manage their own memory pressure (they have their own swap), and the host
+        services (system.slice) keep the swap for their spikes (ex: a nixos upgrade). The VMs' `memory` must then leave the host
+        enough RAM: when it does not, the host kills a qemu process (OOM) instead of slowing down.
+      '';
+    };
     vms = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule ({ name, ... }: {
         options = {
@@ -252,6 +263,7 @@ in
     # and swaps everything randomly. Throttle the VMs above their share and protect the host's share instead.
     systemd.slices.machine.sliceConfig.MemoryHigh = "${toString (100 - cfg.hostMemoryReservePercent)}%";
     systemd.slices.system.sliceConfig.MemoryLow = "${toString cfg.hostMemoryReservePercent}%";
+    systemd.slices.machine.sliceConfig.MemorySwapMax = lib.mkIf (!cfg.allowVmSwap) "0";
 
     # Let libvirtd's qemu process (group "kvm") open the LVM thin volumes used as VM root disks.
     services.udev.extraRules = ''
