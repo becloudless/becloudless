@@ -227,6 +227,18 @@ func TestIndexListsOnlyElevatableApps(t *testing.T) {
 	}
 }
 
+func TestLogoIsPublic(t *testing.T) {
+	environment := newTestEnvironment(t)
+
+	response := environment.do(httptest.NewRequest(http.MethodGet, "/logo.svg", nil))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(response.Body.String(), "<svg") {
+		t.Fatalf("logo: %d %v %s", response.Code, response.Header(), response.Body.String())
+	}
+	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "img-src 'self'") {
+		t.Fatalf("headers %v", response.Header())
+	}
+}
+
 func TestElevateRedirectsToTheAppLogout(t *testing.T) {
 	environment := newTestEnvironment(t)
 	sessionCookie := environment.login(t)

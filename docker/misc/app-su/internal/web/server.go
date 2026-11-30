@@ -28,11 +28,14 @@ const (
 	loginStateLifetime  = 10 * time.Minute
 	requestTimeout      = 30 * time.Second
 	maxFormBytes        = 4 << 10
-	contentSecurityRule = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+	contentSecurityRule = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 )
 
 //go:embed templates/index.html
 var templateFiles embed.FS
+
+//go:embed static/logo.svg
+var logoSVG []byte
 
 var indexTemplate = template.Must(template.ParseFS(templateFiles, "templates/index.html"))
 
@@ -71,12 +74,21 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drop/{id}", server.handleDrop)
 	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /metrics", server.handleMetrics)
+	mux.HandleFunc("GET /logo.svg", handleLogo)
 
 	crossOriginProtection := http.NewCrossOriginProtection()
 	if err := crossOriginProtection.AddTrustedOrigin(server.publicURL.Scheme + "://" + server.publicURL.Host); err != nil {
 		panic(err)
 	}
 	return securityHeaders(crossOriginProtection.Handler(mux))
+}
+
+// handleLogo serves the logo of the page, the icon of the tab, and the one homer shows: public, it carries nothing about the users.
+func handleLogo(writer http.ResponseWriter, _ *http.Request) {
+	headers := writer.Header()
+	headers.Set("Content-Type", "image/svg+xml")
+	headers.Set("Cache-Control", "public, max-age=86400")
+	_, _ = writer.Write(logoSVG)
 }
 
 func securityHeaders(next http.Handler) http.Handler {
