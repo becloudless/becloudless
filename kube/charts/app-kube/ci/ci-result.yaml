@@ -17,6 +17,7 @@ data:
 
     DEAD_AFTER=${DEAD_AFTER:-600}       # seconds a node has to be unknown to the API server before it is out of service
     KUBELET_PORT=${KUBELET_PORT:-10250} # a node whose kubelet port answers (or refuses) is a machine that is up
+    FENCED_AFTER=${FENCED_AFTER:-1200}  # seconds after which a node that is unknown but whose machine is up is out of service too (0: never)
     DRY_RUN=${DRY_RUN:-false}
     TAINT=node.kubernetes.io/out-of-service
     TAINT_VALUE=nodeshutdown
@@ -103,14 +104,21 @@ data:
       if [ "$ready" -le "$dead" ]; then
         log "$ctx: unknown for ${age}s, but $dead nodes are in this state and only $ready are ready: more a problem of the network than of the nodes, nothing is done"; continue
       fi
+      answer="does not answer"
       if [ "$address" != - ] && machine_is_up "$address"; then
-        log "$ctx: unknown for ${age}s, but $address answers on the port $KUBELET_PORT: the machine is up, its containers may still run"; continue
+        # the machine is up but its kubelet does not report (a kubelet cut off from the API server, a hang): its containers may still run, so
+        # the node is out of service only after FENCED_AFTER, for a node that stays like this the pods and the volumes (the instances of a
+        # database) would be stuck for ever otherwise
+        if [ "$FENCED_AFTER" -le 0 ] || [ "$age" -lt "$FENCED_AFTER" ]; then
+          log "$ctx: unknown for ${age}s, but $address answers on the port $KUBELET_PORT: the machine is up, its containers may still run"; continue
+        fi
+        answer="answers on the port $KUBELET_PORT but the kubelet does not report for more than ${FENCED_AFTER}s"
       fi
 
       if [ "$DRY_RUN" = true ]; then
-        log "$ctx: unknown for ${age}s and $address does not answer, DRY RUN, would taint it $TAINT=$TAINT_VALUE:NoExecute"; continue
+        log "$ctx: unknown for ${age}s and $address $answer, DRY RUN, would taint it $TAINT=$TAINT_VALUE:NoExecute"; continue
       fi
-      log "$ctx: unknown for ${age}s and $address does not answer, tainting it $TAINT=$TAINT_VALUE:NoExecute"
+      log "$ctx: unknown for ${age}s and $address $answer, tainting it $TAINT=$TAINT_VALUE:NoExecute"
       # the annotation first: a taint without it would never be removed
       kubectl annotate node "$node" "$ANNOTATION=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite || { status=1; continue; }
       if ! kubectl taint nodes "$node" "$TAINT=$TAINT_VALUE:NoExecute"; then
@@ -119,7 +127,7 @@ data:
         status=1
         continue
       fi
-      event "$node" NodeOutOfService "the node was unknown for ${age}s and does not answer on the port $KUBELET_PORT: it is out of service ($TAINT), its pods are deleted and its volumes detached"
+      event "$node" NodeOutOfService "the node was unknown for ${age}s and $answer: it is out of service ($TAINT), its pods are deleted and its volumes detached"
     done <<<"$nodes"
 
     [ "$dead" -gt 0 ] || [ "$status" -ne 0 ] || log "no node is down"
@@ -256,6 +264,8 @@ spec:
             - bash
             - /scripts/node-repair.sh
             env:
+            - name: FENCED_AFTER
+              value: "1200"
             - name: HOME
               value: /tmp
             image: docker.io/alpine/k8s:1.37.2

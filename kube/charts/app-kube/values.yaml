@@ -11,7 +11,10 @@
 # `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute` (non graceful node shutdown of Kubernetes) to a node that
 #  - is `Unknown` for `DEAD_AFTER` seconds (its kubelet does not report: a kubelet that reports `NotReady` is running, its pods are too);
 #  - does not answer at all on the kubelet port of its address (a machine that refuses the connection is up, only its kubelet is down
-#    and its containers still run);
+#    and its containers still run), or is `Unknown` for `FENCED_AFTER` seconds (1200, 0 to never): a machine that is up but cut off from
+#    the API server (a kubelet that cannot reach it, a hang) would keep its pods and volumes stuck for ever otherwise. Its containers may
+#    still run until its kubelet reports again: nothing on the node fences it (no watchdog that reboots it), so the pods that write to a
+#    volume can run twice for a while (the volumes of Longhorn are detached, and attached to the new pod);
 #  - is not in a cluster where most of the nodes are in this case (more a problem of the network of the job);
 #  - does not have the annotation `node-repair.bcl.tf/disabled: "true"`.
 # Kubernetes then deletes the pods of the node (the ones that tolerate it excepted, the DaemonSets) and detaches its volumes at once:
@@ -149,6 +152,7 @@ resources:
                   command: [ bash, /scripts/node-repair.sh ]
                   env:
                     HOME: /tmp
+                    FENCED_AFTER: "1200" # see the header
                   securityContext:
                     capabilities:
                       drop:
