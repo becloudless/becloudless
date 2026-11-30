@@ -48,6 +48,13 @@ spec:
       app.kubernetes.io/component: tuwunel
       app.kubernetes.io/instance: tuwunel
   ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: tuwunel-adminsync
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
   - fromEntities:
     - ingress
     - host
@@ -83,6 +90,35 @@ spec:
     - ports:
       - port: "8008"
         protocol: TCP
+---
+# Source: app-tuwunel/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tuwunel-adminsync
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: lldap
+        k8s:app.kubernetes.io/instance: lldap
+        k8s:io.kubernetes.pod.namespace: lldap
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: tuwunel
+        app.kubernetes.io/instance: tuwunel
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: tuwunel-adminsync
 ---
 # Source: app-tuwunel/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -140,6 +176,18 @@ spec:
           tuwunel:
             name: tuwunel
             namespace: default
+      tuwunel-adminsync:
+        configMaps:
+          tuwunel-adminsync:
+            name: tuwunel-adminsync
+            namespace: default
+        cronJobs:
+          tuwunel-adminsync:
+            labels:
+              app.kubernetes.io/component: tuwunel-adminsync
+              app.kubernetes.io/instance: tuwunel-adminsync
+            name: tuwunel-adminsync
+            namespace: default
       tuwunel-integration:
         certManagerCertificates:
           tuwunel-gateway:
@@ -158,6 +206,9 @@ spec:
         externalSecrets:
           tuwunel-livekit:
             name: tuwunel-livekit
+            namespace: default
+          tuwunel-lldap:
+            name: tuwunel-lldap
             namespace: default
           tuwunel-oidc:
             name: tuwunel-oidc
@@ -183,6 +234,9 @@ spec:
           livekit:
             name: livekit
             namespace: default
+          lldap:
+            name: lldap
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
@@ -190,7 +244,13 @@ spec:
           livekit-reader:
             name: livekit-reader
             namespace: default
+          lldap-reader:
+            name: lldap-reader
+            namespace: default
         stringSecrets:
+          adminsync-appservice:
+            name: adminsync-appservice
+            namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
             namespace: default
@@ -208,12 +268,30 @@ spec:
               containers:
                 tuwunel:
                   env:
+                    ADMINSYNC_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:adminsync-appservice
                     OIDC_CLIENT_ID:
                       secretKeyRef:
                         key: client-id
                         name: ref:tuwunel-oidc
                     TUWUNEL_ADDRESS: 0.0.0.0
+                    TUWUNEL_ADMIN__EXECUTE: '["appservices unregister adminsync",
+                      "users make-user-admin adminsync", "users reset-password adminsync
+                      $(ADMINSYNC_PASSWORD)"]'
+                    TUWUNEL_ADMIN__EXECUTE_ERRORS_IGNORE: "true"
                     TUWUNEL_ALLOW_FEDERATION: "false"
+                    TUWUNEL_APPSERVICE__ADMINSYNC__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:adminsync-appservice
+                    TUWUNEL_APPSERVICE__ADMINSYNC__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:adminsync-appservice
+                    TUWUNEL_APPSERVICE__ADMINSYNC__SENDER_LOCALPART: adminsync
+                    TUWUNEL_APPSERVICE__ADMINSYNC__USERS: '[{exclusive=true, regex="^@adminsync:"}]'
                     TUWUNEL_APPSERVICE__SIGNAL__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -309,6 +387,247 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
+  name: tuwunel-adminsync
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: tuwunel
+  - name: app-lldap
+    namespace: lldap
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      tuwunel:
+        deployments:
+          tuwunel:
+            labels:
+              app.kubernetes.io/component: tuwunel
+              app.kubernetes.io/instance: tuwunel
+            name: tuwunel
+            namespace: default
+        persistentVolumeClaims:
+          tuwunel-data:
+            name: tuwunel-data
+            namespace: default
+        services:
+          tuwunel:
+            name: tuwunel
+            namespace: default
+      tuwunel-adminsync:
+        configMaps:
+          tuwunel-adminsync:
+            name: tuwunel-adminsync
+            namespace: default
+        cronJobs:
+          tuwunel-adminsync:
+            labels:
+              app.kubernetes.io/component: tuwunel-adminsync
+              app.kubernetes.io/instance: tuwunel-adminsync
+            name: tuwunel-adminsync
+            namespace: default
+      tuwunel-integration:
+        certManagerCertificates:
+          tuwunel-gateway:
+            name: tuwunel-gateway
+            namespace: default
+            secretName: tls-tuwunel-gateway
+        httpRoutes:
+          tuwunel:
+            name: tuwunel
+            namespace: default
+        listenerSets:
+          tuwunel:
+            name: tuwunel
+            namespace: default
+      tuwunel-pre:
+        externalSecrets:
+          tuwunel-livekit:
+            name: tuwunel-livekit
+            namespace: default
+          tuwunel-lldap:
+            name: tuwunel-lldap
+            namespace: default
+          tuwunel-oidc:
+            name: tuwunel-oidc
+            namespace: default
+        roleBindings:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
+            namespace: default
+        roles:
+          mautrix-signal-secrets-reader:
+            name: mautrix-signal-secrets-reader
+            namespace: default
+          mautrix-whatsapp-secrets-reader:
+            name: mautrix-whatsapp-secrets-reader
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+          livekit:
+            name: livekit
+            namespace: default
+          lldap:
+            name: lldap
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+          livekit-reader:
+            name: livekit-reader
+            namespace: default
+          lldap-reader:
+            name: lldap-reader
+            namespace: default
+        stringSecrets:
+          adminsync-appservice:
+            name: adminsync-appservice
+            namespace: default
+          mautrix-signal-appservice:
+            name: mautrix-signal-appservice
+            namespace: default
+          mautrix-whatsapp-appservice:
+            name: mautrix-whatsapp-appservice
+            namespace: default
+    resources:
+      configMaps:
+        tuwunel-adminsync:
+          data:
+            adminsync.sh: |-
+              #!/usr/bin/env bash
+              set -euo pipefail
+              # See the comment of `tuwunel-adminsync` in the values of the chart app-tuwunel.
+              # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
+
+              hdr=$(mktemp)
+              printf 'Authorization: Bearer %s\n' "$AS_TOKEN" > "$hdr"
+              api() { curl -sS --fail --max-time 20 -H "@$hdr" "$@"; }
+              uri() { jq -rn --arg v "$1" '$v|@uri'; }
+
+              # an error of lldap, or a missing group, stops here: nothing is changed
+              token=$(jq -n '{username: env.LLDAP_USERNAME, password: env.LLDAP_PASSWORD}' |
+                curl -sS --fail --max-time 20 -H 'Content-Type: application/json' -d @- "$LLDAP_URL/auth/simple/login" | jq -er .token)
+              groups=$(jq -n '{query: "query { groups { displayName users { id } } }"}' |
+                curl -sS --fail --max-time 20 -H 'Content-Type: application/json' -H "Authorization: Bearer $token" -d @- "$LLDAP_URL/api/graphql")
+              jq -e --arg g "$GROUP" '.data.groups | map(.displayName) | index($g) != null' <<< "$groups" > /dev/null
+              members=$(jq -r --arg g "$GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups" | sort)
+
+              room=$(api "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "#admins:$SERVER_NAME")" | jq -er .room_id)
+              admins=$(api "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$room")/joined_members" |
+                jq -r --arg s ":$SERVER_NAME" '.joined | keys[] | select(startswith("@") and endswith($s)) | .[1:-($s | length)]' | sort)
+
+              protected=" $BOT $PROTECTED "
+              say() { # a command of the admin room
+                jq -n --arg b "!admin $1" '{msgtype: "m.text", body: $b}' |
+                  api -X PUT -H 'Content-Type: application/json' -d @- \
+                    "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$room")/send/m.room.message/$(date +%s%N)-$RANDOM" > /dev/null
+                echo "$1"
+              }
+
+              for u in $members; do
+                [[ "$protected" == *" $u "* ]] && continue
+                grep -qxF "$u" <<< "$admins" && continue
+                # a user that never logged in has no account yet: it gets the right the minute after its first login
+                api -o /dev/null "$MATRIX_URL/_matrix/client/v3/profile/$(uri "@$u:$SERVER_NAME")" 2> /dev/null || continue
+                say "users make-user-admin $u"
+              done
+
+              for u in $admins; do
+                [[ "$protected" == *" $u "* ]] && continue
+                grep -qxF "$u" <<< "$members" && continue
+                say "users revoke-admin $u"
+              done
+      cronJobs:
+        tuwunel-adminsync:
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 55
+              backoffLimit: 0
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/component: tuwunel-adminsync
+                spec:
+                  automountServiceAccountToken: false
+                  containers:
+                    adminsync:
+                      command:
+                      - bash
+                      - /scripts/adminsync.sh
+                      env:
+                        AS_TOKEN:
+                          secretKeyRef:
+                            key: as-token
+                            name: ref:adminsync-appservice
+                        BOT: adminsync
+                        GROUP: adm_tuwunel
+                        LLDAP_PASSWORD:
+                          secretKeyRef:
+                            key: password
+                            name: ref:tuwunel-lldap
+                        LLDAP_URL: http://lldap.lldap.svc.cluster.local:17170
+                        LLDAP_USERNAME: tuwunel
+                        MATRIX_URL: http://tuwunel.default.svc.cluster.local:8008
+                        PROTECTED: conduit
+                        SERVER_NAME: matrix.test.com
+                      image: docker.io/alpine/k8s:1.37.2
+                      name: adminsync
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        script:
+                          mountPath: /scripts
+                          name: script
+                          readOnly: true
+                  restartPolicy: Never
+                  securityContext:
+                    runAsGroup: 65534
+                    runAsUser: 65534
+                  volumes:
+                    script:
+                      configMap:
+                        name: tuwunel-adminsync
+                      name: script
+          schedule: '* * * * *'
+---
+# Source: app-tuwunel/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
   name: tuwunel-integration
   namespace: default
 spec:
@@ -365,6 +684,18 @@ spec:
           tuwunel:
             name: tuwunel
             namespace: default
+      tuwunel-adminsync:
+        configMaps:
+          tuwunel-adminsync:
+            name: tuwunel-adminsync
+            namespace: default
+        cronJobs:
+          tuwunel-adminsync:
+            labels:
+              app.kubernetes.io/component: tuwunel-adminsync
+              app.kubernetes.io/instance: tuwunel-adminsync
+            name: tuwunel-adminsync
+            namespace: default
       tuwunel-integration:
         certManagerCertificates:
           tuwunel-gateway:
@@ -383,6 +714,9 @@ spec:
         externalSecrets:
           tuwunel-livekit:
             name: tuwunel-livekit
+            namespace: default
+          tuwunel-lldap:
+            name: tuwunel-lldap
             namespace: default
           tuwunel-oidc:
             name: tuwunel-oidc
@@ -408,6 +742,9 @@ spec:
           livekit:
             name: livekit
             namespace: default
+          lldap:
+            name: lldap
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
@@ -415,7 +752,13 @@ spec:
           livekit-reader:
             name: livekit-reader
             namespace: default
+          lldap-reader:
+            name: lldap-reader
+            namespace: default
         stringSecrets:
+          adminsync-appservice:
+            name: adminsync-appservice
+            namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
             namespace: default
@@ -532,6 +875,18 @@ spec:
           tuwunel:
             name: tuwunel
             namespace: default
+      tuwunel-adminsync:
+        configMaps:
+          tuwunel-adminsync:
+            name: tuwunel-adminsync
+            namespace: default
+        cronJobs:
+          tuwunel-adminsync:
+            labels:
+              app.kubernetes.io/component: tuwunel-adminsync
+              app.kubernetes.io/instance: tuwunel-adminsync
+            name: tuwunel-adminsync
+            namespace: default
       tuwunel-integration:
         certManagerCertificates:
           tuwunel-gateway:
@@ -550,6 +905,9 @@ spec:
         externalSecrets:
           tuwunel-livekit:
             name: tuwunel-livekit
+            namespace: default
+          tuwunel-lldap:
+            name: tuwunel-lldap
             namespace: default
           tuwunel-oidc:
             name: tuwunel-oidc
@@ -575,6 +933,9 @@ spec:
           livekit:
             name: livekit
             namespace: default
+          lldap:
+            name: lldap
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
@@ -582,7 +943,13 @@ spec:
           livekit-reader:
             name: livekit-reader
             namespace: default
+          lldap-reader:
+            name: lldap-reader
+            namespace: default
         stringSecrets:
+          adminsync-appservice:
+            name: adminsync-appservice
+            namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
             namespace: default
@@ -600,6 +967,15 @@ spec:
               secretKey: api-secret
           refreshInterval: 1h
           secretStoreRef: ref:livekit
+        tuwunel-lldap:
+          data:
+            password:
+              remoteRef:
+                key: lldap-tuwunel
+                property: password
+              secretKey: password
+          refreshInterval: 1h
+          secretStoreRef: ref:lldap
         tuwunel-oidc:
           data:
             client-id:
@@ -677,12 +1053,37 @@ spec:
                   key: ca.crt
                   name: kube-root-ca.crt
                   type: ConfigMap
+        lldap:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:lldap-reader
+              remoteNamespace: lldap
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
       serviceAccounts:
         authelia-reader:
           automountServiceAccountToken: false
         livekit-reader:
           automountServiceAccountToken: false
+        lldap-reader:
+          automountServiceAccountToken: false
       stringSecrets:
+        adminsync-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
+              encoding: hex
+              length: "32"
+            password:
+              encoding: hex
+              length: "32"
         mautrix-signal-appservice:
           fields:
             as-token:

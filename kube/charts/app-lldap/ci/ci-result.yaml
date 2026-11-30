@@ -54,6 +54,14 @@ spec:
     - ports:
       - port: "17170"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: tuwunel-adminsync
+        k8s:io.kubernetes.pod.namespace: tuwunel
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
 ---
 # Source: app-lldap/templates/loader.yaml
 apiVersion: cilium.io/v2
@@ -173,12 +181,18 @@ spec:
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -192,6 +206,9 @@ spec:
             namespace: default
           lldap-su:
             name: lldap-su
+            namespace: default
+          lldap-tuwunel:
+            name: lldap-tuwunel
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -411,12 +428,18 @@ spec:
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -430,6 +453,9 @@ spec:
             namespace: default
           lldap-su:
             name: lldap-su
+            namespace: default
+          lldap-tuwunel:
+            name: lldap-tuwunel
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -650,12 +676,18 @@ spec:
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -669,6 +701,9 @@ spec:
             namespace: default
           lldap-su:
             name: lldap-su
+            namespace: default
+          lldap-tuwunel:
+            name: lldap-tuwunel
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -737,13 +772,14 @@ spec:
             users.json: |-
               {"displayName":"Authelia","email":"authelia@test.com","groups":["lldap_password_manager","lldap_strict_readonly"],"id":"authelia","password_file":"/secrets/authelia/password"}
               {"displayName":"su","email":"su@test.com","groups":["lldap_admin"],"id":"su","password_file":"/secrets/su/password"}
+              {"displayName":"Tuwunel","email":"tuwunel@test.com","groups":["lldap_strict_readonly"],"id":"tuwunel","password_file":"/secrets/tuwunel/password"}
               {"email":"guest@test.com","groups":["app_jellyfin","su_jellyfin"],"id":"guest"}
               {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_user","app_jellyfin","app_paperless","app_alertmanager","app_fluxwebhook","app_forgejo","app_grafana","app_immich","app_kube","app_lldap","app_longhorn","app_mailu","app_prometheus","app_rutorrent","app_seafile","app_seerr","app_sftp","app_syncthing","app_tuwunel","app_vaultwarden","su_all"],"id":"n0rad","immichquota":45}
       jobs:
         lldap-bootstrap:
           activeDeadlineSeconds: 600
           backoffLimit: 0
-          fullNameOverride: lldap-bootstrap-9e6b859677
+          fullNameOverride: lldap-bootstrap-eb1b6f7488
           template:
             spec:
               containers:
@@ -788,6 +824,10 @@ spec:
                       mountPath: /secrets/su
                       name: su
                       readOnly: true
+                    tuwunel:
+                      mountPath: /secrets/tuwunel
+                      name: tuwunel
+                      readOnly: true
               restartPolicy: Never
               securityContext:
                 runAsGroup: 1000
@@ -805,6 +845,10 @@ spec:
                   name: su
                   secret:
                     secretName: ref:lldap-su
+                tuwunel:
+                  name: tuwunel
+                  secret:
+                    secretName: ref:lldap-tuwunel
 ---
 # Source: app-lldap/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -955,12 +999,18 @@ spec:
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -974,6 +1024,9 @@ spec:
             namespace: default
           lldap-su:
             name: lldap-su
+            namespace: default
+          lldap-tuwunel:
+            name: lldap-tuwunel
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:
@@ -1027,6 +1080,13 @@ spec:
               kind: ServiceAccount
               name: lldap-reader
               namespace: su
+        tuwunel-secrets-reader:
+          roleRef: ref:tuwunel-secrets-reader
+          subjects:
+            lldap-reader:
+              kind: ServiceAccount
+              name: lldap-reader
+              namespace: tuwunel
       roles:
         authelia-secrets-reader:
           rules:
@@ -1050,6 +1110,17 @@ spec:
               - secrets
               verbs:
               - get
+        tuwunel-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - lldap-tuwunel
+              resources:
+              - secrets
+              verbs:
+              - get
       stringSecrets:
         lldap:
           fields:
@@ -1067,6 +1138,9 @@ spec:
             user-pass:
               fieldName: LLDAP_LDAP_USER_PASS
         lldap-su:
+          fields:
+            password: {}
+        lldap-tuwunel:
           fields:
             password: {}
 ---
@@ -1166,12 +1240,18 @@ spec:
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
             namespace: default
         stringSecrets:
           lldap:
@@ -1185,6 +1265,9 @@ spec:
             namespace: default
           lldap-su:
             name: lldap-su
+            namespace: default
+          lldap-tuwunel:
+            name: lldap-tuwunel
             namespace: default
       lldap-repair:
         ciliumNetworkPolicies:

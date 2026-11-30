@@ -47,8 +47,8 @@ Per-app OIDC facts:
 - The service: `docker/misc/app-su` (Go, one replica, OIDC client `su` with scopes `groups`, `oidcClients.su.suGroups: true` adds the
   `su_<id>` of `app.suApps`), chart `app-su`, exposed on `su.<domain>` without forward auth.
 - To add an app: `su: {}` in the registry, map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
-  login. Not covered (no group mapping): seafile (admin set in its panel), mailu (header auth), tuwunel (first user), vaultwarden (no admin
-  page). Mapped: longhorn (no claim: the access rules of authelia give `app_longhorn` GET/HEAD/OPTIONS only and everything to `adm_longhorn`, with `refresh_interval: always`), forgejo (`adminGroup: adm_forgejo` of the login source, `groups` scope), immich (Authelia attribute `immich_role` computed from `adm_immich`).
+  login. Not covered (no group mapping): seafile (admin set in its panel), mailu (header auth), vaultwarden (no admin
+  page). Mapped: longhorn (no claim: the access rules of authelia give `app_longhorn` GET/HEAD/OPTIONS only and everything to `adm_longhorn`, with `refresh_interval: always`), forgejo (`adminGroup: adm_forgejo` of the login source, `groups` scope), immich (Authelia attribute `immich_role` computed from `adm_immich`), tuwunel (no claim: the admin is the membership of the room `#admins`, the CronJob `tuwunel-adminsync` of app-tuwunel syncs it from `adm_tuwunel` every minute through the appservice bot `adminsync`, read-only lldap user `tuwunel`; the bot needs a password to count as an active admin, else tuwunel refuses to revoke the last human admin).
 
 ## API server OIDC (serverKube role)
 
