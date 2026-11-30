@@ -84,6 +84,9 @@ defaults:
       jobTemplate:
         spec:
           backoffLimit: 6
+          # a finished job and its pods are deleted after 1 day, a failed one is not kept until the next failure
+          # (failedJobsHistoryLimit) and the logs are still there for a day
+          ttlSecondsAfterFinished: 86400
 
     podDisruptionBudgets:
       maxUnavailable: 10%
