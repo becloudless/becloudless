@@ -16,13 +16,14 @@
 # `flask mailu admin`, mode `ifmissing`: an existing account is never changed, so a password changed in the web UI stays). Its password is
 # generated in the secret `mailu-initial-account` (key `password`, backed up with the other generated secrets).
 # Web UI login (admin and webmail) by Authelia, so by lldap: the route of `mailu.<domain>` has the forward auth (`expose` below), the users of the
-# groups `app_mailu` sign in to Authelia, which gives the email of the user in the header `Remote-Email`. The admin
-# (`proxyAuth`) logs in the account of this email, created at the first login when its domain exists in mailu (`proxyAuth.create`: so the
-# email of the user in lldap has to be `<user>@<domain>`, as an account of mailu). Only the proxies of `proxyAuth.whitelist` (the pods of
+# groups `app_mailu` sign in to Authelia. The account of a user is `<lldap user id>@<domain>`, NOT the email of the user in lldap: the route sets
+# the header `Remote-Email` from the `Remote-User` of Authelia (`%REQ(remote-user)%@<domain>`, an Envoy operator of the route, which replaces the
+# `Remote-Email` of Authelia and of the client). The admin (`proxyAuth`) logs in the account of this address, created at the first login when its
+# domain exists in mailu (`proxyAuth.create`). Only the proxies of `proxyAuth.whitelist` (the pods of
 # the cluster: the front only lets the Gateway, and the nodes, reach its web port, see the policy `mailu-front`) are trusted for the header.
 # The accounts of the users of lldap member of `app_mailu` are created with the Job of `mailu-post` (see there), so that they exist before the first
 # login. The account created has a random password: the mail clients (IMAP, SMTP) can not use Authelia, they use the password of the account (to set in
-# the web UI) or a token. An administrator of mailu is the account of the email of its lldap user (the first one is `initialAccount`), the
+# the web UI) or a token. An administrator of mailu is the account `<lldap user id>@<domain>` (the first one is `initialAccount`), the
 # other accounts are users. To log in with the password of an account instead (the admin of `initialAccount`):
 # `https://mailu.<domain>/sso/login?noproxyauth`.
 # The contacts and the calendars (`/webdav`) have no forward auth (the clients can not follow the redirect to the login page), they use the
@@ -854,10 +855,10 @@ resources:
     # The accounts, created through the API of mailu once it runs:
     #  - the account `authelia@<domain>` of the notifier of Authelia, with the password of the secret `mailu-authelia` (the account is created,
     #    or its password is set when it exists)
-    #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`), at the email of the user (the one Authelia gives to
-    #    the web UI, `proxyAuth`), created with a random password and never changed after: the user sets its password in the web UI. A user whose
-    #    email is not in `app.domain` is skipped (logged), and the account of a user removed from the group is kept (its mails).
-    # The Job is named after its revision and the users: change the 2 of its name when its spec changes (immutable fields), or delete it to run
+    #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`), at `<id>@<app.domain>` (the id of the user in lldap,
+    #    whatever its email is: the address the web UI logs in, `proxyAuth`), created with a random password and never changed after: the user sets its
+    #    password in the web UI. The account of a user removed from the group is kept (its mails).
+    # The Job is named after its revision and the users: change the 3 of its name when its spec changes (immutable fields), or delete it to run
     # it again (a new database).
     mailu-post:
       dependsOn:
@@ -866,7 +867,7 @@ resources:
         resources:
           jobs:
             mailu-accounts:
-              fullNameOverride: 'mailu-accounts-{{ list 2 .Values.app.domain (.Values.app.lldapUsers | default dict) | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'mailu-accounts-{{ list 3 .Values.app.domain (.Values.app.lldapUsers | default dict) | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0
               activeDeadlineSeconds: 1200
               template:
@@ -900,12 +901,9 @@ resources:
                                    -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
                             *) echo "unexpected status $code"; exit 1 ;;
                           esac
-                          printf '%s\n' "$ACCOUNTS" | while read -r id email name; do
+                          printf '%s\n' "$ACCOUNTS" | while read -r id name; do
                             case "$id" in ''|'#'*) continue ;; esac
-                            case "$email" in
-                              *"@$DOMAIN") ;;
-                              *) echo "skip $id: its email '$email' is not in $DOMAIN"; continue ;;
-                            esac
+                            email="$id@$DOMAIN"
                             name=$(printf '%s' "$name" | tr -d '"\\')
                             code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
                             case "$code" in
@@ -920,11 +918,11 @@ resources:
                         DOMAIN: "{{ .Values.app.domain }}"
                         AUTHELIA_EMAIL: authelia@{{ .Values.app.domain }}
                         ACCOUNTS: |
-                          # <id> <email> <display name>, the users of lldap member of `app_mailu`
+                          # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
                           {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
                           {{- $u := $user | default dict }}
                           {{- if has "app_mailu" ($u.groups | default list) }}
-                          {{ $id }} {{ $u.email | default "-" }} {{ $u.displayName | default $id }}
+                          {{ $id }} {{ $u.displayName | default $id }}
                           {{- end }}
                           {{- end }}
                         API_TOKEN:
@@ -944,6 +942,15 @@ resources:
           httpRoutes:
             mailu:
               rules:
+                root: # the generated rule (forward auth of Authelia): the address of the account is the user id of lldap and the domain
+                  filters:
+                    mailu-email: # after the `authelia` one: the route applies it to the request that goes to the front, with the headers of Authelia
+                      type: RequestHeaderModifier
+                      requestHeaderModifier:
+                        set:
+                          remote-email:
+                            name: Remote-Email
+                            value: "%REQ(remote-user)%@{{ .Values.app.domain }}"
                 webdav: # the DAV clients can not follow the redirect to the login page: they use the passwords of mailu
                   matches:
                     webdav:

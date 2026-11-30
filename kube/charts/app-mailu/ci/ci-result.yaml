@@ -1117,6 +1117,13 @@ spec:
                       path: /api/authz/ext-authz/
                     protocol: HTTP
                   type: ExternalAuth
+                mailu-email:
+                  requestHeaderModifier:
+                    set:
+                      remote-email:
+                        name: Remote-Email
+                        value: '%REQ(remote-user)%@test.com'
+                  type: RequestHeaderModifier
             webdav:
               backendRefs:
                 front:
@@ -1250,7 +1257,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-d5f8cb61b2
+          fullNameOverride: mailu-accounts-f61abb05a1
           template:
             spec:
               containers:
@@ -1269,12 +1276,9 @@ spec:
                              -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
                       *) echo "unexpected status $code"; exit 1 ;;
                     esac
-                    printf '%s\n' "$ACCOUNTS" | while read -r id email name; do
+                    printf '%s\n' "$ACCOUNTS" | while read -r id name; do
                       case "$id" in ''|'#'*) continue ;; esac
-                      case "$email" in
-                        *"@$DOMAIN") ;;
-                        *) echo "skip $id: its email '$email' is not in $DOMAIN"; continue ;;
-                      esac
+                      email="$id@$DOMAIN"
                       name=$(printf '%s' "$name" | tr -d '"\\')
                       code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
                       case "$code" in
@@ -1290,9 +1294,9 @@ spec:
                   - -ec
                   env:
                     ACCOUNTS: |-
-                      # <id> <email> <display name>, the users of lldap member of `app_mailu`
-                      external external@example.org External
-                      n0rad n0rad@test.com n0rad
+                      # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
+                      external External
+                      n0rad n0rad
                     API_TOKEN:
                       secretKeyRef:
                         key: api-token
