@@ -30,5 +30,6 @@ nixos/
   {{< card link="global-config" title="Global Config" >}}
   {{< card link="parts" title="Parts" >}}
   {{< card link="roles" title="Roles" >}}
+  {{< card link="virtual-machines" title="Virtual Machines" >}}
 {{< /cards >}}
 
