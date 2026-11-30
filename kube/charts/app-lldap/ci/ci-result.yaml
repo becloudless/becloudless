@@ -47,6 +47,14 @@ spec:
         protocol: TCP
   - fromEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: mailu-adminsync
+        k8s:io.kubernetes.pod.namespace: mailu
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
         k8s:app.kubernetes.io/component: su
         k8s:app.kubernetes.io/instance: su
         k8s:io.kubernetes.pod.namespace: su
@@ -178,6 +186,9 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -187,6 +198,9 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -203,6 +217,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-mailu:
+            name: lldap-mailu
             namespace: default
           lldap-su:
             name: lldap-su
@@ -425,6 +442,9 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -434,6 +454,9 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -450,6 +473,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-mailu:
+            name: lldap-mailu
             namespace: default
           lldap-su:
             name: lldap-su
@@ -673,6 +699,9 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -682,6 +711,9 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -698,6 +730,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-mailu:
+            name: lldap-mailu
             namespace: default
           lldap-su:
             name: lldap-su
@@ -773,13 +808,14 @@ spec:
               {"displayName":"Authelia","email":"authelia@test.com","groups":["lldap_password_manager","lldap_strict_readonly"],"id":"authelia","password_file":"/secrets/authelia/password"}
               {"displayName":"su","email":"su@test.com","groups":["lldap_admin"],"id":"su","password_file":"/secrets/su/password"}
               {"displayName":"Tuwunel","email":"tuwunel@test.com","groups":["lldap_strict_readonly"],"id":"tuwunel","password_file":"/secrets/tuwunel/password"}
+              {"displayName":"Mailu","email":"mailu@test.com","groups":["lldap_strict_readonly"],"id":"mailu","password_file":"/secrets/mailu/password"}
               {"email":"guest@test.com","groups":["app_jellyfin","su_jellyfin"],"id":"guest"}
               {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_user","app_jellyfin","app_paperless","app_alertmanager","app_fluxwebhook","app_forgejo","app_grafana","app_immich","app_kube","app_lldap","app_longhorn","app_mailu","app_prometheus","app_rutorrent","app_seafile","app_seerr","app_sftp","app_syncthing","app_tuwunel","app_vaultwarden","su_all"],"id":"n0rad","immichquota":45}
       jobs:
         lldap-bootstrap:
           activeDeadlineSeconds: 600
           backoffLimit: 0
-          fullNameOverride: lldap-bootstrap-eb1b6f7488
+          fullNameOverride: lldap-bootstrap-b651890e38
           template:
             spec:
               containers:
@@ -816,6 +852,10 @@ spec:
                       mountPath: /secrets/authelia
                       name: authelia
                       readOnly: true
+                    mailu:
+                      mountPath: /secrets/mailu
+                      name: mailu
+                      readOnly: true
                     setup:
                       mountPath: /setup
                       name: setup
@@ -837,6 +877,10 @@ spec:
                   name: authelia
                   secret:
                     secretName: ref:lldap-authelia
+                mailu:
+                  name: mailu
+                  secret:
+                    secretName: ref:lldap-mailu
                 setup:
                   configMap:
                     name: ref:lldap-bootstrap
@@ -996,6 +1040,9 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -1005,6 +1052,9 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -1021,6 +1071,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-mailu:
+            name: lldap-mailu
             namespace: default
           lldap-su:
             name: lldap-su
@@ -1073,6 +1126,13 @@ spec:
               kind: ServiceAccount
               name: lldap-reader
               namespace: authelia
+        mailu-secrets-reader:
+          roleRef: ref:mailu-secrets-reader
+          subjects:
+            lldap-reader:
+              kind: ServiceAccount
+              name: lldap-reader
+              namespace: mailu
         su-secrets-reader:
           roleRef: ref:su-secrets-reader
           subjects:
@@ -1095,6 +1155,17 @@ spec:
               - ""
               resourceNames:
               - lldap-authelia
+              resources:
+              - secrets
+              verbs:
+              - get
+        mailu-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - lldap-mailu
               resources:
               - secrets
               verbs:
@@ -1137,6 +1208,9 @@ spec:
               fieldName: LLDAP_LDAP_USER_DN
             user-pass:
               fieldName: LLDAP_LDAP_USER_PASS
+        lldap-mailu:
+          fields:
+            password: {}
         lldap-su:
           fields:
             password: {}
@@ -1237,6 +1311,9 @@ spec:
           authelia-secrets-reader:
             name: authelia-secrets-reader
             namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -1246,6 +1323,9 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+          mailu-secrets-reader:
+            name: mailu-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -1262,6 +1342,9 @@ spec:
             namespace: default
           lldap-generated:
             name: lldap-generated
+            namespace: default
+          lldap-mailu:
+            name: lldap-mailu
             namespace: default
           lldap-su:
             name: lldap-su
