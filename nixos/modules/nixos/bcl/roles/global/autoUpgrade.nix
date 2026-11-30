@@ -71,6 +71,13 @@ in
       '';
       # run by bcl: nixos-rebuild, and `sh`, `find` and `xargs` of the repair of the store
       path = [ config.system.build.nixos-rebuild pkgs.bash pkgs.findutils ];
+      # The upgrade (flake evaluation, 1.3 to 5GiB, and its swapping) must not slow down the VMs or the services of the host: it only gets
+      # the CPU and the disk the others leave. Only the work done by this process and its children, the builds and downloads done by
+      # nix-daemon keep their own priority. The IO class needs an IO scheduler that honors it (bfq), it is ignored with `none`/`mq-deadline`.
+      serviceConfig = {
+        CPUSchedulingPolicy = "idle";
+        IOSchedulingClass = "idle";
+      };
     };
 
   };
