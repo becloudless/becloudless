@@ -285,7 +285,10 @@ in
               install_vol = if vm.installIso != null then vm.installIso else cfg.defaultIso;
               bridge_name = vm.bridge;
               net_iface_mac = mkStableMac "${config.networking.hostName}-${name}";
-              virtio_video = false; # use QXL video with SPICE listening on 127.0.0.1
+              # virtio-gpu (no 3D) with SPICE listening on 127.0.0.1. Not QXL: its DRM driver wedges after a few minutes
+              # ("[TTM] Buffer eviction failed" every 15s, qxl_fence_wait never returns), then PID 1 blocks forever on the
+              # fbcon console lock when the reboot stops getty@tty1 (kured reboot -> VM hangs, never comes back).
+              virtio_video = null;
             };
           in
           base // {
