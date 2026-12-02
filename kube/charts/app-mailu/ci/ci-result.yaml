@@ -1543,7 +1543,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-f61abb05a1
+          fullNameOverride: mailu-accounts-c54e85005a
           template:
             spec:
               containers:
@@ -1554,6 +1554,10 @@ spec:
                     auth="Authorization: Bearer $API_TOKEN"
                     # the domain is created by the admin of mailu at its start (`initialAccount`)
                     until curl -fsS -H "$auth" "$api/domain/$DOMAIN" > /dev/null; do sleep 5; done
+                    # the DKIM key of the domain, only when it has none (the call generates a new key each time it is made, the old one is lost)
+                    if ! curl -fsS -H "$auth" "$api/domain/$DOMAIN" | grep -Eq '"dns_dkim": *"[^"]'; then
+                      curl -fsS -X POST -H "$auth" "$api/domain/$DOMAIN/dkim"
+                    fi
                     code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$AUTHELIA_EMAIL")
                     case "$code" in
                       200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \

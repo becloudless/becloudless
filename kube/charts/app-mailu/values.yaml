@@ -896,12 +896,14 @@ resources:
             - {name: tmp, emptyDir: {}}
 
     # The accounts, created through the API of mailu once it runs:
+    #  - the DKIM key of the domain (`app.domain`), generated when the domain has none (the DNS record to publish is in the web UI, or `dns_dkim` of the
+    #    API: `GET /api/v1/domain/<domain>`)
     #  - the account `authelia@<domain>` of the notifier of Authelia, with the password of the secret `mailu-authelia` (the account is created,
     #    or its password is set when it exists)
     #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`), at `<id>@<app.domain>` (the id of the user in lldap,
     #    whatever its email is: the address the web UI logs in, `proxyAuth`), created with a random password and never changed after: the user sets its
     #    password in the web UI. The account of a user removed from the group is kept (its mails).
-    # The Job is named after its revision and the users: change the 3 of its name when its spec changes (immutable fields), or delete it to run
+    # The Job is named after its revision and the users: change the 4 of its name when its spec changes (immutable fields), or delete it to run
     # it again (a new database).
     mailu-post:
       dependsOn:
@@ -910,7 +912,7 @@ resources:
         resources:
           jobs:
             mailu-accounts:
-              fullNameOverride: 'mailu-accounts-{{ list 3 .Values.app.domain (.Values.app.lldapUsers | default dict) | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0
               activeDeadlineSeconds: 1200
               template:
@@ -936,6 +938,10 @@ resources:
                           auth="Authorization: Bearer $API_TOKEN"
                           # the domain is created by the admin of mailu at its start (`initialAccount`)
                           until curl -fsS -H "$auth" "$api/domain/$DOMAIN" > /dev/null; do sleep 5; done
+                          # the DKIM key of the domain, only when it has none (the call generates a new key each time it is made, the old one is lost)
+                          if ! curl -fsS -H "$auth" "$api/domain/$DOMAIN" | grep -Eq '"dns_dkim": *"[^"]'; then
+                            curl -fsS -X POST -H "$auth" "$api/domain/$DOMAIN/dkim"
+                          fi
                           code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$AUTHELIA_EMAIL")
                           case "$code" in
                             200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
