@@ -3,9 +3,9 @@
 # Behind the edge nodes (app `edge`, to deploy with it): the mail ports are the ones of the edge nodes, which send the PROXY header (the address of
 # the client) through `edge` to the service `mailu-front-ext` of the front. In the cluster values of `edge`:
 #   tcp:
-#     smtp: {port: 25, backend: mailu-front-ext.mailu.svc:25}
-#     submissions: {port: 465, backend: mailu-front-ext.mailu.svc:465}
-#     imaps: {port: 993, backend: mailu-front-ext.mailu.svc:993}
+#     smtp: {port: 25, backend: mailu-front-ext.mailu.svc.cluster.local:25}
+#     submissions: {port: 465, backend: mailu-front-ext.mailu.svc.cluster.local:465}
+#     imaps: {port: 993, backend: mailu-front-ext.mailu.svc.cluster.local:993}
 # The front reads the PROXY header on the ports of this service (`ingress.proxyProtocol`), and the policy `mailu-front` only lets `edge` in on them.
 # The outgoing mails leave directly, unless the cluster has the relay of the edge nodes (`edge-relay`, they leave from the address of an edge
 # node): in the cluster values of the release `mailu` (the credentials of the relay are the generated secret `mailu-external-relay`, so that the
