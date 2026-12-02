@@ -26,8 +26,14 @@ data:
     MIN_AGE=${MIN_AGE:-1200} # seconds a replica has to be unready before it is cloned again
     DRY_RUN=${DRY_RUN:-false}
     LOST_WAL='has already been removed'
+    # the replica streams through its replication slot, and the slot is `lost` (the primary kept more WAL than `max_slot_wal_keep_size`
+    # for it): postgres of the replica loops on `can no longer access replication slot`, the same as a lost WAL
+    LOST_SLOT='can no longer access replication slot'
     # pg_rewind of the instance manager, when the replica was a primary that wrote past the point where the new primary forked off
     DIVERGED='could not find common ancestor of the source and target cluster'
+    # the same, when the timelines are found to have diverged but the WAL before the fork point is not there (`could not restore file`,
+    # so the archive did not have it either): pg_rewind can not run, and fails on each attempt of the instance manager
+    REWIND_NO_WAL='pg_rewind: error: could not find previous WAL record'
     # crash recovery of the replica (started by pg_rewind) panics on a replication slot file half written by an unclean shutdown
     CORRUPT_SLOT='replication slot file .* has wrong magic number'
     # crash recovery of the replica panics when the checkpoint record of its own WAL is unreadable (the end of the WAL written before an
@@ -79,6 +85,9 @@ data:
       if grep -q "$DIVERGED" <<<"$pg_log"; then
         # the WAL archive does not help: the data of the replica is not a prefix of the history of the primary
         reason="its data diverged from the primary (pg_rewind finds no common ancestor of the timelines)"
+      elif grep -q "$REWIND_NO_WAL" <<<"$pg_log"; then
+        # the archive was already tried by pg_rewind (`could not restore file`): the WAL of the fork point is lost
+        reason="its data diverged from the primary and pg_rewind can not find the WAL of the fork point"
       elif grep -q "$CORRUPT_SLOT" <<<"$pg_log"; then
         # local files of the replica: the WAL archive does not help, postgres panics before it replays anything
         reason="a replication slot file of its data directory is corrupted (postgres panics in crash recovery)"
@@ -88,13 +97,13 @@ data:
       elif grep -q "$NO_WAL_SPACE" <<<"$pg_log"; then
         # the volume of the replica itself is full: the WAL archive does not free it, only a new volume does
         reason="its volume has no free space for the WAL (the instance manager does not start postgres)"
-      elif grep -q "$LOST_WAL" <<<"$pg_log"; then
+      elif grep -q "$LOST_WAL" <<<"$pg_log" || grep -q "$LOST_SLOT" <<<"$pg_log"; then
         if jq -e '(.spec.backup.barmanObjectStore != null) or ([.spec.plugins[]? | select(.isWALArchiver == true)] | length > 0)' <<<"$cluster_json" >/dev/null; then
           log "$ctx: the cluster has a WAL archive, the replica can recover from it"; continue
         fi
         reason="the WAL it needs was removed from the primary"
       else
-        log "$ctx: neither a lost WAL, a diverged timeline, a corrupted slot or WAL nor a full WAL volume in its log, not a reason to clone it again"; continue
+        log "$ctx: neither a lost WAL or slot, a diverged timeline, a corrupted slot or WAL nor a full WAL volume in its log, not a reason to clone it again"; continue
       fi
 
       if [ "$DRY_RUN" = true ]; then
