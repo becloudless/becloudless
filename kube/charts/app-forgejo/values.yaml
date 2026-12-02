@@ -125,7 +125,7 @@ resources:
           admin:
             username: forgejo_admin # `admin` is reserved
             email: forgejo@{{ .Values.app.domain }}
-            passwordMode: initialOnlyNoReset # the password can be changed in the UI
+            passwordMode: keepUpdated # the secret `forgejo-admin` is the password, set at each start (an admin that already exists, restored or migrated, gets it too, `forgejo-orgsync` needs it)
 
           # the password of the database is added to the app.ini by the init container
           additionalConfigFromEnvs:
@@ -327,7 +327,7 @@ resources:
                       port: 443
 
     # The CronJob `forgejo-orgsync` creates the organization `app.name` (private) and adds its members, every 5 minutes, through the API as `forgejo_admin`
-    # (the secret `forgejo-admin`: if the password is changed in the UI, the job fails until the secret is updated). The users are the ones of
+    # (the secret `forgejo-admin`: `passwordMode: keepUpdated` makes it the password of the admin at each start, a change in the UI is reset). The users are the ones of
     # `app.lldapUsers` who log in to forgejo (`app_forgejo` in `groups`, or `apps: all`), by their id (the `preferred_username` of authelia):
     #  - the ones that may elevate to the admin of forgejo (`su: all`, or `forgejo` in `su`) are in the team `Owners`;
     #  - the others are in the team `Members` (write on every repository, created by the job).
