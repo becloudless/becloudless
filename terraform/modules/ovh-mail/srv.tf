@@ -27,7 +27,7 @@ resource "ovh_domain_zone_record" "dmark_domain_tld_txt" {
   subdomain = "_dmarc"
   fieldtype = "TXT"
   ttl       = "600"
-  target    = "\"v=DMARC1; p=reject; adkim=s; aspf=s\""
+  target    = "\"v=DMARC1; p=reject; adkim=s; aspf=s${var.dmarc_rua != "" ? "; rua=mailto:${var.dmarc_rua}" : ""}\""
 }
 
 resource "ovh_domain_zone_record" "report_dmark_domain_tld_txt" {
