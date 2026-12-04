@@ -307,8 +307,6 @@ resources:
                         TUWUNEL_DNS_MIN_TTL: "10"
                         TUWUNEL_LOGIN_WITH_PASSWORD: "false" # the registration is disabled by default
                         TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: "" # the default is an emoji
-                        # the default room, created by `tuwunel-adminsync` (`ROOM_ALIAS`): every new user joins it, the existing ones do not
-                        TUWUNEL_AUTO_JOIN_ROOMS: '["#general:matrix.{{ .Values.app.domain }}"]'
                         # the client well-known (the address of the server for the clients) also enables the built in OIDC server
                         TUWUNEL_WELL_KNOWN__CLIENT: https://matrix.{{ .Values.app.domain }}
                         # the clients that can sign in without the approval page: Element (`app-element`), and Element X on the phones
@@ -436,8 +434,11 @@ resources:
     # lldap is read with the user `tuwunel` (member of `lldap_strict_readonly`, created by `lldap-post`, its password is copied by external-secrets).
     # A change is applied at the next minute: the admin in tuwunel needs no new login of the client, the room is the source.
     # If nobody is in the group and the server needs an admin, start it once with `--execute "users make-user-admin <user>"`.
-    # The same job creates the default room `#general` (public, by the bot) when its alias is free: tuwunel joins every new user in it
-    # (`TUWUNEL_AUTO_JOIN_ROOMS`), the users that already have an account join it themselves (`!admin users force-join-room <user> <room>`).
+    # The same job creates the default room `#general` (by the bot) when its alias is free: private (invite only, out of the directory), encrypted
+    # and with the history shared, and puts an existing one in that state. It also joins in it (`!admin users force-join-room`, after an
+    # invite of the bot) the members of the group `app_tuwunel` that have an account and no membership event in the room: a new user is in it
+    # a minute after its first login, and a user that left stays out. (`TUWUNEL_AUTO_JOIN_ROOMS` does not work: an invite only room refuses
+    # the join at the registration.)
     tuwunel-adminsync:
       dependsOn:
         - ref:tuwunel
@@ -452,7 +453,7 @@ resources:
                   #!/usr/bin/env bash
                   set -euo pipefail
                   # See the comment of `tuwunel-adminsync` in the values of the chart app-tuwunel.
-                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP ROOM_ALIAS ROOM_NAME MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
+                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP USERS_GROUP ROOM_ALIAS ROOM_NAME MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
 
                   hdr=$(mktemp)
                   printf 'Authorization: Bearer %s\n' "$AS_TOKEN" > "$hdr"
@@ -493,14 +494,42 @@ resources:
                     say "users revoke-admin $u"
                   done
 
-                  # The default room, joined by the new users (`TUWUNEL_AUTO_JOIN_ROOMS`): created by the bot while its alias is free.
-                  # It must exist before the first login, or tuwunel skips it for that user (the job runs every minute).
+                  # The default room: created by the bot while its alias is free, private (invite only, not in the room directory), encrypted, and
+                  # with the history shared (a new member reads what was said before it joined).
                   alias="#$ROOM_ALIAS:$SERVER_NAME"
-                  if ! api -o /dev/null "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "$alias")" 2> /dev/null; then
-                    jq -n --arg a "$ROOM_ALIAS" --arg n "$ROOM_NAME" '{room_alias_name: $a, name: $n, preset: "public_chat"}' |
-                      api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/createRoom" > /dev/null
+                  if ! default=$(api "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "$alias")" 2> /dev/null | jq -er .room_id); then
+                    default=$(jq -n --arg a "$ROOM_ALIAS" --arg n "$ROOM_NAME" '{room_alias_name: $a, name: $n, preset: "private_chat", visibility: "private"}' |
+                      api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/createRoom" | jq -er .room_id)
                     echo "created $alias"
                   fi
+                  # The state of the room, set when it differs (a room created by an older version): `<type> <key> <value>`. The encryption can not be
+                  # turned off afterwards, and the messages sent before it stay in clear.
+                  ensure() {
+                    local url="$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/state/$1"
+                    [[ "$(api "$url" 2> /dev/null | jq -r --arg k "$2" '.[$k] // empty')" == "$3" ]] && return 0
+                    jq -n --arg k "$2" --arg v "$3" '{($k): $v}' | api -X PUT -H 'Content-Type: application/json' -d @- "$url" > /dev/null
+                    echo "$alias: $1 $2 = $3"
+                  }
+                  ensure m.room.encryption algorithm m.megolm.v1.aes-sha2
+                  ensure m.room.join_rules join_rule invite
+                  ensure m.room.history_visibility history_visibility shared
+                  # out of the room directory (a room created public is listed there)
+                  api -X PUT -H 'Content-Type: application/json' -d '{"visibility": "private"}' "$MATRIX_URL/_matrix/client/v3/directory/list/room/$(uri "$default")" > /dev/null 2>&1 || true
+
+                  # The members of `$USERS_GROUP` with an account and no membership event in the room (a user that left has one, and is not joined
+                  # again) are invited by the bot, then joined by the admin room: the room is invite only, so tuwunel can not join them at their
+                  # registration, and `force-join-room` refuses a room that is not public unless the user is invited.
+                  known=$(api "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/members" |
+                    jq -r --arg s ":$SERVER_NAME" '.chunk[] | select(.content.membership != "invite") | .state_key | select(startswith("@") and endswith($s)) | .[1:-($s | length)]' | sort)
+                  everyone=$(jq -r --arg g "$USERS_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups" | sort)
+                  for u in $everyone; do
+                    [[ "$protected" == *" $u "* ]] && continue
+                    grep -qxF "$u" <<< "$known" && continue
+                    api -o /dev/null "$MATRIX_URL/_matrix/client/v3/profile/$(uri "@$u:$SERVER_NAME")" 2> /dev/null || continue
+                    jq -n --arg u "@$u:$SERVER_NAME" '{user_id: $u}' |
+                      api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/invite" > /dev/null 2>&1 || true
+                    say "users force-join-room $u $default"
+                  done
 
           cronJobs:
             tuwunel-adminsync:
@@ -533,6 +562,7 @@ resources:
                                 name: ref:tuwunel-lldap
                                 key: password
                             GROUP: adm_tuwunel
+                            USERS_GROUP: app_tuwunel # the users of the app: they are joined in the default room
                             ROOM_ALIAS: general
                             ROOM_NAME: General
                             MATRIX_URL: http://tuwunel.{{ .Release.Namespace }}.svc.cluster.local:8008
