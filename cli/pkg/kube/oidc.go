@@ -18,8 +18,6 @@ const (
 	OIDCClientID = "kubernetes"
 	// OIDCUser is the user of the kubeconfig that gets its token with `kubectl oidc-login`.
 	OIDCUser = "oidc"
-	// OIDCContext is the context of the kubeconfig that uses OIDCUser.
-	OIDCContext = "oidc"
 )
 
 // The scope `profile` is required: without it the id token has no `preferred_username` (the username of the apiserver) and every

@@ -24,10 +24,10 @@ func kubeLoginCmd() *cobra.Command {
 	cmd := cobra.Command{
 		Use:   "login",
 		Short: "Log in to the cluster of the CWD with its OIDC provider (authelia), through the browser.",
-		Long: `Add the user '` + kube.OIDCUser + `' (kubectl oidc-login) and the context '` + kube.OIDCContext + `' to the kubeconfig of the cluster, then log in.
+		Long: `Add the user '` + kube.OIDCUser + `' (kubectl oidc-login) and a context named after the cluster to the kubeconfig of the cluster, then log in.
 The current context is not changed (the admin one is still used by the other commands), unless --use is set.
 Without a kubeconfig (no access to the nodes), it is created from the public endpoint of the cluster (https://kube.<domain>) and the CA of the cluster
-(the secret ca_crt of the sops secrets of the nodes in the repository, decrypted with your keys, or --ca-secrets / --ca), and its current context is the oidc one.
+(the secret ca_crt of the sops secrets of the nodes in the repository, decrypted with your keys, or --ca-secrets / --ca), and its current context is the one of the cluster.
 Use --clean after an elevation (app-su) to get the new groups in the token.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -97,15 +97,21 @@ Use --clean after an elevation (app-su) to get the new groups in the token.`,
 			}
 			issuerURL := kube.OIDCIssuerURL(resolvedDomain)
 
+			// the context is named after the cluster (the folder of the cluster, else the cluster of the kubeconfig)
+			contextName := clusterContext.Cluster
+			if contextName == "" {
+				contextName = clusterName
+			}
+
 			if _, err := kubectl(kubeconfig, kube.OIDCSetCredentialsArgs(issuerURL)...); err != nil {
 				return err
 			}
-			if _, err := kubectl(kubeconfig, "config", "set-context", kube.OIDCContext,
+			if _, err := kubectl(kubeconfig, "config", "set-context", contextName,
 				"--cluster="+clusterName, "--user="+kube.OIDCUser); err != nil {
 				return err
 			}
 			if use {
-				if _, err := kubectl(kubeconfig, "config", "use-context", kube.OIDCContext); err != nil {
+				if _, err := kubectl(kubeconfig, "config", "use-context", contextName); err != nil {
 					return err
 				}
 			}
@@ -117,8 +123,8 @@ Use --clean after an elevation (app-su) to get the new groups in the token.`,
 				}
 			}
 
-			logs.WithField("issuer", issuerURL).WithField("context", kube.OIDCContext).Info("Logging in, the browser will open")
-			whoami := exec.Command("kubectl", "--kubeconfig", kubeconfig, "--context", kube.OIDCContext, "auth", "whoami")
+			logs.WithField("issuer", issuerURL).WithField("context", contextName).Info("Logging in, the browser will open")
+			whoami := exec.Command("kubectl", "--kubeconfig", kubeconfig, "--context", contextName, "auth", "whoami")
 			whoami.Stdin = os.Stdin
 			whoami.Stdout = os.Stdout
 			whoami.Stderr = os.Stderr
@@ -127,7 +133,7 @@ Use --clean after an elevation (app-su) to get the new groups in the token.`,
 					"Failed to log in (is the OIDC authentication enabled on the apiserver, and the user in the group of the app 'kube'?)")
 			}
 
-			logs.WithField("kubeconfig", kubeconfig).WithField("current-context", use).Info("Logged in, the context is `" + kube.OIDCContext + "` (`kubectl --context " + kube.OIDCContext + " ...`, or --use to make it the current one)")
+			logs.WithField("kubeconfig", kubeconfig).WithField("current-context", use).Info("Logged in, the context is `" + contextName + "` (`kubectl --context " + contextName + " ...`, or --use to make it the current one)")
 			return nil
 		},
 	}
