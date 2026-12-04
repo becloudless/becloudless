@@ -300,6 +300,7 @@ spec:
                       $(ADMINSYNC_PASSWORD)"]'
                     TUWUNEL_ADMIN__EXECUTE_ERRORS_IGNORE: "true"
                     TUWUNEL_ALLOW_FEDERATION: "false"
+                    TUWUNEL_APPSERVICE__ADMINSYNC__ALIASES: '[{exclusive=true, regex="^#general:"}]'
                     TUWUNEL_APPSERVICE__ADMINSYNC__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -348,6 +349,7 @@ spec:
                     TUWUNEL_APPSERVICE__WHATSAPP__SENDER_LOCALPART: whatsappbot
                     TUWUNEL_APPSERVICE__WHATSAPP__URL: http://mautrix-whatsapp.mautrix-whatsapp:29318
                     TUWUNEL_APPSERVICE__WHATSAPP__USERS: '[{exclusive=true, regex="^@whatsapp(bot|_[^:]+):"}]'
+                    TUWUNEL_AUTO_JOIN_ROOMS: '["#general:matrix.test.com"]'
                     TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
                     TUWUNEL_DNS_MIN_TTL: "10"
                     TUWUNEL_IDENTITY_PROVIDER__0__BRAND: Authelia
@@ -565,7 +567,7 @@ spec:
               #!/usr/bin/env bash
               set -euo pipefail
               # See the comment of `tuwunel-adminsync` in the values of the chart app-tuwunel.
-              # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
+              # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP ROOM_ALIAS ROOM_NAME MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
 
               hdr=$(mktemp)
               printf 'Authorization: Bearer %s\n' "$AS_TOKEN" > "$hdr"
@@ -605,6 +607,15 @@ spec:
                 grep -qxF "$u" <<< "$members" && continue
                 say "users revoke-admin $u"
               done
+
+              # The default room, joined by the new users (`TUWUNEL_AUTO_JOIN_ROOMS`): created by the bot while its alias is free.
+              # It must exist before the first login, or tuwunel skips it for that user (the job runs every minute).
+              alias="#$ROOM_ALIAS:$SERVER_NAME"
+              if ! api -o /dev/null "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "$alias")" 2> /dev/null; then
+                jq -n --arg a "$ROOM_ALIAS" --arg n "$ROOM_NAME" '{room_alias_name: $a, name: $n, preset: "public_chat"}' |
+                  api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/createRoom" > /dev/null
+                echo "created $alias"
+              fi
       cronJobs:
         tuwunel-adminsync:
           concurrencyPolicy: Forbid
@@ -638,6 +649,8 @@ spec:
                         LLDAP_USERNAME: tuwunel
                         MATRIX_URL: http://tuwunel.default.svc.cluster.local:8008
                         PROTECTED: conduit
+                        ROOM_ALIAS: general
+                        ROOM_NAME: General
                         SERVER_NAME: matrix.test.com
                       image: docker.io/alpine/k8s:1.37.2
                       name: adminsync

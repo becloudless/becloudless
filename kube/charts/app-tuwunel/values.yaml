@@ -307,6 +307,8 @@ resources:
                         TUWUNEL_DNS_MIN_TTL: "10"
                         TUWUNEL_LOGIN_WITH_PASSWORD: "false" # the registration is disabled by default
                         TUWUNEL_NEW_USER_DISPLAYNAME_SUFFIX: "" # the default is an emoji
+                        # the default room, created by `tuwunel-adminsync` (`ROOM_ALIAS`): every new user joins it, the existing ones do not
+                        TUWUNEL_AUTO_JOIN_ROOMS: '["#general:matrix.{{ .Values.app.domain }}"]'
                         # the client well-known (the address of the server for the clients) also enables the built in OIDC server
                         TUWUNEL_WELL_KNOWN__CLIENT: https://matrix.{{ .Values.app.domain }}
                         # the clients that can sign in without the approval page: Element (`app-element`), and Element X on the phones
@@ -345,6 +347,8 @@ resources:
                             key: hs-token
                         TUWUNEL_APPSERVICE__ADMINSYNC__SENDER_LOCALPART: adminsync
                         TUWUNEL_APPSERVICE__ADMINSYNC__USERS: '[{exclusive=true, regex="^@adminsync:"}]'
+                        # the alias of the default room (`ROOM_ALIAS` of `tuwunel-adminsync`): an appservice only creates the aliases of its namespace
+                        TUWUNEL_APPSERVICE__ADMINSYNC__ALIASES: '[{exclusive=true, regex="^#general:"}]'
                         # At each start, the bot is made an admin (it has no password: the account is created when the appservices are loaded).
                         #  - `appservices unregister adminsync` always fails (it is a configured appservice), but only once the appservices are loaded:
                         #    the commands run as soon as the services start, and the bot must exist for the next one.
@@ -432,6 +436,8 @@ resources:
     # lldap is read with the user `tuwunel` (member of `lldap_strict_readonly`, created by `lldap-post`, its password is copied by external-secrets).
     # A change is applied at the next minute: the admin in tuwunel needs no new login of the client, the room is the source.
     # If nobody is in the group and the server needs an admin, start it once with `--execute "users make-user-admin <user>"`.
+    # The same job creates the default room `#general` (public, by the bot) when its alias is free: tuwunel joins every new user in it
+    # (`TUWUNEL_AUTO_JOIN_ROOMS`), the users that already have an account join it themselves (`!admin users force-join-room <user> <room>`).
     tuwunel-adminsync:
       dependsOn:
         - ref:tuwunel
@@ -446,7 +452,7 @@ resources:
                   #!/usr/bin/env bash
                   set -euo pipefail
                   # See the comment of `tuwunel-adminsync` in the values of the chart app-tuwunel.
-                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
+                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP ROOM_ALIAS ROOM_NAME MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
 
                   hdr=$(mktemp)
                   printf 'Authorization: Bearer %s\n' "$AS_TOKEN" > "$hdr"
@@ -487,6 +493,15 @@ resources:
                     say "users revoke-admin $u"
                   done
 
+                  # The default room, joined by the new users (`TUWUNEL_AUTO_JOIN_ROOMS`): created by the bot while its alias is free.
+                  # It must exist before the first login, or tuwunel skips it for that user (the job runs every minute).
+                  alias="#$ROOM_ALIAS:$SERVER_NAME"
+                  if ! api -o /dev/null "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "$alias")" 2> /dev/null; then
+                    jq -n --arg a "$ROOM_ALIAS" --arg n "$ROOM_NAME" '{room_alias_name: $a, name: $n, preset: "public_chat"}' |
+                      api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/createRoom" > /dev/null
+                    echo "created $alias"
+                  fi
+
           cronJobs:
             tuwunel-adminsync:
               schedule: "* * * * *"
@@ -518,6 +533,8 @@ resources:
                                 name: ref:tuwunel-lldap
                                 key: password
                             GROUP: adm_tuwunel
+                            ROOM_ALIAS: general
+                            ROOM_NAME: General
                             MATRIX_URL: http://tuwunel.{{ .Release.Namespace }}.svc.cluster.local:8008
                             SERVER_NAME: matrix.{{ .Values.app.domain }}
                             BOT: adminsync
