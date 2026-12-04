@@ -31,6 +31,16 @@
       "default": {},
       "description": "The domains whose mails are sent on to another server instead of a mailbox, by domain: their MX is the mail server of this app. The relayed domains of the API of mailu are set from it at each run of `mailu-post`.",
       "type": "object"
+    },
+    "forwards": {
+      "additionalProperties": {
+        "description": "The address the mails of the account are sent on to (a copy is kept in the account).",
+        "pattern": "^[^\\s\"\\\\@]+@[^\\s\"\\\\@]+$",
+        "type": "string"
+      },
+      "default": {},
+      "description": "The accounts whose mails are sent on to another address too, by id of the user of lldap (the account is `<id>@<domain>`, a member of `app_mailu`). The forwards of the API of mailu are set from it at each run of `mailu-post`.",
+      "type": "object"
     }
   },
   "type": "object"

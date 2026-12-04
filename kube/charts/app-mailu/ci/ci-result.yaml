@@ -1552,7 +1552,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-392f5ce3a4
+          fullNameOverride: mailu-accounts-c94b7adf38
           template:
             spec:
               containers:
@@ -1599,6 +1599,16 @@ spec:
                         *) echo "unexpected status $code for $email"; exit 1 ;;
                       esac
                     done
+                    printf '%s\n' "$FORWARDS" | while read -r id to; do
+                      case "$id" in ''|'#'*) continue ;; esac
+                      email="$id@$DOMAIN"
+                      code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
+                      case "$code" in
+                        200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+                               -d "{\"forward_enabled\":true,\"forward_destination\":[\"$to\"],\"forward_keep\":true}" "$api/user/$email" ;;
+                        *) echo "unexpected status $code for the forward of $email (is $id a member of app_mailu?)"; exit 1 ;;
+                      esac
+                    done
                   command:
                   - sh
                   - -ec
@@ -1617,6 +1627,9 @@ spec:
                         key: password
                         name: mailu-authelia
                     DOMAIN: test.com
+                    FORWARDS: |-
+                      # <id> <address>, the `forwards`
+                      n0rad n0rad@postmoogle.test.com
                     RELAYS: |-
                       # <domain> <smtp>, the `relayedDomains`
                       postmoogle.test.com postmoogle.postmoogle.svc.cluster.local:25

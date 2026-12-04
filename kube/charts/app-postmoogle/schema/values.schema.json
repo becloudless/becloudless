@@ -22,6 +22,14 @@
       "description": "The domain of the mailboxes (`<name>@<mailDomain>`): `postmoogle.<domain>` when empty.",
       "type": "string"
     },
+    "extraDomains": {
+      "default": [],
+      "description": "The other domains of the bot, after `mailDomain`: a mailbox is `<name>@<domain>` for each of them. The emails to them come from the mail server of the cluster, and the bot signs the ones it sends with its DKIM key (its record is `postmoogle._domainkey.<domain>`).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "admins": {
       "default": [],
       "description": "The admins of the bot (`!pm users`, `!pm dkim`, ...): Matrix IDs or patterns, like `@alice:matrix.example.com`. The users who may create mailboxes are set by an admin with `!pm users`.",
@@ -37,7 +45,7 @@
         "additionalProperties": false,
         "properties": {
           "address": {
-            "description": "The mailbox, its domain must be `mailDomain`.",
+            "description": "The mailbox, its domain must be `mailDomain` or one of `extraDomains`: the room is set to send its new emails from it.",
             "type": "string"
           },
           "owner": {

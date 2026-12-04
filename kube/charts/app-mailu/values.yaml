@@ -18,6 +18,9 @@
 # is `postmoogle.<domain>`, its SMTP port is `postmoogle.postmoogle.svc.cluster.local:25`):
 #   relayedDomains:
 #     postmoogle.example.com: postmoogle.postmoogle.svc.cluster.local:25
+# The mails to an account of `forwards` (`<id>: <address>` in the cluster values, the id of the user of lldap, the account is `<id>@<domain>`) are sent on to the
+# address too, and kept in the account (`mailu-post` sets the forward of the account through the API): `n0rad: n0rad@postmoogle.example.com` shows the mails of
+# `n0rad@<domain>` in the room of the mailbox `n0rad` of the app `postmoogle` (set its `extraDomains` to answer from `<domain>`).
 # The domain (`app.domain`) and the first admin account (`admin@<domain>`) are created by the admin at its start (`initialAccount`,
 # `flask mailu admin`, mode `ifmissing`: an existing account is never changed, so a password changed in the web UI stays). Its password is
 # generated in the secret `mailu-initial-account` (key `password`, backed up with the other generated secrets).
@@ -916,7 +919,9 @@ resources:
     #    password in the web UI. The account of a user removed from the group is kept (its mails).
     #  - the relayed domains (`relayedDomains`): the mails to these domains are sent on to their server (`smtp` of the relay of the API), set again at
     #    each run
-    # The Job is named after its revision, the users and the relayed domains: change the 4 of its name when its spec changes (immutable fields), or delete it to run
+    #  - the forwards (`forwards`): the account of the id has the forward to the address, with a copy kept in the account, set again at each run (the
+    #    account must exist: an id that is not a member of `app_mailu` stops the Job)
+    # The Job is named after its revision, the users, the relayed domains and the forwards: change the 4 of its name when its spec changes (immutable fields), or delete it to run
     # it again (a new database).
     mailu-post:
       dependsOn:
@@ -925,7 +930,7 @@ resources:
         resources:
           jobs:
             mailu-accounts:
-              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) (.Values.forwards | default dict) | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0
               activeDeadlineSeconds: 1200
               template:
@@ -987,6 +992,16 @@ resources:
                               *) echo "unexpected status $code for $email"; exit 1 ;;
                             esac
                           done
+                          printf '%s\n' "$FORWARDS" | while read -r id to; do
+                            case "$id" in ''|'#'*) continue ;; esac
+                            email="$id@$DOMAIN"
+                            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
+                            case "$code" in
+                              200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+                                     -d "{\"forward_enabled\":true,\"forward_destination\":[\"$to\"],\"forward_keep\":true}" "$api/user/$email" ;;
+                              *) echo "unexpected status $code for the forward of $email (is $id a member of app_mailu?)"; exit 1 ;;
+                            esac
+                          done
                       env:
                         DOMAIN: "{{ .Values.app.domain }}"
                         AUTHELIA_EMAIL: authelia@{{ .Values.app.domain }}
@@ -994,6 +1009,11 @@ resources:
                           # <domain> <smtp>, the `relayedDomains`
                           {{- range $name, $smtp := (.Values.relayedDomains | default dict) }}
                           {{ $name }} {{ $smtp }}
+                          {{- end }}
+                        FORWARDS: |
+                          # <id> <address>, the `forwards`
+                          {{- range $id, $to := (.Values.forwards | default dict) }}
+                          {{ $id }} {{ $to }}
                           {{- end }}
                         ACCOUNTS: |
                           # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
@@ -1158,3 +1178,6 @@ expose:
 
 # The domains whose mails are sent on to another server instead of a mailbox, by domain (see the top of the file): `<host>:<port>` of the server
 relayedDomains: {}
+
+# The accounts whose mails are sent on to another address too (a copy is kept), by id of the user of lldap (see the top of the file): `<address>`
+forwards: {}

@@ -17,6 +17,12 @@
 # see that one for every sender: keep them off (rspamd of mailu already checks the mails).
 # The outgoing emails leave directly (SMTP, port 25), unless the cluster has the relay of the edge nodes (`edge-relay`, they leave from the address of
 # an edge node): set `relay` in the cluster values of the release `postmoogle`.
+# The domains of `extraDomains` (the mail server of the domain of the app, for example) are the other domains of the bot: a mailbox of the bot is
+# `<name>@<domain>` for each of them (the name of a mailbox is the same for all the domains), a reply to an email sent to one is sent from that address, and the
+# room of a mailbox sends its new emails from the domain it is set to (`!pm domain`, or the `mailboxes` below). The emails to these domains come from the
+# mail server of the cluster (a forward of its account), the MX of the domain stays its own. The bot refuses the emails whose sender has one of its domains
+# (it only accepts them from its own mailboxes), and signs the emails it sends with the key of `!pm dkim`: its record `postmoogle._domainkey.<domain>` is
+# to publish for each domain.
 # The bot is a user of the homeserver, which has no login with a password: it is an application service of tuwunel with no URL (its registration is made
 # by the app `tuwunel`, `postmoogle-appservice`, copied here by external-secrets), and at each start the init container logs in with its token, as
 # the same device (the keys of the encryption of the bot, in the database, stay valid), the new access token is in a file of the environment of the bot.
@@ -198,7 +204,7 @@ resources:
                             key: secret
                         POSTMOOGLE_DB_DIALECT: postgres
                         POSTMOOGLE_DB_DSN: postgres://app:$(A_DATABASE_PASSWORD)@postmoogle-postgresql-rw:5432/app?sslmode=require
-                        POSTMOOGLE_DOMAINS: '{{ .Values.mailDomain | default (printf "postmoogle.%s" .Values.app.domain) }}'
+                        POSTMOOGLE_DOMAINS: '{{ join " " (concat (list (.Values.mailDomain | default (printf "postmoogle.%s" .Values.app.domain))) (.Values.extraDomains | default list)) }}'
                         POSTMOOGLE_HOMESERVER: http://tuwunel.tuwunel:8008
                         POSTMOOGLE_MAILBOXES_SETUP: '{{ .Values.mailboxes | toJson }}'
                         POSTMOOGLE_PORT: "2525" # the service is the port 25
@@ -240,6 +246,9 @@ resources:
 
 # The domain of the mailboxes, `<name>@<mailDomain>`: `postmoogle.<domain>` when empty.
 mailDomain: ""
+
+# The other domains of the bot (the first one is `mailDomain`), see the top of the file: `[example.com]`.
+extraDomains: []
 
 # The admins of the bot (`!pm users`, `!pm adminroom`, `!pm dkim`, ...): Matrix IDs or patterns, `@alice:matrix.example.com`. The users who may use the bot
 # (create their mailbox) are set by an admin in a room of the bot, `!pm users @*:matrix.example.com`.
