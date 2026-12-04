@@ -1,12 +1,16 @@
-# yaml-language-server: $schema=../app/schema/values.schema.json
+# yaml-language-server: $schema=./schema/values.schema.json
 
 # Tuwunel (https://github.com/matrix-construct/tuwunel): a Matrix homeserver (chat, in the Element client of `app-element`), written in
 # Rust, with its own embedded database (RocksDB), so there is no postgresql here.
 #
 # The server is `matrix.<domain>` and the users are `@<name>:matrix.<domain>`. The server name can NOT be changed afterwards without
-# wiping the database. The federation is disabled: the server is private, only its own users can talk, and nothing but authelia is
-# reached from the pod. Enable it (`TUWUNEL_ALLOW_FEDERATION`) with the delegation (`TUWUNEL_WELL_KNOWN__SERVER`), the egress to the
-# internet in the network policy, and think about the abuse before. No mails, no push notifications (they need the egress to the push
+# wiping the database. The federation is disabled by default: the server is private, only its own users can talk, and nothing but authelia is
+# reached from the pod. The servers of `federation` (in the cluster values, `<id>: <server name>`, the server name is the host: `matrix.<domain>`
+# of the other cluster) are the only ones it federates with, and it is enabled with them: the allowed names, the egress to each of them (port 443,
+# by name: `templates/features/_federation.tpl`), and the delegation (`/.well-known/matrix/server` is `matrix.<domain>:443`, the port of the
+# Gateway). The other server has to list this one the same way. Its users are invited to the rooms of this server, or invite this one's: a room
+# of the other server is joined from a client with its alias or its id. The keys of a server are asked to it and to nobody else.
+# No mails, no push notifications (they need the egress to the push
 # gateway of the clients), no URL previews, no TURN (the voice and video calls between two users on different networks need one).
 # SSO: the login with a password is disabled and so is the registration: the only way in is authelia, and a user of the groups
 #    `app_tuwunel` gets an account (`@<preferred_username>:matrix.<domain>`) at its first login. The first user to
@@ -27,6 +31,9 @@
 #    else changes) and generates their tokens in the secrets `mautrix-<network>-appservice`, which each bridge copies in its namespace with
 #    external-secrets (the role `mautrix-<network>-secrets-reader` lets the service account `tuwunel-reader` of the namespace `mautrix-<network>`
 #    read this secret, and only it).
+# The bot of the app `postmoogle` (emails in rooms) is an application service too, with no URL (nothing is sent to it) and no device management: its
+#    user is created here, and the app logs in as it with the token of its registration (the `postmoogle-appservice` secret, read the same way by the
+#    role `postmoogle-secrets-reader`), as the login with a password is disabled.
 
 resources:
 
@@ -51,6 +58,11 @@ resources:
           fromEndpoints:
             mautrix-whatsapp:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-whatsapp, "k8s:app.kubernetes.io/instance": mautrix-whatsapp, "k8s:app.kubernetes.io/component": mautrix-whatsapp}
+          toPorts: [8008]
+        postmoogle: # the bot of the app `postmoogle` (emails in rooms): it is a client of the server
+          fromEndpoints:
+            postmoogle:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": postmoogle, "k8s:app.kubernetes.io/instance": postmoogle, "k8s:app.kubernetes.io/component": postmoogle}
           toPorts: [8008]
         adminsync: # the CronJob `tuwunel-adminsync`: the members of the admin room, and its commands
           fromEndpoints:
@@ -188,6 +200,14 @@ resources:
                 hs-token: # tuwunel to the bridge
                   encoding: hex
                   length: "32"
+            postmoogle-appservice: # the registration of the bot of the app `postmoogle`, copied by it
+              fields:
+                as-token: # the bot to tuwunel (its login)
+                  encoding: hex
+                  length: "32"
+                hs-token: # tuwunel to the bot (never used: the appservice has no URL)
+                  encoding: hex
+                  length: "32"
 
           # lets the app `mautrix-signal` (its SecretStore) read the tokens of its registration, and only this secret
           roles:
@@ -206,6 +226,14 @@ resources:
                   resources: [ secrets ]
                   resourceNames: [ mautrix-whatsapp-appservice ]
                   verbs: [ get ]
+            # the same for the app `postmoogle`
+            postmoogle-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ postmoogle-appservice ]
+                  verbs: [ get ]
 
           roleBindings:
             mautrix-signal-secrets-reader:
@@ -222,6 +250,13 @@ resources:
                   kind: ServiceAccount
                   name: tuwunel-reader
                   namespace: mautrix-whatsapp
+            postmoogle-secrets-reader:
+              roleRef: ref:postmoogle-secrets-reader
+              subjects:
+                tuwunel-reader:
+                  kind: ServiceAccount
+                  name: tuwunel-reader
+                  namespace: postmoogle
 
     tuwunel:
       dependsOn:
@@ -271,7 +306,16 @@ resources:
                         TUWUNEL_ADDRESS: 0.0.0.0
                         # the subdirectory of the volume, the root has a `lost+found` directory
                         TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
-                        TUWUNEL_ALLOW_FEDERATION: "false"
+                        # the federation is only with the servers of `federation`: none by default, which disables it. The names are matched as regular
+                        # expressions, `[.]` is a dot (no backslash in the value). The keys of the servers come from them only (no notary).
+                        TUWUNEL_ALLOW_FEDERATION: '{{ if .Values.federation }}true{{ else }}false{{ end }}'
+                        TUWUNEL_FEDERATION__ALLOWED_REMOTE_SERVER_NAMES_EXPERIMENTAL: '[{{ range $i, $name := (values (.Values.federation | default dict) | sortAlpha) }}{{ if $i }}, {{ end }}"^{{ $name | replace "." "[.]" }}$"{{ end }}]'
+                        TUWUNEL_FEDERATION__KEYS__TRUSTED_SERVERS: "[]"
+                        # the servers of `federation` can list the public rooms of this one (its room directory) only with `federationListPublicRooms`
+                        # (they join a public room by its alias without it)
+                        TUWUNEL_DIRECTORY__ROOMS__ALLOW_OVER_FEDERATION: '{{ if and .Values.federation .Values.federationListPublicRooms }}true{{ else }}false{{ end }}'
+                        # the servers find this one on the port of the Gateway (and not 8448)
+                        TUWUNEL_WELL_KNOWN__SERVER: matrix.{{ .Values.app.domain }}:443
                         # the default minimum (3 hours) outlives the addresses cilium allows for `toFQDNs`: the cached address is then blocked
                         TUWUNEL_DNS_MIN_TTL: "10"
                         TUWUNEL_LOGIN_WITH_PASSWORD: "false" # the registration is disabled by default
@@ -314,6 +358,8 @@ resources:
                             key: hs-token
                         TUWUNEL_APPSERVICE__ADMINSYNC__SENDER_LOCALPART: adminsync
                         TUWUNEL_APPSERVICE__ADMINSYNC__USERS: '[{exclusive=true, regex="^@adminsync:"}]'
+                        # the alias of the default room (`ROOM_ALIAS` of `tuwunel-adminsync`): an appservice only creates the aliases of its namespace
+                        TUWUNEL_APPSERVICE__ADMINSYNC__ALIASES: '[{exclusive=true, regex="^#general:"}]'
                         # At each start, the bot is made an admin (it has no password: the account is created when the appservices are loaded).
                         #  - `appservices unregister adminsync` always fails (it is a configured appservice), but only once the appservices are loaded:
                         #    the commands run as soon as the services start, and the bot must exist for the next one.
@@ -353,6 +399,18 @@ resources:
                         TUWUNEL_APPSERVICE__WHATSAPP__RECEIVE_EPHEMERAL: "true" # typing and read receipts
                         TUWUNEL_APPSERVICE__WHATSAPP__MSC3202_TRANSACTION_EXTENSIONS: "true"
                         TUWUNEL_APPSERVICE__WHATSAPP__DEVICE_MANAGEMENT: "true"
+                        # The bot of the app `postmoogle`, an application service with no URL (nothing is sent to it): the only user is the bot, which
+                        # logs in with the token of the registration (no device management: the login of the appservice is refused with it).
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__AS_TOKEN:
+                          secretKeyRef:
+                            name: ref:postmoogle-appservice
+                            key: as-token
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__HS_TOKEN:
+                          secretKeyRef:
+                            name: ref:postmoogle-appservice
+                            key: hs-token
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__SENDER_LOCALPART: postmoogle
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__USERS: '[{exclusive=true, regex="^@postmoogle:"}]'
                       probe:
                         httpGet:
                           path: /_matrix/client/versions
@@ -389,6 +447,11 @@ resources:
     # lldap is read with the user `tuwunel` (member of `lldap_strict_readonly`, created by `lldap-post`, its password is copied by external-secrets).
     # A change is applied at the next minute: the admin in tuwunel needs no new login of the client, the room is the source.
     # If nobody is in the group and the server needs an admin, start it once with `--execute "users make-user-admin <user>"`.
+    # The same job creates the default room `#general` (by the bot) when its alias is free: private (invite only, out of the directory), encrypted
+    # and with the history shared (an existing room is not changed). It also joins in it (`!admin users force-join-room`, after an
+    # invite of the bot) the members of the group `app_tuwunel` that have an account and no membership event in the room: a new user is in it
+    # a minute after its first login, and a user that left stays out. (`TUWUNEL_AUTO_JOIN_ROOMS` does not work: an invite only room refuses
+    # the join at the registration.)
     tuwunel-adminsync:
       dependsOn:
         - ref:tuwunel
@@ -403,7 +466,7 @@ resources:
                   #!/usr/bin/env bash
                   set -euo pipefail
                   # See the comment of `tuwunel-adminsync` in the values of the chart app-tuwunel.
-                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
+                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP USERS_GROUP ROOM_ALIAS ROOM_NAME MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
 
                   hdr=$(mktemp)
                   printf 'Authorization: Bearer %s\n' "$AS_TOKEN" > "$hdr"
@@ -444,6 +507,33 @@ resources:
                     say "users revoke-admin $u"
                   done
 
+                  # The default room: created by the bot while its alias is free, private (invite only, not in the room directory), encrypted, and
+                  # with the history shared (a new member reads what was said before it joined). An existing room is left as it is.
+                  alias="#$ROOM_ALIAS:$SERVER_NAME"
+                  if ! default=$(api "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "$alias")" 2> /dev/null | jq -er .room_id); then
+                    default=$(jq -n --arg a "$ROOM_ALIAS" --arg n "$ROOM_NAME" '{room_alias_name: $a, name: $n, preset: "private_chat", visibility: "private",
+                        initial_state: [
+                          {type: "m.room.encryption", state_key: "", content: {algorithm: "m.megolm.v1.aes-sha2"}},
+                          {type: "m.room.history_visibility", state_key: "", content: {history_visibility: "shared"}}]}' |
+                      api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/createRoom" | jq -er .room_id)
+                    echo "created $alias"
+                  fi
+
+                  # The members of `$USERS_GROUP` with an account and no membership event in the room (a user that left has one, and is not joined
+                  # again) are invited by the bot, then joined by the admin room: the room is invite only, so tuwunel can not join them at their
+                  # registration, and `force-join-room` refuses a room that is not public unless the user is invited.
+                  known=$(api "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/members" |
+                    jq -r --arg s ":$SERVER_NAME" '.chunk[] | select(.content.membership != "invite") | .state_key | select(startswith("@") and endswith($s)) | .[1:-($s | length)]' | sort)
+                  everyone=$(jq -r --arg g "$USERS_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups" | sort)
+                  for u in $everyone; do
+                    [[ "$protected" == *" $u "* ]] && continue
+                    grep -qxF "$u" <<< "$known" && continue
+                    api -o /dev/null "$MATRIX_URL/_matrix/client/v3/profile/$(uri "@$u:$SERVER_NAME")" 2> /dev/null || continue
+                    jq -n --arg u "@$u:$SERVER_NAME" '{user_id: $u}' |
+                      api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/invite" > /dev/null 2>&1 || true
+                    say "users force-join-room $u $default"
+                  done
+
           cronJobs:
             tuwunel-adminsync:
               schedule: "* * * * *"
@@ -475,6 +565,9 @@ resources:
                                 name: ref:tuwunel-lldap
                                 key: password
                             GROUP: adm_tuwunel
+                            USERS_GROUP: app_tuwunel # the users of the app: they are joined in the default room
+                            ROOM_ALIAS: general
+                            ROOM_NAME: General
                             MATRIX_URL: http://tuwunel.{{ .Release.Namespace }}.svc.cluster.local:8008
                             SERVER_NAME: matrix.{{ .Values.app.domain }}
                             BOT: adminsync
@@ -507,3 +600,11 @@ expose:
 
 oidc:
   tuwunel: {}
+
+# The servers this one federates with, by id: `<id>: <server name>` (the host, `matrix.<domain>` of the other cluster), see the top of the file.
+# None disables the federation.
+federation: {}
+
+# Lets the servers of `federation` list (browse) the public rooms of this server, its room directory: false by default. Without it they can still
+# join a public room by its alias, they just cannot list the rooms.
+federationListPublicRooms: false

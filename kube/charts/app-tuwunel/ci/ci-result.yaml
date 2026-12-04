@@ -13,6 +13,12 @@ spec:
     - ports:
       - port: "443"
         protocol: TCP
+  - toFQDNs:
+    - matchName: matrix.example.org
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
   - toEntities:
     - ingress
     toPorts:
@@ -86,6 +92,15 @@ spec:
         k8s:app.kubernetes.io/component: mautrix-whatsapp
         k8s:app.kubernetes.io/instance: mautrix-whatsapp
         k8s:io.kubernetes.pod.namespace: mautrix-whatsapp
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: postmoogle
+        k8s:app.kubernetes.io/instance: postmoogle
+        k8s:io.kubernetes.pod.namespace: postmoogle
     toPorts:
     - ports:
       - port: "8008"
@@ -220,12 +235,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -257,6 +278,9 @@ spec:
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
             namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
+            namespace: default
     resources:
       deployments:
         tuwunel:
@@ -281,7 +305,8 @@ spec:
                       "users make-user-admin adminsync", "users reset-password adminsync
                       $(ADMINSYNC_PASSWORD)"]'
                     TUWUNEL_ADMIN__EXECUTE_ERRORS_IGNORE: "true"
-                    TUWUNEL_ALLOW_FEDERATION: "false"
+                    TUWUNEL_ALLOW_FEDERATION: "true"
+                    TUWUNEL_APPSERVICE__ADMINSYNC__ALIASES: '[{exclusive=true, regex="^#general:"}]'
                     TUWUNEL_APPSERVICE__ADMINSYNC__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -292,6 +317,16 @@ spec:
                         name: ref:adminsync-appservice
                     TUWUNEL_APPSERVICE__ADMINSYNC__SENDER_LOCALPART: adminsync
                     TUWUNEL_APPSERVICE__ADMINSYNC__USERS: '[{exclusive=true, regex="^@adminsync:"}]'
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:postmoogle-appservice
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:postmoogle-appservice
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__SENDER_LOCALPART: postmoogle
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__USERS: '[{exclusive=true, regex="^@postmoogle:"}]'
                     TUWUNEL_APPSERVICE__SIGNAL__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -321,7 +356,10 @@ spec:
                     TUWUNEL_APPSERVICE__WHATSAPP__URL: http://mautrix-whatsapp.mautrix-whatsapp:29318
                     TUWUNEL_APPSERVICE__WHATSAPP__USERS: '[{exclusive=true, regex="^@whatsapp(bot|_[^:]+):"}]'
                     TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
+                    TUWUNEL_DIRECTORY__ROOMS__ALLOW_OVER_FEDERATION: "false"
                     TUWUNEL_DNS_MIN_TTL: "10"
+                    TUWUNEL_FEDERATION__ALLOWED_REMOTE_SERVER_NAMES_EXPERIMENTAL: '["^matrix[.]example[.]org$"]'
+                    TUWUNEL_FEDERATION__KEYS__TRUSTED_SERVERS: '[]'
                     TUWUNEL_IDENTITY_PROVIDER__0__BRAND: Authelia
                     TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: https://matrix.test.com/_matrix/client/unstable/login/sso/callback/$(OIDC_CLIENT_ID)
                     TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: $(OIDC_CLIENT_ID)
@@ -346,6 +384,7 @@ spec:
                     TUWUNEL_SERVER_NAME: matrix.test.com
                     TUWUNEL_WELL_KNOWN__CLIENT: https://matrix.test.com
                     TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS: '[{type="livekit", url="wss://livekit.test.com"}]'
+                    TUWUNEL_WELL_KNOWN__SERVER: matrix.test.com:443
                   image: ghcr.io/matrix-construct/tuwunel:v2.1.0
                   name: tuwunel
                   ports:
@@ -483,12 +522,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -520,6 +565,9 @@ spec:
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
             namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
+            namespace: default
     resources:
       configMaps:
         tuwunel-adminsync:
@@ -528,7 +576,7 @@ spec:
               #!/usr/bin/env bash
               set -euo pipefail
               # See the comment of `tuwunel-adminsync` in the values of the chart app-tuwunel.
-              # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
+              # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD GROUP USERS_GROUP ROOM_ALIAS ROOM_NAME MATRIX_URL SERVER_NAME BOT AS_TOKEN PROTECTED (the users never changed, separated by spaces)
 
               hdr=$(mktemp)
               printf 'Authorization: Bearer %s\n' "$AS_TOKEN" > "$hdr"
@@ -568,6 +616,33 @@ spec:
                 grep -qxF "$u" <<< "$members" && continue
                 say "users revoke-admin $u"
               done
+
+              # The default room: created by the bot while its alias is free, private (invite only, not in the room directory), encrypted, and
+              # with the history shared (a new member reads what was said before it joined). An existing room is left as it is.
+              alias="#$ROOM_ALIAS:$SERVER_NAME"
+              if ! default=$(api "$MATRIX_URL/_matrix/client/v3/directory/room/$(uri "$alias")" 2> /dev/null | jq -er .room_id); then
+                default=$(jq -n --arg a "$ROOM_ALIAS" --arg n "$ROOM_NAME" '{room_alias_name: $a, name: $n, preset: "private_chat", visibility: "private",
+                    initial_state: [
+                      {type: "m.room.encryption", state_key: "", content: {algorithm: "m.megolm.v1.aes-sha2"}},
+                      {type: "m.room.history_visibility", state_key: "", content: {history_visibility: "shared"}}]}' |
+                  api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/createRoom" | jq -er .room_id)
+                echo "created $alias"
+              fi
+
+              # The members of `$USERS_GROUP` with an account and no membership event in the room (a user that left has one, and is not joined
+              # again) are invited by the bot, then joined by the admin room: the room is invite only, so tuwunel can not join them at their
+              # registration, and `force-join-room` refuses a room that is not public unless the user is invited.
+              known=$(api "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/members" |
+                jq -r --arg s ":$SERVER_NAME" '.chunk[] | select(.content.membership != "invite") | .state_key | select(startswith("@") and endswith($s)) | .[1:-($s | length)]' | sort)
+              everyone=$(jq -r --arg g "$USERS_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups" | sort)
+              for u in $everyone; do
+                [[ "$protected" == *" $u "* ]] && continue
+                grep -qxF "$u" <<< "$known" && continue
+                api -o /dev/null "$MATRIX_URL/_matrix/client/v3/profile/$(uri "@$u:$SERVER_NAME")" 2> /dev/null || continue
+                jq -n --arg u "@$u:$SERVER_NAME" '{user_id: $u}' |
+                  api -X POST -H 'Content-Type: application/json' -d @- "$MATRIX_URL/_matrix/client/v3/rooms/$(uri "$default")/invite" > /dev/null 2>&1 || true
+                say "users force-join-room $u $default"
+              done
       cronJobs:
         tuwunel-adminsync:
           concurrencyPolicy: Forbid
@@ -601,7 +676,10 @@ spec:
                         LLDAP_USERNAME: tuwunel
                         MATRIX_URL: http://tuwunel.default.svc.cluster.local:8008
                         PROTECTED: conduit
+                        ROOM_ALIAS: general
+                        ROOM_NAME: General
                         SERVER_NAME: matrix.test.com
+                        USERS_GROUP: app_tuwunel
                       image: docker.io/alpine/k8s:1.37.2
                       name: adminsync
                       securityContext:
@@ -728,12 +806,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -764,6 +848,9 @@ spec:
             namespace: default
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
+            namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
             namespace: default
     resources:
       certManagerCertificates:
@@ -919,12 +1006,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -955,6 +1048,9 @@ spec:
             namespace: default
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
+            namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
             namespace: default
     resources:
       externalSecrets:
@@ -1005,6 +1101,13 @@ spec:
               kind: ServiceAccount
               name: tuwunel-reader
               namespace: mautrix-whatsapp
+        postmoogle-secrets-reader:
+          roleRef: ref:postmoogle-secrets-reader
+          subjects:
+            tuwunel-reader:
+              kind: ServiceAccount
+              name: tuwunel-reader
+              namespace: postmoogle
       roles:
         mautrix-signal-secrets-reader:
           rules:
@@ -1024,6 +1127,17 @@ spec:
               - ""
               resourceNames:
               - mautrix-whatsapp-appservice
+              resources:
+              - secrets
+              verbs:
+              - get
+        postmoogle-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - postmoogle-appservice
               resources:
               - secrets
               verbs:
@@ -1093,6 +1207,14 @@ spec:
               encoding: hex
               length: "32"
         mautrix-whatsapp-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
+              encoding: hex
+              length: "32"
+        postmoogle-appservice:
           fields:
             as-token:
               encoding: hex

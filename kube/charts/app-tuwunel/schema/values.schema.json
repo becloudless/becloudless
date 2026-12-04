@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../base/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../base/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "defaults": {
+      "$ref": "../../base/schema/values.schema.json#/properties/defaults"
+    },
+    "resources": {
+      "$ref": "../../base/schema/values.schema.json#/properties/resources"
+    },
+    "expose": {
+      "$ref": "../../app/schema/values.schema.json#/properties/expose"
+    },
+    "oidc": {
+      "$ref": "../../app/schema/values.schema.json#/properties/oidc"
+    },
+    "federation": {
+      "additionalProperties": {
+        "description": "The server name of the other server (the host, `matrix.<domain>` of its cluster).",
+        "type": "string"
+      },
+      "default": {},
+      "description": "The servers this one federates with, by id: the only ones it talks to, and the federation is enabled with them (none: disabled). The other server has to list this one too.",
+      "type": "object"
+    },
+    "federationListPublicRooms": {
+      "default": false,
+      "description": "Lets the servers of `federation` list (browse) the public rooms of this server, its room directory. Without it they can still join a public room by its alias, they just cannot list the rooms.",
+      "type": "boolean"
+    }
+  },
+  "type": "object"
+}

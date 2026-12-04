@@ -398,6 +398,15 @@ spec:
         protocol: TCP
   - toEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: postmoogle
+        k8s:app.kubernetes.io/instance: postmoogle
+        k8s:io.kubernetes.pod.namespace: postmoogle
+    toPorts:
+    - ports:
+      - port: "2525"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
         k8s:app.kubernetes.io/component: edge
         k8s:app.kubernetes.io/instance: edge
         k8s:io.kubernetes.pod.namespace: edge
@@ -1543,7 +1552,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-c54e85005a
+          fullNameOverride: mailu-accounts-c94b7adf38
           template:
             spec:
               containers:
@@ -1566,6 +1575,17 @@ spec:
                              -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
                       *) echo "unexpected status $code"; exit 1 ;;
                     esac
+                    printf '%s\n' "$RELAYS" | while read -r name smtp; do
+                      case "$name" in ''|'#'*) continue ;; esac
+                      code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/relay/$name")
+                      case "$code" in
+                        200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+                               -d "{\"smtp\":\"$smtp\"}" "$api/relay/$name" ;;
+                        404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
+                               -d "{\"name\":\"$name\",\"smtp\":\"$smtp\",\"comment\":\"relayed domain\"}" "$api/relay" ;;
+                        *) echo "unexpected status $code for the relayed domain $name"; exit 1 ;;
+                      esac
+                    done
                     printf '%s\n' "$ACCOUNTS" | while read -r id name; do
                       case "$id" in ''|'#'*) continue ;; esac
                       email="$id@$DOMAIN"
@@ -1577,6 +1597,16 @@ spec:
                              curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
                                -d "{\"email\":\"$email\",\"raw_password\":\"$password\",\"displayed_name\":\"$name\",\"comment\":\"lldap user $id\"}" "$api/user" ;;
                         *) echo "unexpected status $code for $email"; exit 1 ;;
+                      esac
+                    done
+                    printf '%s\n' "$FORWARDS" | while read -r id to; do
+                      case "$id" in ''|'#'*) continue ;; esac
+                      email="$id@$DOMAIN"
+                      code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
+                      case "$code" in
+                        200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+                               -d "{\"forward_enabled\":true,\"forward_destination\":[\"$to\"],\"forward_keep\":true}" "$api/user/$email" ;;
+                        *) echo "unexpected status $code for the forward of $email (is $id a member of app_mailu?)"; exit 1 ;;
                       esac
                     done
                   command:
@@ -1597,6 +1627,12 @@ spec:
                         key: password
                         name: mailu-authelia
                     DOMAIN: test.com
+                    FORWARDS: |-
+                      # <id> <address>, the `forwards`
+                      n0rad n0rad@postmoogle.test.com
+                    RELAYS: |-
+                      # <domain> <smtp>, the `relayedDomains`
+                      postmoogle.test.com postmoogle.postmoogle.svc.cluster.local:25
                   image: curlimages/curl:8.23.0
                   name: accounts
                   securityContext:

@@ -43,6 +43,22 @@
         };
       };
     in builtins.listToAttrs [
+      {
+        # A pod can ask for `/dev/net/tun` (annotation `io.kubernetes.cri-o.Devices`) only if it opts in to this workload with
+        # the annotation `workload.bcl.tf/tun`: the rootless dockerd of the CI runners needs it for its network (slirp4netns).
+        # The kubelet pods are untouched: the device is not given without the annotation.
+        name = "crio/crio.conf.d/10-bcl-workloads.conf";
+        value = {
+          text = ''
+            [crio.runtime]
+            allowed_devices = ["/dev/net/tun"]
+
+            [crio.runtime.workloads.tun]
+            activation_annotation = "workload.bcl.tf/tun"
+            allowed_annotations = ["io.kubernetes.cri-o.Devices"]
+          '';
+        };
+      }
 #      (mkRegistry "registry.k8s.io")
 #      (mkRegistry "docker.io")
 #      (mkRegistry "registry-1.docker.io")
