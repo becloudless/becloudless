@@ -88,6 +88,7 @@ func newTestEnvironment(t *testing.T) testEnvironment {
 	}}
 	elevator := &fakeElevator{active: map[string]time.Time{}}
 	server := NewServer(appRegistry, elevator, authenticator, codec, publicURL, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	server.now = func() time.Time { return time.Date(2026, 11, 29, 14, 48, 30, 0, time.UTC) }
 	return testEnvironment{handler: server.Handler(), authenticator: authenticator, elevator: elevator}
 }
 
@@ -207,7 +208,7 @@ func TestCallbackRejectsBadRequests(t *testing.T) {
 
 func TestIndexListsOnlyElevatableApps(t *testing.T) {
 	environment := newTestEnvironment(t)
-	environment.elevator.active["paperless"] = time.Date(2026, 11, 29, 15, 30, 0, 0, time.UTC)
+	environment.elevator.active["paperless"] = time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
 	sessionCookie := environment.login(t)
 
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -215,13 +216,25 @@ func TestIndexListsOnlyElevatableApps(t *testing.T) {
 	response := environment.do(request)
 	body := response.Body.String()
 
-	if !strings.Contains(body, "n0rad") || !strings.Contains(body, "/elevate/paperless") || !strings.Contains(body, "admin until 15:30 UTC") || !strings.Contains(body, "/drop/paperless") {
+	if !strings.Contains(body, "n0rad") || !strings.Contains(body, "/elevate/paperless") || !strings.Contains(body, "admin, 12 min left") || !strings.Contains(body, "until 15:00 UTC") || !strings.Contains(body, "/drop/paperless") {
 		t.Fatalf("page: %s", body)
 	}
 	if strings.Contains(body, "forgejo") {
 		t.Fatalf("forgejo is not elevatable by this user: %s", body)
 	}
 	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "default-src 'none'") || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers %v", response.Header())
+	}
+}
+
+func TestLogoIsPublic(t *testing.T) {
+	environment := newTestEnvironment(t)
+
+	response := environment.do(httptest.NewRequest(http.MethodGet, "/logo.svg", nil))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(response.Body.String(), "<svg") {
+		t.Fatalf("logo: %d %v %s", response.Code, response.Header(), response.Body.String())
+	}
+	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "img-src 'self'") {
 		t.Fatalf("headers %v", response.Header())
 	}
 }
@@ -321,6 +334,24 @@ func TestMetricsAndHealth(t *testing.T) {
 	for _, expected := range []string{"app_su_active_leases 2", "app_su_reconcile_failures_total 1", "app_su_last_successful_reconcile_timestamp_seconds 1000"} {
 		if !strings.Contains(metrics, expected) {
 			t.Fatalf("metrics miss %q: %s", expected, metrics)
+		}
+	}
+}
+
+func TestFormatTimeLeft(t *testing.T) {
+	for left, want := range map[time.Duration]string{
+		-time.Second:                    "ending",
+		0:                               "ending",
+		time.Second:                     "1 min left",
+		11*time.Minute + 30*time.Second: "12 min left",
+		59 * time.Minute:                "59 min left",
+		time.Hour - time.Second:         "1 h left",
+		time.Hour:                       "1 h left",
+		time.Hour + 5*time.Minute:       "1 h 05 min left",
+		90*time.Minute - 10*time.Second: "1 h 30 min left",
+	} {
+		if got := formatTimeLeft(left); got != want {
+			t.Errorf("formatTimeLeft(%s) = %q, want %q", left, got, want)
 		}
 	}
 }

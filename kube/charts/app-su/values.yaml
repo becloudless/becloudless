@@ -12,7 +12,7 @@
 # The service has no state besides lldap: its password is `lldap-su` (member of `lldap_admin`, created by `lldap-post`, copied here
 # with external-secrets). One replica: the reconciler (every 30s) removes the groups of the expired leases.
 #
-# The image is built from `docker/misc/app-su`. Its tag is the placeholder `0.0.0` until the image is published.
+# The image is built from `docker/misc/app-su` (workflow `docker`).
 
 resources:
 
@@ -116,7 +116,7 @@ resources:
                   containers:
                     su:
                       name: su
-                      image: ghcr.io/becloudless/app-su:1.261130.136 # the placeholder until the image of docker/misc/app-su is published
+                      image: ghcr.io/becloudless/app-su:1.261130.136
                       ports:
                         http:
                           containerPort: 8080

@@ -10,6 +10,7 @@
 #     ProxyCommand ncat --ssl --ssl-servername %h %h 443 # or `openssl s_client -quiet -connect %h:443 -servername %h`
 # Use https from outside if the clients can not do it.
 # SSO: the `authelia` login source, the users are created at their first login. Not configured: mails.
+# The organization `app.name`, its teams and its members: the CronJob `forgejo-orgsync` below.
 
 resources:
 
@@ -33,6 +34,11 @@ resources:
             flux: # the git source of the cluster
               matchLabels: {"k8s:io.kubernetes.pod.namespace": flux-system, "k8s:app": source-controller}
           toPorts: [2222]
+        orgsync: # the CronJob `forgejo-orgsync`: the API
+          fromEndpoints:
+            orgsync:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": forgejo, "k8s:app.kubernetes.io/component": forgejo-orgsync}
+          toPorts: [3000]
       egress:
         postgresql:
           toEndpoints:
@@ -46,6 +52,16 @@ resources:
           toFQDNs:
             any: {matchPattern: "*"}
           toPorts: [22, 80, 443]
+
+    forgejo-orgsync: # the CronJob creating the organization and adding its members
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/component: forgejo-orgsync}
+      egress:
+        forgejo: # the API
+          toEndpoints:
+            forgejo:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": forgejo, "k8s:app.kubernetes.io/name": forgejo}
+          toPorts: [3000]
 
   fluxHelmReleases:
     forgejo-postgresql:
@@ -109,7 +125,7 @@ resources:
           admin:
             username: forgejo_admin # `admin` is reserved
             email: forgejo@{{ .Values.app.domain }}
-            passwordMode: initialOnlyNoReset # the password can be changed in the UI
+            passwordMode: keepUpdated # the secret `forgejo-admin` is the password, set at each start (an admin that already exists, restored or migrated, gets it too, `forgejo-orgsync` needs it)
 
           # the password of the database is added to the app.ini by the init container
           additionalConfigFromEnvs:
@@ -125,15 +141,16 @@ resources:
               provider: openidConnect
               existingSecret: forgejo-oidc
               autoDiscoverUrl: https://authelia.{{ .Values.app.domain }}/.well-known/openid-configuration
-              scopes: openid email profile
+              scopes: openid email profile groups
+              groupClaimName: groups
+              adminGroup: adm_forgejo # administrator while in the group (app-su), updated at every login
 
           config:
             APP_NAME: "{{ .Values.app.name }} forgejo"
             server:
               DOMAIN: forgejo.{{ .Values.app.domain }}
               ROOT_URL: https://forgejo.{{ .Values.app.domain }}
-              SSH_DOMAIN: ssh-forgejo.{{ .Values.app.domain }} # the clone urls, ssh over TLS (see above)
-              SSH_PORT: 443
+              SSH_DOMAIN: forgejo.{{ .Values.app.domain }} # the clone urls, ssh over TLS (see above)
               SSH_LISTEN_PORT: 2222
             database:
               DB_TYPE: postgres
@@ -307,6 +324,139 @@ resources:
                     ssh-tls:
                       name: ssh-tls
                       port: 443
+
+    # The CronJob `forgejo-orgsync` creates the organization `app.name` (private) and adds its members, every 5 minutes, through the API as `forgejo_admin`
+    # (the secret `forgejo-admin`: `passwordMode: keepUpdated` makes it the password of the admin at each start, a change in the UI is reset). The users are the ones of
+    # `app.lldapUsers` who log in to forgejo (`app_forgejo` in `groups`, or `apps: all`), by their id (the `preferred_username` of authelia):
+    #  - the ones that may elevate to the admin of forgejo (`su: all`, or `forgejo` in `su`) are in the team `Owners`;
+    #  - the others are in the team `Members` (write on every repository, created by the job).
+    # `forgejo_admin` is the first owner of the organization (it creates it). Nothing is removed: a user that leaves the list keeps its teams, and the
+    # teams and members added in the UI are kept. A user that never logged in has no account to add: it is added by the run after its first login.
+    forgejo-orgsync:
+      dependsOn:
+        - ref:forgejo
+      values:
+        resources:
+          configMaps:
+            forgejo-orgsync:
+              data:
+                orgsync.sh: |
+                  #!/usr/bin/env bash
+                  set -euo pipefail
+                  # See the comment of `forgejo-orgsync` in the values of the chart app-forgejo.
+                  # env: FORGEJO_URL ADMIN_USER ADMIN_PASSWORD ORG OWNERS MEMBERS (separated by spaces)
+
+                  hdr=$(mktemp)
+                  printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$ADMIN_USER" "$ADMIN_PASSWORD" | base64 -w0)" > "$hdr"
+                  api() { curl -sS --max-time 20 -H "@$hdr" -H 'Content-Type: application/json' "$@"; }
+                  code() { api -o /dev/null -w '%{http_code}' "$@"; }
+
+                  # the organization, created owned by the admin
+                  c=$(code "$FORGEJO_URL/api/v1/orgs/$ORG")
+                  case "$c" in
+                    200) ;;
+                    404) jq -n --arg o "$ORG" '{username: $o, visibility: "private"}' | api --fail -d @- "$FORGEJO_URL/api/v1/orgs" > /dev/null
+                         echo "organization $ORG created" ;;
+                    *) echo "unexpected status $c for the organization $ORG"; exit 1 ;;
+                  esac
+
+                  # the teams: `Owners` is made with the organization, `Members` is ours
+                  teams=$(api --fail "$FORGEJO_URL/api/v1/orgs/$ORG/teams")
+                  team_id() { jq -r --arg n "$1" '.[] | select(.name == $n) | .id' <<< "$teams"; }
+                  owners_id=$(team_id Owners)
+                  members_id=$(team_id Members)
+                  if [ -z "$members_id" ]; then
+                    members_id=$(jq -n '{name: "Members", description: "the members of the organization", permission: "write", includes_all_repositories: true, can_create_org_repo: false,
+                        units_map: {"repo.code": "write", "repo.issues": "write", "repo.pulls": "write", "repo.releases": "write", "repo.wiki": "write", "repo.projects": "write", "repo.packages": "write", "repo.actions": "write"}}' |
+                      api --fail -d @- "$FORGEJO_URL/api/v1/orgs/$ORG/teams" | jq -er .id)
+                    echo "team Members created"
+                  fi
+                  [ -n "$owners_id" ]
+
+                  # a user with no account yet (never logged in) waits: it is added by the run after its first login
+                  add() { # team id, user
+                    local c
+                    c=$(code "$FORGEJO_URL/api/v1/users/$2")
+                    case "$c" in
+                      200) ;;
+                      404) echo "$2: no account yet"; return 0 ;;
+                      *) echo "unexpected status $c for the user $2"; exit 1 ;;
+                    esac
+                    c=$(code "$FORGEJO_URL/api/v1/teams/$1/members/$2")
+                    case "$c" in
+                      200) return 0 ;;
+                      404) api --fail -X PUT "$FORGEJO_URL/api/v1/teams/$1/members/$2" > /dev/null
+                           echo "$2 added to the team $1" ;;
+                      *) echo "unexpected status $c for the member $2"; exit 1 ;;
+                    esac
+                  }
+                  for u in $OWNERS; do add "$owners_id" "$u"; done
+                  for u in $MEMBERS; do add "$members_id" "$u"; done
+
+          cronJobs:
+            forgejo-orgsync:
+              schedule: "*/5 * * * *"
+              concurrencyPolicy: Forbid
+              jobTemplate:
+                spec:
+                  backoffLimit: 0
+                  activeDeadlineSeconds: 240
+                  template:
+                    metadata:
+                      labels:
+                        app.kubernetes.io/component: forgejo-orgsync
+                    spec:
+                      restartPolicy: Never
+                      automountServiceAccountToken: false
+                      securityContext:
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                      containers:
+                        orgsync:
+                          name: orgsync
+                          image: docker.io/alpine/k8s:1.37.2 # renovate: versioning=loose
+                          command: [ bash, /scripts/orgsync.sh ]
+                          env:
+                            FORGEJO_URL: http://forgejo-http.{{ .Release.Namespace }}.svc.cluster.local:3000
+                            ORG: "{{ .Values.app.name }}"
+                            ADMIN_USER:
+                              secretKeyRef:
+                                name: forgejo-admin
+                                key: username
+                            ADMIN_PASSWORD:
+                              secretKeyRef:
+                                name: forgejo-admin
+                                key: password
+                            OWNERS: |
+                              {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
+                              {{- $u := $user | default dict }}
+                              {{- $su := get $u "su" | default "" }}
+                              {{- if and (or (has "app_forgejo" ($u.groups | default list)) (eq (toString (get $u "apps" | default "")) "all")) (or (eq (toString $su) "all") (and (kindIs "slice" $su) (has "forgejo" $su))) }}
+                              {{ $id }}
+                              {{- end }}
+                              {{- end }}
+                            MEMBERS: |
+                              {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
+                              {{- $u := $user | default dict }}
+                              {{- $su := get $u "su" | default "" }}
+                              {{- if and (or (has "app_forgejo" ($u.groups | default list)) (eq (toString (get $u "apps" | default "")) "all")) (not (or (eq (toString $su) "all") (and (kindIs "slice" $su) (has "forgejo" $su)))) }}
+                              {{ $id }}
+                              {{- end }}
+                              {{- end }}
+                          securityContext:
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            script:
+                              name: script
+                              mountPath: /scripts
+                              readOnly: true
+                      volumes:
+                        script:
+                          name: script
+                          configMap:
+                            name: forgejo-orgsync
 
 expose:
   forgejo: # no forward auth: the git clients can not follow the login redirect

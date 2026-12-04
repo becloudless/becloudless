@@ -28,11 +28,14 @@ const (
 	loginStateLifetime  = 10 * time.Minute
 	requestTimeout      = 30 * time.Second
 	maxFormBytes        = 4 << 10
-	contentSecurityRule = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+	contentSecurityRule = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
 )
 
 //go:embed templates/index.html
 var templateFiles embed.FS
+
+//go:embed static/logo.svg
+var logoSVG []byte
 
 var indexTemplate = template.Must(template.ParseFS(templateFiles, "templates/index.html"))
 
@@ -55,10 +58,11 @@ type Server struct {
 	codec         *session.Codec
 	publicURL     *url.URL
 	logger        *slog.Logger
+	now           func() time.Time
 }
 
 func NewServer(appRegistry *registry.Registry, elevator Elevator, authenticator Authenticator, codec *session.Codec, publicURL *url.URL, logger *slog.Logger) *Server {
-	return &Server{registry: appRegistry, elevator: elevator, authenticator: authenticator, codec: codec, publicURL: publicURL, logger: logger}
+	return &Server{registry: appRegistry, elevator: elevator, authenticator: authenticator, codec: codec, publicURL: publicURL, logger: logger, now: time.Now}
 }
 
 func (server *Server) Handler() http.Handler {
@@ -70,12 +74,21 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /drop/{id}", server.handleDrop)
 	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /metrics", server.handleMetrics)
+	mux.HandleFunc("GET /logo.svg", handleLogo)
 
 	crossOriginProtection := http.NewCrossOriginProtection()
 	if err := crossOriginProtection.AddTrustedOrigin(server.publicURL.Scheme + "://" + server.publicURL.Host); err != nil {
 		panic(err)
 	}
 	return securityHeaders(crossOriginProtection.Handler(mux))
+}
+
+// handleLogo serves the logo of the page, the icon of the tab, and the one homer shows: public, it carries nothing about the users.
+func handleLogo(writer http.ResponseWriter, _ *http.Request) {
+	headers := writer.Header()
+	headers.Set("Content-Type", "image/svg+xml")
+	headers.Set("Cache-Control", "public, max-age=86400")
+	_, _ = writer.Write(logoSVG)
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -167,7 +180,23 @@ func (server *Server) handleCallback(writer http.ResponseWriter, request *http.R
 type appView struct {
 	ID        string
 	Elevated  bool
+	TimeLeft  string
 	ExpiresAt string
+}
+
+// formatTimeLeft is the time before the end of a lease, rounded up to the minute (the page is rendered once, there is no live countdown:
+// the content security policy forbids scripts).
+func formatTimeLeft(left time.Duration) string {
+	minutes := int((left + time.Minute - 1) / time.Minute)
+	switch {
+	case minutes <= 0:
+		return "ending"
+	case minutes < 60:
+		return fmt.Sprintf("%d min left", minutes)
+	case minutes%60 == 0:
+		return fmt.Sprintf("%d h left", minutes/60)
+	}
+	return fmt.Sprintf("%d h %02d min left", minutes/60, minutes%60)
 }
 
 func (server *Server) handleIndex(writer http.ResponseWriter, request *http.Request) {
@@ -193,6 +222,7 @@ func (server *Server) handleIndex(writer http.ResponseWriter, request *http.Requ
 		view := appView{ID: app.ID}
 		if expiresAt, elevated := active[app.ID]; elevated {
 			view.Elevated = true
+			view.TimeLeft = formatTimeLeft(expiresAt.Sub(server.now()))
 			view.ExpiresAt = expiresAt.UTC().Format("15:04 UTC")
 		}
 		views = append(views, view)

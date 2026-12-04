@@ -546,6 +546,23 @@ resources:
               annotations:
                 helm.sh/resource-policy: keep
               value: best-effort
+            # A disk with less than this percentage of its size available (default 25) is `Schedulable=False` (DiskPressure). The auto-salvage
+            # of a volume whose replicas all failed ignores the replicas of such a disk, so a node with big volumes (about 80% used on a
+            # 2.5Ti disk) left its intact replicas out and the volumes `faulted`, and no replica is rebuilt on it either.
+            storage-minimal-available-percentage:
+              annotations:
+                helm.sh/resource-policy: keep
+              value: "10"
+            # Longhorn detects the replica directories that no replica object tracks (left by a deleted volume, or by a node or a disk that
+            # came back after its replicas were removed) and only creates an `Orphan` for each. It deletes none of them by default, so they
+            # stay on the disks for ever (3.7Ti on the 4 nodes, 1.7Ti on lmr5: 90% of its used space, which is what put it in DiskPressure).
+            # `replica-data` deletes the directory of an `Orphan` after the grace period (default 300s). A directory is an orphan only if its
+            # replica is not in the volume anymore, a replica that a volume still uses is never one; the stale (error) replicas are not
+            # orphans, they follow `staleReplicaTimeout`.
+            orphan-resource-auto-deletion:
+              annotations:
+                helm.sh/resource-policy: keep
+              value: replica-data
 
           storageClasses:
             # for the databases: 2 replicas, and small backup blocks (2Mi) so that the incremental backups of the

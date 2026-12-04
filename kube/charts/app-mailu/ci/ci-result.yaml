@@ -75,6 +75,27 @@ spec:
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
+  name: mailu-adminsync
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: lldap
+        k8s:app.kubernetes.io/instance: lldap
+        k8s:io.kubernetes.pod.namespace: lldap
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: mailu-adminsync
+---
+# Source: app-mailu/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
   name: mailu-clamav
   namespace: default
 spec:
@@ -972,6 +993,223 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
+  name: mailu-adminsync
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: mailu-post
+  - name: mailu-pre
+  - name: app-lldap
+    namespace: lldap
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      mailu-adminsync:
+        configMaps:
+          mailu-adminsync:
+            name: mailu-adminsync
+            namespace: default
+        cronJobs:
+          mailu-adminsync:
+            labels:
+              app.kubernetes.io/component: mailu-adminsync
+              app.kubernetes.io/instance: mailu-adminsync
+            name: mailu-adminsync
+            namespace: default
+      mailu-integration:
+        certManagerCertificates:
+          mailu-gateway:
+            name: mailu-gateway
+            namespace: default
+            secretName: tls-mailu-gateway
+        httpRoutes:
+          mailu:
+            name: mailu
+            namespace: default
+        listenerSets:
+          mailu:
+            name: mailu
+            namespace: default
+      mailu-post:
+        jobs:
+          mailu-accounts:
+            labels:
+              app.kubernetes.io/component: mailu-accounts
+              app.kubernetes.io/instance: mailu-post
+            name: ""
+            namespace: default
+      mailu-pre:
+        certManagerCertificates:
+          mailu:
+            name: mailu
+            namespace: default
+            secretName: tls-mailu
+        externalSecrets:
+          mailu-lldap:
+            name: mailu-lldap
+            namespace: default
+        roleBindings:
+          authelia-secrets-reader:
+            name: authelia-secrets-reader
+            namespace: default
+        roles:
+          authelia-secrets-reader:
+            name: authelia-secrets-reader
+            namespace: default
+        secretStores:
+          lldap:
+            name: lldap
+            namespace: default
+        serviceAccounts:
+          lldap-reader:
+            name: lldap-reader
+            namespace: default
+        stringSecrets:
+          mailu:
+            name: mailu
+            namespace: default
+          mailu-api:
+            name: mailu-api
+            namespace: default
+          mailu-authelia:
+            name: mailu-authelia
+            namespace: default
+          mailu-external-relay:
+            name: mailu-external-relay
+            namespace: default
+          mailu-initial-account:
+            name: mailu-initial-account
+            namespace: default
+          mailu-mariadb:
+            name: mailu-mariadb
+            namespace: default
+          mailu-roundcube:
+            name: mailu-roundcube
+            namespace: default
+    resources:
+      configMaps:
+        mailu-adminsync:
+          data:
+            adminsync.sh: |-
+              #!/usr/bin/env bash
+              set -euo pipefail
+              # See the comment of `mailu-adminsync` in the values of the chart app-mailu.
+              # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD ADMIN_GROUP MEMBER_GROUP API_URL API_TOKEN DOMAIN PROTECTED (separated by spaces)
+
+              # an error of lldap, or a missing group, stops here: nothing is changed
+              token=$(jq -n '{username: env.LLDAP_USERNAME, password: env.LLDAP_PASSWORD}' |
+                curl -sS --fail --max-time 20 -H 'Content-Type: application/json' -d @- "$LLDAP_URL/auth/simple/login" | jq -er .token)
+              groups=$(jq -n '{query: "query { groups { displayName users { id } } }"}' |
+                curl -sS --fail --max-time 20 -H 'Content-Type: application/json' -H "Authorization: Bearer $token" -d @- "$LLDAP_URL/api/graphql")
+              for g in "$ADMIN_GROUP" "$MEMBER_GROUP"; do
+                jq -e --arg g "$g" '.data.groups | map(.displayName) | index($g) != null' <<< "$groups" > /dev/null
+              done
+              admins=$(jq -r --arg g "$ADMIN_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups")
+              members=$(jq -r --arg g "$MEMBER_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups")
+
+              api() { curl -sS --max-time 20 -H "Authorization: Bearer $API_TOKEN" "$@"; }
+              user=$(mktemp)
+              protected=" $PROTECTED "
+              for u in $members; do
+                [[ "$protected" == *" $u "* ]] && continue
+                email="$u@$DOMAIN"
+                code=$(api -o "$user" -w '%{http_code}' "$API_URL/user/$email")
+                case "$code" in
+                  200) ;;
+                  400|404) echo "$email: no account ($code)"; continue ;;
+                  *) echo "unexpected status $code for $email"; exit 1 ;;
+                esac
+                if grep -qxF "$u" <<< "$admins"; then want=true; else want=false; fi
+                [ "$(jq -r '.global_admin' "$user")" = "$want" ] && continue
+                api --fail -X PATCH -H 'Content-Type: application/json' -d "{\"global_admin\":$want}" "$API_URL/user/$email" > /dev/null
+                echo "$email: global_admin=$want"
+              done
+      cronJobs:
+        mailu-adminsync:
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 55
+              backoffLimit: 0
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/component: mailu-adminsync
+                spec:
+                  automountServiceAccountToken: false
+                  containers:
+                    adminsync:
+                      command:
+                      - bash
+                      - /scripts/adminsync.sh
+                      env:
+                        ADMIN_GROUP: adm_mailu
+                        API_TOKEN:
+                          secretKeyRef:
+                            key: api-token
+                            name: mailu-api
+                        API_URL: http://mailu-admin:8080/api/v1
+                        DOMAIN: test.com
+                        LLDAP_PASSWORD:
+                          secretKeyRef:
+                            key: password
+                            name: ref:mailu-lldap
+                        LLDAP_URL: http://lldap.lldap.svc.cluster.local:17170
+                        LLDAP_USERNAME: mailu
+                        MEMBER_GROUP: app_mailu
+                        PROTECTED: admin authelia
+                      image: docker.io/alpine/k8s:1.37.2
+                      name: adminsync
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        script:
+                          mountPath: /scripts
+                          name: script
+                          readOnly: true
+                  restartPolicy: Never
+                  securityContext:
+                    runAsGroup: 65534
+                    runAsUser: 65534
+                  volumes:
+                    script:
+                      configMap:
+                        name: mailu-adminsync
+                      name: script
+          schedule: '* * * * *'
+---
+# Source: app-mailu/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
   name: mailu-integration
   namespace: default
 spec:
@@ -1012,6 +1250,18 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      mailu-adminsync:
+        configMaps:
+          mailu-adminsync:
+            name: mailu-adminsync
+            namespace: default
+        cronJobs:
+          mailu-adminsync:
+            labels:
+              app.kubernetes.io/component: mailu-adminsync
+              app.kubernetes.io/instance: mailu-adminsync
+            name: mailu-adminsync
+            namespace: default
       mailu-integration:
         certManagerCertificates:
           mailu-gateway:
@@ -1040,6 +1290,10 @@ spec:
             name: mailu
             namespace: default
             secretName: tls-mailu
+        externalSecrets:
+          mailu-lldap:
+            name: mailu-lldap
+            namespace: default
         roleBindings:
           authelia-secrets-reader:
             name: authelia-secrets-reader
@@ -1047,6 +1301,14 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+        secretStores:
+          lldap:
+            name: lldap
+            namespace: default
+        serviceAccounts:
+          lldap-reader:
+            name: lldap-reader
             namespace: default
         stringSecrets:
           mailu:
@@ -1117,6 +1379,13 @@ spec:
                       path: /api/authz/ext-authz/
                     protocol: HTTP
                   type: ExternalAuth
+                mailu-email:
+                  requestHeaderModifier:
+                    set:
+                      remote-email:
+                        name: Remote-Email
+                        value: '%REQ(remote-user)%@test.com'
+                  type: RequestHeaderModifier
             webdav:
               backendRefs:
                 front:
@@ -1187,6 +1456,18 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      mailu-adminsync:
+        configMaps:
+          mailu-adminsync:
+            name: mailu-adminsync
+            namespace: default
+        cronJobs:
+          mailu-adminsync:
+            labels:
+              app.kubernetes.io/component: mailu-adminsync
+              app.kubernetes.io/instance: mailu-adminsync
+            name: mailu-adminsync
+            namespace: default
       mailu-integration:
         certManagerCertificates:
           mailu-gateway:
@@ -1215,6 +1496,10 @@ spec:
             name: mailu
             namespace: default
             secretName: tls-mailu
+        externalSecrets:
+          mailu-lldap:
+            name: mailu-lldap
+            namespace: default
         roleBindings:
           authelia-secrets-reader:
             name: authelia-secrets-reader
@@ -1222,6 +1507,14 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+        secretStores:
+          lldap:
+            name: lldap
+            namespace: default
+        serviceAccounts:
+          lldap-reader:
+            name: lldap-reader
             namespace: default
         stringSecrets:
           mailu:
@@ -1250,7 +1543,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-d5f8cb61b2
+          fullNameOverride: mailu-accounts-c54e85005a
           template:
             spec:
               containers:
@@ -1261,6 +1554,10 @@ spec:
                     auth="Authorization: Bearer $API_TOKEN"
                     # the domain is created by the admin of mailu at its start (`initialAccount`)
                     until curl -fsS -H "$auth" "$api/domain/$DOMAIN" > /dev/null; do sleep 5; done
+                    # the DKIM key of the domain, only when it has none (the call generates a new key each time it is made, the old one is lost)
+                    if ! curl -fsS -H "$auth" "$api/domain/$DOMAIN" | grep -Eq '"dns_dkim": *"[^"]'; then
+                      curl -fsS -X POST -H "$auth" "$api/domain/$DOMAIN/dkim"
+                    fi
                     code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$AUTHELIA_EMAIL")
                     case "$code" in
                       200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
@@ -1269,12 +1566,9 @@ spec:
                              -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
                       *) echo "unexpected status $code"; exit 1 ;;
                     esac
-                    printf '%s\n' "$ACCOUNTS" | while read -r id email name; do
+                    printf '%s\n' "$ACCOUNTS" | while read -r id name; do
                       case "$id" in ''|'#'*) continue ;; esac
-                      case "$email" in
-                        *"@$DOMAIN") ;;
-                        *) echo "skip $id: its email '$email' is not in $DOMAIN"; continue ;;
-                      esac
+                      email="$id@$DOMAIN"
                       name=$(printf '%s' "$name" | tr -d '"\\')
                       code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
                       case "$code" in
@@ -1290,9 +1584,9 @@ spec:
                   - -ec
                   env:
                     ACCOUNTS: |-
-                      # <id> <email> <display name>, the users of lldap member of `app_mailu`
-                      external external@example.org External
-                      n0rad n0rad@test.com n0rad
+                      # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
+                      external External
+                      n0rad n0rad
                     API_TOKEN:
                       secretKeyRef:
                         key: api-token
@@ -1334,6 +1628,8 @@ spec:
   dependsOn:
   - name: app-cert-manager
     namespace: cert-manager
+  - name: app-external-secrets
+    namespace: external-secrets
   - name: app-secret-generator
     namespace: secret-generator
   driftDetection:
@@ -1357,6 +1653,18 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      mailu-adminsync:
+        configMaps:
+          mailu-adminsync:
+            name: mailu-adminsync
+            namespace: default
+        cronJobs:
+          mailu-adminsync:
+            labels:
+              app.kubernetes.io/component: mailu-adminsync
+              app.kubernetes.io/instance: mailu-adminsync
+            name: mailu-adminsync
+            namespace: default
       mailu-integration:
         certManagerCertificates:
           mailu-gateway:
@@ -1385,6 +1693,10 @@ spec:
             name: mailu
             namespace: default
             secretName: tls-mailu
+        externalSecrets:
+          mailu-lldap:
+            name: mailu-lldap
+            namespace: default
         roleBindings:
           authelia-secrets-reader:
             name: authelia-secrets-reader
@@ -1392,6 +1704,14 @@ spec:
         roles:
           authelia-secrets-reader:
             name: authelia-secrets-reader
+            namespace: default
+        secretStores:
+          lldap:
+            name: lldap
+            namespace: default
+        serviceAccounts:
+          lldap-reader:
+            name: lldap-reader
             namespace: default
         stringSecrets:
           mailu:
@@ -1425,6 +1745,16 @@ spec:
             kind: ClusterIssuer
             name: letsencrypt-prod
           secretName: tls-mailu
+      externalSecrets:
+        mailu-lldap:
+          data:
+            password:
+              remoteRef:
+                key: lldap-mailu
+                property: password
+              secretKey: password
+          refreshInterval: 1h
+          secretStoreRef: ref:lldap
       roleBindings:
         authelia-secrets-reader:
           roleRef: ref:authelia-secrets-reader
@@ -1445,6 +1775,22 @@ spec:
               - secrets
               verbs:
               - get
+      secretStores:
+        lldap:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:lldap-reader
+              remoteNamespace: lldap
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+      serviceAccounts:
+        lldap-reader:
+          automountServiceAccountToken: false
       stringSecrets:
         mailu:
           fields:

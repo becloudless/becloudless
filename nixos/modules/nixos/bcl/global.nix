@@ -19,9 +19,10 @@ in {
           publicKey = lib.mkOption { type = lib.types.str; description = "Git repo public key"; };
           repository = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
-            default = null;
+            default = "git@forgejo.${cfg.domain}:${cfg.name}/infra.git";
             description = ''
-              Upstream infra git repository (e.g. "git@forgejo.example.com:example/infra.git").
+              Upstream infra git repository, the repository `infra` of the organization `bcl.global.name` on the forgejo
+              of the domain by default (e.g. "git@forgejo.example.com:example/infra.git"), the one the machines upgrade from.
               Used as the default for bcl.system.repository, written to
               /etc/bcl/config.yaml so the bcl CLI (e.g. "bcl nixos upgrade") knows
               where to pull the infra flake from without it being passed on the

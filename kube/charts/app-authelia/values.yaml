@@ -287,6 +287,7 @@ resources:
                 minimum_version: TLS1.2
 
           authentication_backend:
+            refresh_interval: always # the groups are read from lldap at every request: an elevation (`adm_<id>` of app-su) and its end apply at once
             file:
               enabled: false
             ldap:
@@ -311,10 +312,12 @@ resources:
                     name: 'immichquota'
                     multi_valued: false
                     value_type: 'integer'
-                  immichrole:
-                    name: 'immichrole'
-                    multi_valued: false
-                    value_type: 'string'
+
+          # the attributes computed at the login, used as claims (`claims_policies` below)
+          definitions:
+            user_attributes:
+              immich_role: # `adm_immich` (app-su) is the administrator of immich, the others are users
+                expression: '"adm_immich" in groups ? "admin" : "user"'
 
           session:
             expiration: 16 hours # sessions expires every day
@@ -353,10 +356,18 @@ resources:
                 subject:
                   - [ 'group:app_lldap' ]
                 policy: two_factor
+              # longhorn: read only (the API reads with GET, every change is a POST/PUT/DELETE) for `app_longhorn`, everything for
+              # `adm_longhorn` (app-su). Anything else is denied. The admin rule comes first (the first match wins).
+              - domain:
+                  - longhorn.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:adm_longhorn' ]
+                policy: two_factor
               - domain:
                   - longhorn.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_longhorn' ]
+                methods: [ GET, HEAD, OPTIONS ]
                 policy: two_factor
               - domain:
                   - grafana.{{ .Values.app.domain }}
@@ -460,7 +471,7 @@ resources:
                     immich_quota:
                       attribute: 'immichquota'
                     immich_role:
-                      attribute: 'immichrole'
+                      attribute: 'immich_role' # `definitions.user_attributes`
               scopes:
                 immich_scope:
                   claims:
@@ -523,10 +534,10 @@ expose:
 # admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:
 #   docker run --rm authelia/authelia:latest authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986
 oidcClients:
-  # forgejo admin auth add-oauth --provider=openidConnect --name=authelia --key=<client id> --secret=<client secret> --auto-discover-url=https://authelia.<domain>/.well-known/openid-configuration --scopes='openid email profile'
-  forgejo:
+  # forgejo admin auth add-oauth --provider=openidConnect --name=authelia --key=<client id> --secret=<client secret> --auto-discover-url=https://authelia.<domain>/.well-known/openid-configuration --scopes='openid email profile groups' --group-claim-name=groups --admin-group=adm_forgejo
+  forgejo: # the administrators are the users of `adm_forgejo` (app-su), set at every login
     name: Forgejo
-    scopes: [openid, email, profile]
+    scopes: [openid, email, profile, groups]
     redirectUris:
       - https://forgejo.{{ .Values.app.domain }}/user/oauth2/authelia/callback
 

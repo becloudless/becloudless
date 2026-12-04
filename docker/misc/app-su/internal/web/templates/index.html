@@ -4,26 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>su</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
 <style>
 body { font-family: system-ui, sans-serif; max-width: 36rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
-h1 { font-size: 1.4rem; }
+h1 { display: flex; align-items: center; gap: .6rem; font-size: 1.4rem; }
+h1 img { width: 2.2rem; height: 2.2rem; }
 ul { list-style: none; padding: 0; }
 li { display: flex; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid #ddd; }
 .name { flex: 1; font-weight: 600; }
 .state { color: #a40; font-size: .9rem; }
 form { margin: 0; }
 button { padding: .35rem .8rem; cursor: pointer; }
-.note { color: #666; font-size: .85rem; margin-top: 1.5rem; }
+.note { background: #fff4d6; border-left: 5px solid #e08a00; border-radius: 4px; color: #3a2a00; font-size: 1rem; margin: 1.2rem 0; padding: .8rem 1rem; }
+.note strong { display: block; margin-bottom: .3rem; }
+.note ol { margin: .3rem 0 0; padding-left: 1.3rem; }
+.note li { display: list-item; border: 0; padding: .15rem 0; }
 </style>
 </head>
 <body>
-<h1>Admin access for {{.UserID}}</h1>
+<h1><img src="/logo.svg" alt="">Admin access for {{.UserID}}</h1>
 {{if .Apps}}
+<div class="note">
+<strong>Log in again on the app, and log out when you are done</strong>
+<ol>
+<li>An app reads your rights only when you log in to it: after elevating, log in again on the app (log out of it first if you are already logged in).</li>
+<li>The admin rights stay in the session of the app after the time left is over: log out of the app when you are done.</li>
+</ol>
+</div>
 <ul>
 {{range $app := .Apps}}
   <li>
     <span class="name">{{$app.ID}}</span>
-    {{if $app.Elevated}}<span class="state">admin until {{$app.ExpiresAt}}</span>{{end}}
+    {{if $app.Elevated}}<span class="state" title="until {{$app.ExpiresAt}}">admin, {{$app.TimeLeft}}</span>{{end}}
     <form method="post" action="/elevate/{{$app.ID}}">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
       <button type="submit">{{if $app.Elevated}}Extend{{else}}Elevate{{end}} ({{$.Duration}})</button>
@@ -37,7 +49,6 @@ button { padding: .35rem .8rem; cursor: pointer; }
   </li>
 {{end}}
 </ul>
-<p class="note">The app reads the new rights when you log in to it: elevating sends you there. If you are still not admin, log out of the app and log in again.</p>
 {{else}}
 <p>No app can be elevated by this account.</p>
 {{end}}
