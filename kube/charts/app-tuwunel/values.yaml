@@ -311,6 +311,9 @@ resources:
                         TUWUNEL_ALLOW_FEDERATION: '{{ if .Values.federation }}true{{ else }}false{{ end }}'
                         TUWUNEL_FEDERATION__ALLOWED_REMOTE_SERVER_NAMES_EXPERIMENTAL: '[{{ range $i, $name := (values (.Values.federation | default dict) | sortAlpha) }}{{ if $i }}, {{ end }}"^{{ $name | replace "." "[.]" }}$"{{ end }}]'
                         TUWUNEL_FEDERATION__KEYS__TRUSTED_SERVERS: "[]"
+                        # the servers of `federation` can list the public rooms of this one (its room directory) only with `federationListPublicRooms`
+                        # (they join a public room by its alias without it)
+                        TUWUNEL_DIRECTORY__ROOMS__ALLOW_OVER_FEDERATION: '{{ if and .Values.federation .Values.federationListPublicRooms }}true{{ else }}false{{ end }}'
                         # the servers find this one on the port of the Gateway (and not 8448)
                         TUWUNEL_WELL_KNOWN__SERVER: matrix.{{ .Values.app.domain }}:443
                         # the default minimum (3 hours) outlives the addresses cilium allows for `toFQDNs`: the cached address is then blocked
@@ -601,3 +604,7 @@ oidc:
 # The servers this one federates with, by id: `<id>: <server name>` (the host, `matrix.<domain>` of the other cluster), see the top of the file.
 # None disables the federation.
 federation: {}
+
+# Lets the servers of `federation` list (browse) the public rooms of this server, its room directory: false by default. Without it they can still
+# join a public room by its alias, they just cannot list the rooms.
+federationListPublicRooms: false
