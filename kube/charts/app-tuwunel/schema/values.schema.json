@@ -36,6 +36,14 @@
       "default": false,
       "description": "Lets the servers of `federation` list (browse) the public rooms of this server, its room directory. Without it they can still join a public room by its alias, they just cannot list the rooms.",
       "type": "boolean"
+    },
+    "pushGateways": {
+      "default": ["ntfy.{{ .Values.app.domain }}"],
+      "description": "The push gateways of the clients, the host names (templated) tuwunel may send the push notifications to (port 443). The app `ntfy` of the cluster by default; an empty list: no push notification. `matrix.org` is the gateway of the Element X apps with Firebase or APNs, `matrix.gateway.unifiedpush.org` the one with UnifiedPush.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     }
   },
   "type": "object"

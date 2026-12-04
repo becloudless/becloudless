@@ -179,6 +179,95 @@ rules:
 ---
 # Source: app-kube/templates/loader.yaml
 apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: read-all
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - componentstatuses
+  - configmaps
+  - endpoints
+  - events
+  - limitranges
+  - namespaces
+  - namespaces/status
+  - nodes
+  - nodes/status
+  - persistentvolumeclaims
+  - persistentvolumeclaims/status
+  - persistentvolumes
+  - persistentvolumes/status
+  - pods
+  - pods/log
+  - pods/status
+  - podtemplates
+  - replicationcontrollers
+  - replicationcontrollers/status
+  - resourcequotas
+  - resourcequotas/status
+  - serviceaccounts
+  - services
+  - services/status
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - acme.cert-manager.io
+  - admissionregistration.k8s.io
+  - apiextensions.k8s.io
+  - apiregistration.k8s.io
+  - apps
+  - autoscaling
+  - batch
+  - cert-manager.io
+  - certificates.k8s.io
+  - cilium.io
+  - coordination.k8s.io
+  - discovery.k8s.io
+  - events.k8s.io
+  - external-secrets.io
+  - flowcontrol.apiserver.k8s.io
+  - gateway.networking.k8s.io
+  - gateway.networking.x-k8s.io
+  - generators.external-secrets.io
+  - groupsnapshot.storage.k8s.io
+  - helm.toolkit.fluxcd.io
+  - hub.traefik.io
+  - image.toolkit.fluxcd.io
+  - kustomize.toolkit.fluxcd.io
+  - kyverno.io
+  - longhorn.io
+  - metrics.k8s.io
+  - monitoring.coreos.com
+  - networking.k8s.io
+  - node.k8s.io
+  - notification.toolkit.fluxcd.io
+  - policies.kyverno.io
+  - policy
+  - postgresql.cnpg.io
+  - rbac.authorization.k8s.io
+  - reports.kyverno.io
+  - resource.k8s.io
+  - scheduling.k8s.io
+  - secretgenerator.mittwald.de
+  - snapshot.storage.k8s.io
+  - source.extensions.fluxcd.io
+  - source.toolkit.fluxcd.io
+  - storage.k8s.io
+  - traefik.io
+  - wgpolicyk8s.io
+  resources:
+  - '*'
+  verbs:
+  - get
+  - list
+  - watch
+---
+# Source: app-kube/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   labels:
@@ -220,6 +309,20 @@ subjects:
 - apiGroup: rbac.authorization.k8s.io
   kind: Group
   name: oidc:adm_kube
+---
+# Source: app-kube/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-read-all
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: read-all
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: Group
+  name: oidc:app_kube
 ---
 # Source: app-kube/templates/loader.yaml
 apiVersion: rbac.authorization.k8s.io/v1

@@ -12,6 +12,7 @@ h1 img { width: 2.2rem; height: 2.2rem; }
 ul { list-style: none; padding: 0; }
 li { display: flex; align-items: center; gap: .75rem; padding: .6rem 0; border-bottom: 1px solid #ddd; }
 .name { flex: 1; font-weight: 600; }
+.hint { display: block; font-weight: 400; font-size: .85rem; color: #555; margin-top: .15rem; }
 .state { color: #a40; font-size: .9rem; }
 form { margin: 0; }
 button { padding: .35rem .8rem; cursor: pointer; }
@@ -34,7 +35,7 @@ button { padding: .35rem .8rem; cursor: pointer; }
 <ul>
 {{range $app := .Apps}}
   <li>
-    <span class="name">{{$app.ID}}</span>
+    <span class="name">{{$app.ID}}{{if $app.Hint}}<span class="hint">{{$app.Hint}}</span>{{end}}</span>
     {{if $app.Elevated}}<span class="state" title="until {{$app.ExpiresAt}}">admin, {{$app.TimeLeft}}</span>{{end}}
     <form method="post" action="/elevate/{{$app.ID}}">
       <input type="hidden" name="csrf" value="{{$.CSRFToken}}">

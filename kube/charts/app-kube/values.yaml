@@ -62,6 +62,89 @@ resources:
           resources: [ events ]
           verbs: [ create ]
 
+    # Read access to every resource of the cluster but the Secrets (the ClusterRole `view` has no cluster scoped resources, no custom resources). The
+    # RBAC rules cannot exclude a resource: the core group lists its resources (without `secrets`, nor `pods/exec`, `pods/attach`, `pods/portforward`
+    # and `nodes/proxy`, which a `get` would open), the other groups are listed with all their resources, none of them has a resource named `secrets`.
+    # The group of a new CRD has to be added here to be readable.
+    read-all:
+      rules:
+        core:
+          apiGroups: [ "" ]
+          resources:
+            - componentstatuses
+            - configmaps
+            - endpoints
+            - events
+            - limitranges
+            - namespaces
+            - namespaces/status
+            - nodes
+            - nodes/status
+            - persistentvolumeclaims
+            - persistentvolumeclaims/status
+            - persistentvolumes
+            - persistentvolumes/status
+            - pods
+            - pods/log
+            - pods/status
+            - podtemplates
+            - replicationcontrollers
+            - replicationcontrollers/status
+            - resourcequotas
+            - resourcequotas/status
+            - serviceaccounts
+            - services
+            - services/status
+          verbs: [ get, list, watch ]
+        groups:
+          apiGroups:
+            - acme.cert-manager.io
+            - admissionregistration.k8s.io
+            - apiextensions.k8s.io
+            - apiregistration.k8s.io
+            - apps
+            - autoscaling
+            - batch
+            - cert-manager.io
+            - certificates.k8s.io
+            - cilium.io
+            - coordination.k8s.io
+            - discovery.k8s.io
+            - events.k8s.io
+            - external-secrets.io
+            - flowcontrol.apiserver.k8s.io
+            - gateway.networking.k8s.io
+            - gateway.networking.x-k8s.io
+            - generators.external-secrets.io
+            - groupsnapshot.storage.k8s.io
+            - helm.toolkit.fluxcd.io
+            - hub.traefik.io
+            - image.toolkit.fluxcd.io
+            - kustomize.toolkit.fluxcd.io
+            - kyverno.io
+            - longhorn.io
+            - metrics.k8s.io
+            - monitoring.coreos.com
+            - networking.k8s.io
+            - node.k8s.io
+            - notification.toolkit.fluxcd.io
+            - policies.kyverno.io
+            - policy
+            - postgresql.cnpg.io
+            - rbac.authorization.k8s.io
+            - reports.kyverno.io
+            - resource.k8s.io
+            - scheduling.k8s.io
+            - secretgenerator.mittwald.de
+            - snapshot.storage.k8s.io
+            - source.extensions.fluxcd.io
+            - source.toolkit.fluxcd.io
+            - storage.k8s.io
+            - traefik.io
+            - wgpolicyk8s.io
+          resources: [ "*" ]
+          verbs: [ get, list, watch ]
+
   clusterRoleBindings:
     node-repair:
       roleRef:
@@ -75,7 +158,7 @@ resources:
           namespace: "{{ .Release.Namespace }}"
 
     # the users of authelia (OIDC authentication of the apiserver, `bcl.role.kube.oidc` of the nixos module), the groups of the id token are
-    # prefixed by `oidc:`. `kube` is an app of app-su: `app_kube` reads the cluster (the ClusterRole `view`, no secrets), `adm_kube` is
+    # prefixed by `oidc:`. `kube` is an app of app-su: `app_kube` reads the cluster (the ClusterRoles `view` and `read-all`, no secrets), `adm_kube` is
     # cluster-admin on demand (1h, `kubectl oidc-login clean` then a new login to get the group in the token)
     oidc-admin:
       roleRef:
@@ -93,6 +176,17 @@ resources:
         apiGroup: rbac.authorization.k8s.io
         kind: ClusterRole
         name: view
+      subjects:
+        app-kube:
+          apiGroup: rbac.authorization.k8s.io
+          kind: Group
+          name: "oidc:app_kube"
+
+    oidc-read-all:
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: read-all
       subjects:
         app-kube:
           apiGroup: rbac.authorization.k8s.io

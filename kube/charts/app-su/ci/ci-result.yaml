@@ -144,7 +144,15 @@ spec:
       configMaps:
         su-registry:
           data:
-            registry.json: '[{"id":"jellyfin","url":"https://jellyfin.test.com/"},{"id":"kube","url":""},{"id":"paperless","logoutUrl":"https://paperless.test.com/accounts/logout/","url":"https://paperless.test.com/"}]'
+            registry.json: '[{"hint":"Log out of Forgejo, then log in again with SSO.","id":"forgejo","url":"https://forgejo.test.com/"},{"hint":"Log
+              in again on Grafana (you are logged out).","id":"grafana","logoutUrl":"https://grafana.test.com/logout","url":"https://grafana.test.com/"},{"hint":"Log
+              out of Immich, then log in again with SSO.","id":"immich","url":"https://immich.test.com/"},{"hint":"Log
+              out of Jellyfin, then log in again with SSO.","id":"jellyfin","url":"https://jellyfin.test.com/"},{"hint":"Run
+              `bcl kube login --clean` (or `kubectl oidc-login clean`), then use kubectl
+              again.","id":"kube","url":""},{"hint":"Nothing to do: reload the page.","id":"longhorn","url":"https://longhorn.test.com/"},{"hint":"Nothing
+              to do: the admin rights are synced within a minute, reload the page.","id":"mailu","url":"https://mailu.test.com/"},{"hint":"Log
+              out of Paperless, then log in again with SSO.","id":"paperless","url":"https://paperless.test.com/"},{"hint":"Nothing
+              to do: the admin rights are synced in the admin room within a minute.","id":"tuwunel","url":""}]'
       deployments:
         su:
           replicas: 1

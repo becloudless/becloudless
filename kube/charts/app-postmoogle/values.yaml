@@ -186,9 +186,9 @@ resources:
                   containers:
                     postmoogle:
                       name: postmoogle
-                      # The `latest` image is the one of the main branch: the release v0.9.31 has no access token login (`POSTMOOGLE_TOKEN`), which the
-                      # bot needs, the login with a password being disabled.
-                      image: ghcr.io/etkecc/postmoogle:latest@sha256:288743f866ad69e123123a9fb02cf3acd22d0adf31b8bee4efa005176a198eea
+                      # The image is built here (docker/misc/postmoogle) from the main branch of the bot: the release v0.9.31 has no access token login
+                      # (`POSTMOOGLE_TOKEN`), which the bot needs, the login with a password being disabled, and the bot refuses the SRS senders of mailu.
+                      image: ghcr.io/becloudless/postmoogle:1.261204.1454
                       workingDir: /work
                       # The variables are sorted by name when the pod is rendered, and `$(NAME)` only gets the variables defined before it:
                       # `A_DATABASE_PASSWORD` is named before `POSTMOOGLE_DB_DSN`.

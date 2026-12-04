@@ -4,7 +4,7 @@
 #
 # The apps do not give any admin right by default: the users of the group `app_<app>` log in to an app as simple users. A user allowed
 # to elevate (member of `su_<app>`, or `su_all`, in `lldapUsers`; and of `app_<app>`) opens `https://su.<domain>/` (logged in with
-# authelia, `oidcClients.su`) and elevates to the apps of the list (the apps with `su` in the registry of app-bcl, `app.suApps`): the
+# authelia, `oidcClients.su`) and elevates to the apps of the list (`suApps` below): the
 # user gets the group `adm_<app>` in lldap for one hour (`suleases` of the user, app-su removes the group when the lease ends), and goes
 # back to the app (the logout of the app when it has one: `su.logoutPath`), whose next login through authelia has the group in its
 # claims. The app maps `adm_<app>` to its administrators. The duration is fixed, the apps do not choose it. The user is the one of
@@ -13,6 +13,38 @@
 # with external-secrets). One replica: the reconciler (every 30s) removes the groups of the expired leases.
 #
 # The image is built from `docker/misc/app-su` (workflow `docker`).
+
+# The apps that can be elevated, keyed by the id of the app: the groups `app_<id>` (the login of the app), `su_<id>` (may elevate) and
+# `adm_<id>` (is admin now) are the ones of the id, and the OIDC claims of the app map `adm_<id>` to its administrators. The same ids
+# are in `suApps` of app-lldap (which creates the groups) and of app-authelia (the groups of the client of app-su): keep them in sync.
+# A cluster removes an app it does not install with `suApps: {immich: null}` (in the three charts).
+#   - `url`: the address of the app, where the user is sent after the elevation (https://<id>.<domain>/ by default, `""` for an app
+#     without web UI: the browser stays on app-su).
+#   - `logoutPath`: the path of the logout of the app, joined to its url: the user goes there after the elevation, so that the next
+#     login of the app reads the new groups.
+#   - `hint`: what the user must do to make the elevation effective, shown next to the app.
+suApps:
+  kube: # `app_kube` reads the cluster, `adm_kube` is cluster-admin (the Kubernetes API has no web UI)
+    url: ""
+    hint: "Run `bcl kube login --clean` (or `kubectl oidc-login clean`), then use kubectl again."
+  longhorn: # read only UI for `app_longhorn`, writes for `adm_longhorn` (the access rules of authelia)
+    hint: "Nothing to do: reload the page."
+  grafana: # the app `prometheus`, its own login
+    logoutPath: /logout
+    hint: "Log in again on Grafana (you are logged out)."
+  forgejo: # `adm_forgejo` is the administrator group of the login source
+    hint: "Log out of Forgejo, then log in again with SSO."
+  jellyfin:
+    hint: "Log out of Jellyfin, then log in again with SSO."
+  paperless:
+    hint: "Log out of Paperless, then log in again with SSO."
+  tuwunel: # `adm_tuwunel` are the admins of the server (the CronJob `tuwunel-adminsync` adds and removes them in the admin room); no web UI at `tuwunel.<domain>` (the server is `matrix.<domain>`, the client is Element)
+    url: ""
+    hint: "Nothing to do: the admin rights are synced in the admin room within a minute."
+  mailu: # `adm_mailu` are the administrators of the web UI (the CronJob `mailu-adminsync` sets `global_admin` of their accounts)
+    hint: "Nothing to do: the admin rights are synced within a minute, reload the page."
+  immich: # `adm_immich` gives the claim `immich_role: admin`
+    hint: "Log out of Immich, then log in again with SSO."
 
 resources:
 
@@ -94,12 +126,18 @@ resources:
       values:
         resources:
           configMaps:
-            su-registry: # the apps that can be elevated: `app.suApps`
+            su-registry: # the apps that can be elevated: `suApps`
               data:
                 registry.json: |
                   {{- $apps := list }}
-                  {{- range $id, $app := (.Values.app.suApps | default dict) }}
-                  {{- $apps = append $apps (merge (dict "id" $id) $app) }}
+                  {{- range $id := keys .Values.suApps | sortAlpha }}
+                  {{- $su := get $.Values.suApps $id | default dict }}
+                  {{- $url := printf "https://%s.%s/" $id $.Values.app.domain }}
+                  {{- if hasKey $su "url" }}{{ $url = $su.url }}{{ end }}
+                  {{- $entry := dict "id" $id "url" $url }}
+                  {{- if and $su.logoutPath $url }}{{ $_ := set $entry "logoutUrl" (printf "%s/%s" (trimSuffix "/" $url) (trimPrefix "/" $su.logoutPath)) }}{{ end }}
+                  {{- if $su.hint }}{{ $_ := set $entry "hint" $su.hint }}{{ end }}
+                  {{- $apps = append $apps $entry }}
                   {{- end }}
                   {{ toJson $apps }}
 

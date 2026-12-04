@@ -1,0 +1,38 @@
+http:
+  port: 8080
+  metrics-enabled: true
+matrix:
+  homeserver-url: http://tuwunel.tuwunel.svc.cluster.local:8008
+templating:
+  computed-values:
+    - values:
+        color: white
+    - values:
+        color: orange
+      when-matching-labels:
+        severity: warning
+    - values:
+        color: red
+      when-matching-labels:
+        severity: critical
+    - values:
+        color: limegreen
+      when-matching-status: resolved
+  firing-template: |-
+    <p>
+      <strong><font color="{{ .ComputedValues.color }}">{{ .Alert.Status | ToUpper }}</font></strong>
+      {{ .Alert.Labels.alertname }}
+      {{ if .Alert.Labels.severity }}({{ .Alert.Labels.severity }}){{ end }}
+      {{ if .Alert.Labels.namespace }}in {{ .Alert.Labels.namespace }}{{ end }}
+      <br/>
+      {{ if .Alert.Annotations.description }}{{ .Alert.Annotations.description }}{{ else if .Alert.Annotations.summary }}{{ .Alert.Annotations.summary }}{{ end }}
+      <br/>
+      {{ if .Alert.Annotations.runbook_url }}<a href="{{ .Alert.Annotations.runbook_url }}">Runbook</a> | {{ end }}
+      <a href="{{ .SilenceURL }}">Silence</a> | <a href="{{ .GeneratorURL }}">Source</a>
+    </p>
+  resolved-template: |-
+    <p>
+      <strong><font color="{{ .ComputedValues.color }}">{{ .Alert.Status | ToUpper }}</font></strong>
+      {{ .Alert.Labels.alertname }}
+      {{ if .Alert.Labels.namespace }}in {{ .Alert.Labels.namespace }}{{ end }}
+    </p>

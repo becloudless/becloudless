@@ -71,7 +71,7 @@ type testEnvironment struct {
 func newTestEnvironment(t *testing.T) testEnvironment {
 	t.Helper()
 	appRegistry, err := registry.Parse([]byte(`[
-		{"id": "paperless", "url": "https://paperless.example.com/", "logoutUrl": "https://paperless.example.com/logout"},
+		{"id": "paperless", "url": "https://paperless.example.com/", "logoutUrl": "https://paperless.example.com/logout", "hint": "Log out and log in again."},
 		{"id": "forgejo", "url": "https://forgejo.example.com/"}
 	]`))
 	if err != nil {
@@ -221,6 +221,9 @@ func TestIndexListsOnlyElevatableApps(t *testing.T) {
 	}
 	if strings.Contains(body, "forgejo") {
 		t.Fatalf("forgejo is not elevatable by this user: %s", body)
+	}
+	if !strings.Contains(body, `<span class="hint">Log out and log in again.</span>`) {
+		t.Fatalf("the hint of paperless is missing: %s", body)
 	}
 	if !strings.Contains(response.Header().Get("Content-Security-Policy"), "default-src 'none'") || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("headers %v", response.Header())

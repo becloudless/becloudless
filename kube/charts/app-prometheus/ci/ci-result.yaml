@@ -121,6 +121,25 @@ metadata:
   name: alertmanager
   namespace: default
 spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: alertmanager-matrix
+        k8s:app.kubernetes.io/instance: alertmanager-matrix
+        k8s:io.kubernetes.pod.namespace: alertmanager-matrix
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: ntfy
+        k8s:app.kubernetes.io/instance: ntfy
+        k8s:io.kubernetes.pod.namespace: ntfy
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: alertmanager
@@ -345,6 +364,8 @@ spec:
         externalUrl: https://alertmanager.test.com
         podAntiAffinity: hard
         replicas: 1
+        secrets:
+        - alertmanager-ntfy
         storage:
           volumeClaimTemplate:
             spec:
@@ -368,6 +389,14 @@ spec:
             severity: warning
         receivers:
         - name: "null"
+        - name: ntfy
+          webhook_configs:
+          - http_config:
+              basic_auth:
+                password_file: /etc/alertmanager/secrets/alertmanager-ntfy/password
+                username: alertmanager
+            send_resolved: true
+            url: http://ntfy.ntfy.svc.cluster.local:8080/alerts?template=alertmanager&priority=5&tags=rotating_light
         route:
           group_by:
           - alertname
@@ -379,6 +408,10 @@ spec:
           group_wait: 30s
           receiver: "null"
           repeat_interval: 4h
+          routes:
+          - matchers:
+            - severity="critical"
+            receiver: ntfy
       ingress:
         enabled: false
     defaultRules:
@@ -655,6 +688,9 @@ spec:
             namespace: default
       prometheus-pre:
         externalSecrets:
+          alertmanager-ntfy:
+            name: alertmanager-ntfy
+            namespace: default
           grafana-oidc:
             name: grafana-oidc
             namespace: default
@@ -662,9 +698,15 @@ spec:
           authelia:
             name: authelia
             namespace: default
+          ntfy:
+            name: ntfy
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
+            namespace: default
+          ntfy-reader:
+            name: ntfy-reader
             namespace: default
     resources:
       certManagerCertificates:
@@ -900,6 +942,8 @@ spec:
         name: bcl
         namespace: bcl
   dependsOn:
+  - name: ntfy-pre
+    namespace: ntfy
   - name: app-external-secrets
     namespace: external-secrets
   - name: authelia-pre
@@ -962,6 +1006,9 @@ spec:
             namespace: default
       prometheus-pre:
         externalSecrets:
+          alertmanager-ntfy:
+            name: alertmanager-ntfy
+            namespace: default
           grafana-oidc:
             name: grafana-oidc
             namespace: default
@@ -969,12 +1016,27 @@ spec:
           authelia:
             name: authelia
             namespace: default
+          ntfy:
+            name: ntfy
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
             namespace: default
+          ntfy-reader:
+            name: ntfy-reader
+            namespace: default
     resources:
       externalSecrets:
+        alertmanager-ntfy:
+          data:
+            password:
+              remoteRef:
+                key: ntfy-alertmanager
+                property: password
+              secretKey: password
+          refreshInterval: 1h
+          secretStoreRef: ref:ntfy
         grafana-oidc:
           data:
             client-id:
@@ -1002,8 +1064,22 @@ spec:
                   key: ca.crt
                   name: kube-root-ca.crt
                   type: ConfigMap
+        ntfy:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:ntfy-reader
+              remoteNamespace: ntfy
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
       serviceAccounts:
         authelia-reader:
+          automountServiceAccountToken: false
+        ntfy-reader:
           automountServiceAccountToken: false
 ---
 # Source: app-prometheus/templates/loader.yaml

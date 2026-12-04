@@ -51,6 +51,20 @@ lldapBootstrap:
       isList: true
       isVisible: true
 
+# the apps whose admin is gained on demand with app-su, keyed by the id of the app (the entries are the ones of `suApps` of app-su,
+# only the ids are used here): the groups `su_<id>` (may elevate) and `adm_<id>` (is admin now), see `lldap-post`. Keep them in sync
+# with app-su and app-authelia.
+suApps:
+  kube: {}
+  longhorn: {}
+  grafana: {}
+  forgejo: {}
+  jellyfin: {}
+  paperless: {}
+  tuwunel: {}
+  mailu: {}
+  immich: {}
+
 resources:
 
   ciliumNetworkPolicies:
@@ -339,7 +353,7 @@ resources:
     # named after the hash of the setup (`lldap-bootstrap-<hash>`), so a change creates a new Job and Helm deletes the previous one.
     # A failing script fails `lldap-post`. To run it again, delete the Job.
     #  - the groups the apps authorize and the custom attributes of the users: `lldapBootstrap`, in the values of this chart
-    #  - the groups of the elevation of the apps with `su` (`app.suApps`): `su_all`, and `su_<app>` (the users that may elevate) and
+    #  - the groups of the elevation of the apps of `suApps`: `su_all`, and `su_<app>` (the users that may elevate) and
     #    `adm_<app>` (the admins of the app now, their members are written by app-su) for each app
     #  - the users: `app.lldapUsers` (`config.lldapUsers` of `apps` in the cluster), their groups must be in `lldapBootstrap.groups`
     #  - the `authelia` user, always declared here (members of `lldap_password_manager` and `lldap_strict_readonly`)
@@ -363,7 +377,7 @@ resources:
     #       immichquota: 45
     # No password is set, a user gets one from the lldap web UI (admin).
     #
-    # The hash covers the users, the groups, the schema, the image, the apps with `su` and `lldapBootstrap.revision`. Changing anything else in the Job
+    # The hash covers the users, the groups, the schema, the image, the apps of `suApps` and `lldapBootstrap.revision`. Changing anything else in the Job
     # (the script, the env...) changes an immutable field: bump `revision`, or delete the Job.
     lldap-post:
       dependsOn:
@@ -378,7 +392,7 @@ resources:
                   {{ toJson (dict "name" $name) }}
                   {{- end }}
                   {{ toJson (dict "name" "su_all") }}
-                  {{- range $id, $_ := .Values.app.suApps }}
+                  {{- range $id, $_ := .Values.suApps }}
                   {{- if not (has (printf "app_%s" $id) $.Values.lldapBootstrap.groups) }}
                   {{ toJson (dict "name" (printf "app_%s" $id)) }}
                   {{- end }}
@@ -390,7 +404,7 @@ resources:
                   {{ toJson (dict "id" "su" "displayName" "su" "email" (printf "su@%s" .Values.app.domain) "password_file" "/secrets/su/password" "groups" (list "lldap_admin")) }}
                   {{ toJson (dict "id" "tuwunel" "displayName" "Tuwunel" "email" (printf "tuwunel@%s" .Values.app.domain) "password_file" "/secrets/tuwunel/password" "groups" (list "lldap_strict_readonly")) }}
                   {{ toJson (dict "id" "mailu" "displayName" "Mailu" "email" (printf "mailu@%s" .Values.app.domain) "password_file" "/secrets/mailu/password" "groups" (list "lldap_strict_readonly")) }}
-                  {{- $suApps := .Values.app.suApps | default dict }}
+                  {{- $suApps := .Values.suApps | default dict }}
                   {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
                   {{- $user = $user | default dict }}
                   {{- $groups := $user.groups | default list }}
@@ -408,7 +422,7 @@ resources:
                   {{- $groups = append $groups "su_all" }}
                   {{- else if $user.su }}
                   {{- range $appId := $user.su }}
-                  {{- if not (hasKey $suApps $appId) }}{{ fail (printf "lldapUsers.%s.su: the app %s is not enabled or has no `su` in apps" $id $appId) }}{{ end }}
+                  {{- if not (hasKey $suApps $appId) }}{{ fail (printf "lldapUsers.%s.su: the app %s is not in `suApps`" $id $appId) }}{{ end }}
                   {{- $groups = append $groups (printf "su_%s" $appId) }}
                   {{- end }}
                   {{- end }}
@@ -418,7 +432,7 @@ resources:
 
           jobs:
             lldap-bootstrap:
-              fullNameOverride: 'lldap-bootstrap-{{ list .Values.lldapBootstrap (.Values.app.lldapUsers | default dict) (.Values.app.suApps | default dict) | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'lldap-bootstrap-{{ list .Values.lldapBootstrap (.Values.app.lldapUsers | default dict) (.Values.suApps | default dict) | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0 # no retry: the script waits for lldap itself, and a Job of an old setup retrying would apply it again over the new one
               activeDeadlineSeconds: 600
               template:
