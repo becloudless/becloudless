@@ -1,12 +1,16 @@
-# yaml-language-server: $schema=../app/schema/values.schema.json
+# yaml-language-server: $schema=./schema/values.schema.json
 
 # Tuwunel (https://github.com/matrix-construct/tuwunel): a Matrix homeserver (chat, in the Element client of `app-element`), written in
 # Rust, with its own embedded database (RocksDB), so there is no postgresql here.
 #
 # The server is `matrix.<domain>` and the users are `@<name>:matrix.<domain>`. The server name can NOT be changed afterwards without
-# wiping the database. The federation is disabled: the server is private, only its own users can talk, and nothing but authelia is
-# reached from the pod. Enable it (`TUWUNEL_ALLOW_FEDERATION`) with the delegation (`TUWUNEL_WELL_KNOWN__SERVER`), the egress to the
-# internet in the network policy, and think about the abuse before. No mails, no push notifications (they need the egress to the push
+# wiping the database. The federation is disabled by default: the server is private, only its own users can talk, and nothing but authelia is
+# reached from the pod. The servers of `federation` (in the cluster values, `<id>: <server name>`, the server name is the host: `matrix.<domain>`
+# of the other cluster) are the only ones it federates with, and it is enabled with them: the allowed names, the egress to each of them (port 443,
+# by name: `templates/features/_federation.tpl`), and the delegation (`/.well-known/matrix/server` is `matrix.<domain>:443`, the port of the
+# Gateway). The other server has to list this one the same way. Its users are invited to the rooms of this server, or invite this one's: a room
+# of the other server is joined from a client with its alias or its id. The keys of a server are asked to it and to nobody else.
+# No mails, no push notifications (they need the egress to the push
 # gateway of the clients), no URL previews, no TURN (the voice and video calls between two users on different networks need one).
 # SSO: the login with a password is disabled and so is the registration: the only way in is authelia, and a user of the groups
 #    `app_tuwunel` gets an account (`@<preferred_username>:matrix.<domain>`) at its first login. The first user to
@@ -302,7 +306,13 @@ resources:
                         TUWUNEL_ADDRESS: 0.0.0.0
                         # the subdirectory of the volume, the root has a `lost+found` directory
                         TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
-                        TUWUNEL_ALLOW_FEDERATION: "false"
+                        # the federation is only with the servers of `federation`: none by default, which disables it. The names are matched as regular
+                        # expressions, `[.]` is a dot (no backslash in the value). The keys of the servers come from them only (no notary).
+                        TUWUNEL_ALLOW_FEDERATION: '{{ if .Values.federation }}true{{ else }}false{{ end }}'
+                        TUWUNEL_FEDERATION__ALLOWED_REMOTE_SERVER_NAMES_EXPERIMENTAL: '[{{ range $i, $name := (values (.Values.federation | default dict) | sortAlpha) }}{{ if $i }}, {{ end }}"^{{ $name | replace "." "[.]" }}$"{{ end }}]'
+                        TUWUNEL_FEDERATION__KEYS__TRUSTED_SERVERS: "[]"
+                        # the servers find this one on the port of the Gateway (and not 8448)
+                        TUWUNEL_WELL_KNOWN__SERVER: matrix.{{ .Values.app.domain }}:443
                         # the default minimum (3 hours) outlives the addresses cilium allows for `toFQDNs`: the cached address is then blocked
                         TUWUNEL_DNS_MIN_TTL: "10"
                         TUWUNEL_LOGIN_WITH_PASSWORD: "false" # the registration is disabled by default
@@ -597,3 +607,7 @@ expose:
 
 oidc:
   tuwunel: {}
+
+# The servers this one federates with, by id: `<id>: <server name>` (the host, `matrix.<domain>` of the other cluster), see the top of the file.
+# None disables the federation.
+federation: {}

@@ -13,6 +13,12 @@ spec:
     - ports:
       - port: "443"
         protocol: TCP
+  - toFQDNs:
+    - matchName: matrix.example.org
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
   - toEntities:
     - ingress
     toPorts:
@@ -299,7 +305,7 @@ spec:
                       "users make-user-admin adminsync", "users reset-password adminsync
                       $(ADMINSYNC_PASSWORD)"]'
                     TUWUNEL_ADMIN__EXECUTE_ERRORS_IGNORE: "true"
-                    TUWUNEL_ALLOW_FEDERATION: "false"
+                    TUWUNEL_ALLOW_FEDERATION: "true"
                     TUWUNEL_APPSERVICE__ADMINSYNC__ALIASES: '[{exclusive=true, regex="^#general:"}]'
                     TUWUNEL_APPSERVICE__ADMINSYNC__AS_TOKEN:
                       secretKeyRef:
@@ -351,6 +357,8 @@ spec:
                     TUWUNEL_APPSERVICE__WHATSAPP__USERS: '[{exclusive=true, regex="^@whatsapp(bot|_[^:]+):"}]'
                     TUWUNEL_DATABASE_PATH: /var/lib/tuwunel/data
                     TUWUNEL_DNS_MIN_TTL: "10"
+                    TUWUNEL_FEDERATION__ALLOWED_REMOTE_SERVER_NAMES_EXPERIMENTAL: '["^matrix[.]example[.]org$"]'
+                    TUWUNEL_FEDERATION__KEYS__TRUSTED_SERVERS: '[]'
                     TUWUNEL_IDENTITY_PROVIDER__0__BRAND: Authelia
                     TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: https://matrix.test.com/_matrix/client/unstable/login/sso/callback/$(OIDC_CLIENT_ID)
                     TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: $(OIDC_CLIENT_ID)
@@ -375,6 +383,7 @@ spec:
                     TUWUNEL_SERVER_NAME: matrix.test.com
                     TUWUNEL_WELL_KNOWN__CLIENT: https://matrix.test.com
                     TUWUNEL_WELL_KNOWN__RTC_TRANSPORTS: '[{type="livekit", url="wss://livekit.test.com"}]'
+                    TUWUNEL_WELL_KNOWN__SERVER: matrix.test.com:443
                   image: ghcr.io/matrix-construct/tuwunel:v2.1.0
                   name: tuwunel
                   ports:
