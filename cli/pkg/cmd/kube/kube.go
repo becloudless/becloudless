@@ -14,6 +14,7 @@ func KubeCmd() *cobra.Command {
 		chart.ChartsCmd(),
 		kubeBootstrapCmd(),
 		kubeContextCmd(),
+		kubeLoginCmd(),
 		kubeNodesCmd(),
 		kubeSecretCmd(),
 	)
