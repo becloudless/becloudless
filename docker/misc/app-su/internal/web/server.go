@@ -179,6 +179,7 @@ func (server *Server) handleCallback(writer http.ResponseWriter, request *http.R
 
 type appView struct {
 	ID        string
+	Hint      string
 	Elevated  bool
 	TimeLeft  string
 	ExpiresAt string
@@ -219,7 +220,7 @@ func (server *Server) handleIndex(writer http.ResponseWriter, request *http.Requ
 		if !app.IsElevatableBy(current.Groups) {
 			continue
 		}
-		view := appView{ID: app.ID}
+		view := appView{ID: app.ID, Hint: app.Hint}
 		if expiresAt, elevated := active[app.ID]; elevated {
 			view.Elevated = true
 			view.TimeLeft = formatTimeLeft(expiresAt.Sub(server.now()))

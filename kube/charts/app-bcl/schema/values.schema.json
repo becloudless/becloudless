@@ -190,25 +190,6 @@
           "storageNamespace": {
             "$ref": "../../base/schema/resources/fluxHelmReleases.json#/properties/storageNamespace"
           },
-          "su": {
-            "additionalProperties": false,
-            "description": "The admin of the app is gained on demand with app-su, for one hour: the users of the groups `su_<name>` (or `su_all`) elevate to the group `adm_<name>`, which the app maps to its administrators. `{}` to opt in.",
-            "properties": {
-              "id": {
-                "description": "The name of the groups of the elevation (`app_<id>`, `su_<id>`, `adm_<id>`), the name of the app by default. For an app made of several parts with their own login (ex: `grafana` for the app `prometheus`).",
-                "type": "string"
-              },
-              "logoutPath": {
-                "description": "The path of the logout of the app, joined to its url: the user is sent there after the elevation, so that the next login of the app reads the new groups. The root of the app by default.",
-                "type": "string"
-              },
-              "url": {
-                "description": "The address of the app. https://<id>.<domain>/ by default, empty for an app without web UI (the browser stays on app-su after the elevation).",
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
           "suspend": {
             "$ref": "../../base/schema/resources/fluxHelmReleases.json#/properties/suspend"
           },

@@ -16,7 +16,6 @@ Per app:
   - `restore`: `true` by default, `false` to opt out: the PVCs and the secrets of the app restored from the backups before the app starts (needs the apps `longhorn` and
     `backup-restore`), `app-<name>` waits for the
     HelmRelease `restore-<name>` (see the restore feature)
-  - `su`: the admin of the app is gained on demand with app-su (see the global values), not a HelmRelease field
   - `values`: the values of the chart of the app (`spec.values` of the HelmRelease), deep merged over the values of the chart
     ex: `apps.cilium.values.resources.fluxHelmReleases.cilium-post.values.resources.gateways.shared`
 
@@ -77,7 +76,7 @@ Any other key set next to these (ex: `interval`) is merged over the HelmRelease 
       {{- end }}
       {{- $_ := set $hr "dependsOn" $dependsOnList }}
     {{- end }}
-    {{- $_ := set $helmReleases $hrName (mustMergeOverwrite $hr (omit $app "enabled" "groups" "namespace" "appChart" "dependsOn" "clusterAdmin" "restore" "su")) }}
+    {{- $_ := set $helmReleases $hrName (mustMergeOverwrite $hr (omit $app "enabled" "groups" "namespace" "appChart" "dependsOn" "clusterAdmin" "restore")) }}
     {{- end }}
   {{- end }}
 {{- end }}

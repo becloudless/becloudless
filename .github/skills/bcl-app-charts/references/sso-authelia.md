@@ -36,17 +36,16 @@ Per-app OIDC facts:
 
 - There is no `role_admin`: the default OIDC access is `app_<id>` only, apps map their administrators to the group `adm_<id>`, and the
   forward-auth rules of authelia use `app_<name>` too (the UIs: `app_lldap`, `app_longhorn`...), which `apps: all` gives.
-- Opt in per app: `apps.<name>.su: {}` in the registry of app-bcl (`id` = the name of the groups when it is not the app name, ex `{id: grafana}` on `prometheus`; `url` = `https://<id>.<domain>/` by default, `""` for an app without web UI such as `kube`, `logoutPath` = the logout
-  of the app, where the user lands after the elevation so that its next SSO login reads the new groups). app-bcl publishes the enabled
-  ones as `app.suApps` (global-values), which app-lldap, app-authelia and app-su read.
+- Opt in per app: add its id to `suApps` of the three charts `app-su`, `app-lldap` and `app-authelia` (keep them in sync; a cluster removes one it does not install with `suApps: {<id>: null}` in each). In `app-su` the entry has `url` (`https://<id>.<domain>/` by default, `""` for an app without web UI such as `kube`), `logoutPath` (the logout
+  of the app, where the user lands after the elevation so that its next SSO login reads the new groups) and `hint` (what the user must do to make the elevation effective, shown next to the app); the id is the name of the groups (ex `grafana` for the app `prometheus`). In `app-lldap` and `app-authelia` only the ids are used (`{}`).
 - Groups: `app_<id>` of every app via `apps: all` of the user (not `lldapBootstrap.allAppsExcluded`: one-factor and pushprox), `su_<id>` / `su_all` (may elevate, static, from `su:` of the user in `config.lldapUsers`: `all` or a list of app names; the user
   needs `app_<id>` too), `adm_<id>` (admin now; runtime, written by app-su, 1h fixed). `lldapBootstrap` declares `su_*` and `adm_*` from
-  `app.suApps` (the bootstrap deletes undeclared groups); the lease is the list attribute `suleases` (`<id>=<RFC3339 expiry>`), kept by
+  `suApps` of app-lldap (the bootstrap deletes undeclared groups); the lease is the list attribute `suleases` (`<id>=<RFC3339 expiry>`), kept by
   the bootstrap. The `su` lldap user (`lldap_admin`, secret `lldap-su`) is created by `lldap-post`, copied to the `su` namespace like
   `lldap-authelia`.
 - The service: `docker/misc/app-su` (Go, one replica, OIDC client `su` with scopes `groups`, `oidcClients.su.suGroups: true` adds the
-  `su_<id>` of `app.suApps`), chart `app-su`, exposed on `su.<domain>` without forward auth.
-- To add an app: `su: {}` in the registry, map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
+  `su_<id>` of `suApps` of app-authelia), chart `app-su`, exposed on `su.<domain>` without forward auth.
+- To add an app: its id in `suApps` (see above), map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
   login. Not covered (no group mapping): seafile (admin set in its panel), vaultwarden (no admin
   page). Mapped: longhorn (no claim: the access rules of authelia give `app_longhorn` GET/HEAD/OPTIONS only and everything to `adm_longhorn`, with `refresh_interval: always`), forgejo (`adminGroup: adm_forgejo` of the login source, `groups` scope), immich (Authelia attribute `immich_role` computed from `adm_immich`), tuwunel (no claim: the admin is the membership of the room `#admins`, the CronJob `tuwunel-adminsync` of app-tuwunel syncs it from `adm_tuwunel` every minute through the appservice bot `adminsync`, read-only lldap user `tuwunel`; the bot needs a password to count as an active admin, else tuwunel refuses to revoke the last human admin), mailu (header auth, no claim: the CronJob `mailu-adminsync` of app-mailu sets `global_admin` of `<id>@<domain>` through the API v1 from `adm_mailu` for the members of `app_mailu` every minute, read-only lldap user `mailu`; `admin` and `authelia` are protected, accounts not created yet wait).
 

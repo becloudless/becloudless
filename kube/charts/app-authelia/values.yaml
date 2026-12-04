@@ -530,6 +530,20 @@ expose:
     service: authelia
     port: 80
 
+# the apps whose admin is gained on demand with app-su, keyed by the id of the app (the entries are the ones of `suApps` of app-su, only the
+# ids are used here): the groups `su_<id>` pass with the second factor for the client with `suGroups` (app-su). Keep them in sync with
+# app-su and app-lldap.
+suApps:
+  kube: {}
+  longhorn: {}
+  grafana: {}
+  forgejo: {}
+  jellyfin: {}
+  paperless: {}
+  tuwunel: {}
+  mailu: {}
+  immich: {}
+
 # The access control of a client is the group `app_<id>` (second factor) by default: the UIs and the apps have their `app_<name>` group, the
 # admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:
 #   docker run --rm authelia/authelia:latest authelia crypto hash generate pbkdf2 --variant sha512 --random --random.length 72 --random.charset rfc3986
@@ -611,7 +625,7 @@ oidcClients:
     redirectUris:
       - https://matrix.{{ .Values.app.domain }}/_matrix/client/unstable/login/sso/callback/{clientId}
 
-  # su (app-su): the users that may elevate to the admin of an app log in (`su_all`, `su_<app>` of the apps with `su`), it reads their
+  # su (app-su): the users that may elevate to the admin of an app log in (`su_all`, `su_<app>` of the apps of `suApps`), it reads their
   # groups in the userinfo and writes the admin groups in lldap
   su:
     name: su

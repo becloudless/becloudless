@@ -22,6 +22,8 @@ type App struct {
 	ID        string `json:"id"`
 	URL       string `json:"url"`
 	LogoutURL string `json:"logoutUrl,omitempty"`
+	// What the user must do to make the elevation effective, shown next to the app.
+	Hint string `json:"hint,omitempty"`
 }
 
 func (app App) EligibilityGroup() string { return appEligibilityPrefix + app.ID }
