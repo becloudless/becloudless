@@ -97,6 +97,25 @@
         '# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>.+?)( extractVersion=(?<extractVersion>.+?))?( versioning=(?<versioning>.+?))?\\s+\\w+ = "(?<currentValue>.+?)";',
       ],
     },
+    {
+      customType: "regex",
+      description: "Helm chart of an app chart (HTTP repository): the `chart:` and `version:` of `resources.fluxHelmReleases.<name>.chart.spec`, with the url of the first entry of `resources.fluxHelmRepositories` of the same file (one chart per app chart). The flux manager only reads real HelmRelease objects, and the ci-results are ignored",
+      managerFilePatterns: ["/^kube/charts/[^/]+/values\\.yaml$/"],
+      matchStrings: [
+        'fluxHelmRepositories:\\s*\\n\\s+[\\w.-]+:\\s*\\n\\s+url:\\s*(?<registryUrl>https?://[^\\s#]+)[\\s\\S]*?\\n\\s+chart:\\s*(?<depName>[\\w.-]+)\\s*\\n\\s+version:\\s*"?(?<currentValue>[^\\s"#]+)',
+      ],
+      datasourceTemplate: "helm",
+    },
+    {
+      customType: "regex",
+      description: "Helm chart of an app chart in an OCI repository (`type: oci`): looked up as an image of the registry",
+      managerFilePatterns: ["/^kube/charts/[^/]+/values\\.yaml$/"],
+      matchStrings: [
+        'fluxHelmRepositories:\\s*\\n\\s+[\\w.-]+:\\s*\\n\\s+type:\\s*oci\\s*\\n\\s+url:\\s*oci://(?<repository>[^\\s#]+)[\\s\\S]*?\\n\\s+chart:\\s*(?<chart>[\\w.-]+)\\s*\\n\\s+version:\\s*"?(?<currentValue>[^\\s"#]+)',
+      ],
+      depNameTemplate: "{{{repository}}}/{{{chart}}}",
+      datasourceTemplate: "docker",
+    },
   ],
 
   packageRules: [
