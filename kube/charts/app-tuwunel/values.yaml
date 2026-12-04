@@ -27,6 +27,9 @@
 #    else changes) and generates their tokens in the secrets `mautrix-<network>-appservice`, which each bridge copies in its namespace with
 #    external-secrets (the role `mautrix-<network>-secrets-reader` lets the service account `tuwunel-reader` of the namespace `mautrix-<network>`
 #    read this secret, and only it).
+# The bot of the app `postmoogle` (emails in rooms) is an application service too, with no URL (nothing is sent to it) and no device management: its
+#    user is created here, and the app logs in as it with the token of its registration (the `postmoogle-appservice` secret, read the same way by the
+#    role `postmoogle-secrets-reader`), as the login with a password is disabled.
 
 resources:
 
@@ -51,6 +54,11 @@ resources:
           fromEndpoints:
             mautrix-whatsapp:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": mautrix-whatsapp, "k8s:app.kubernetes.io/instance": mautrix-whatsapp, "k8s:app.kubernetes.io/component": mautrix-whatsapp}
+          toPorts: [8008]
+        postmoogle: # the bot of the app `postmoogle` (emails in rooms): it is a client of the server
+          fromEndpoints:
+            postmoogle:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": postmoogle, "k8s:app.kubernetes.io/instance": postmoogle, "k8s:app.kubernetes.io/component": postmoogle}
           toPorts: [8008]
         adminsync: # the CronJob `tuwunel-adminsync`: the members of the admin room, and its commands
           fromEndpoints:
@@ -188,6 +196,14 @@ resources:
                 hs-token: # tuwunel to the bridge
                   encoding: hex
                   length: "32"
+            postmoogle-appservice: # the registration of the bot of the app `postmoogle`, copied by it
+              fields:
+                as-token: # the bot to tuwunel (its login)
+                  encoding: hex
+                  length: "32"
+                hs-token: # tuwunel to the bot (never used: the appservice has no URL)
+                  encoding: hex
+                  length: "32"
 
           # lets the app `mautrix-signal` (its SecretStore) read the tokens of its registration, and only this secret
           roles:
@@ -206,6 +222,14 @@ resources:
                   resources: [ secrets ]
                   resourceNames: [ mautrix-whatsapp-appservice ]
                   verbs: [ get ]
+            # the same for the app `postmoogle`
+            postmoogle-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ postmoogle-appservice ]
+                  verbs: [ get ]
 
           roleBindings:
             mautrix-signal-secrets-reader:
@@ -222,6 +246,13 @@ resources:
                   kind: ServiceAccount
                   name: tuwunel-reader
                   namespace: mautrix-whatsapp
+            postmoogle-secrets-reader:
+              roleRef: ref:postmoogle-secrets-reader
+              subjects:
+                tuwunel-reader:
+                  kind: ServiceAccount
+                  name: tuwunel-reader
+                  namespace: postmoogle
 
     tuwunel:
       dependsOn:
@@ -353,6 +384,18 @@ resources:
                         TUWUNEL_APPSERVICE__WHATSAPP__RECEIVE_EPHEMERAL: "true" # typing and read receipts
                         TUWUNEL_APPSERVICE__WHATSAPP__MSC3202_TRANSACTION_EXTENSIONS: "true"
                         TUWUNEL_APPSERVICE__WHATSAPP__DEVICE_MANAGEMENT: "true"
+                        # The bot of the app `postmoogle`, an application service with no URL (nothing is sent to it): the only user is the bot, which
+                        # logs in with the token of the registration (no device management: the login of the appservice is refused with it).
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__AS_TOKEN:
+                          secretKeyRef:
+                            name: ref:postmoogle-appservice
+                            key: as-token
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__HS_TOKEN:
+                          secretKeyRef:
+                            name: ref:postmoogle-appservice
+                            key: hs-token
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__SENDER_LOCALPART: postmoogle
+                        TUWUNEL_APPSERVICE__POSTMOOGLE__USERS: '[{exclusive=true, regex="^@postmoogle:"}]'
                       probe:
                         httpGet:
                           path: /_matrix/client/versions

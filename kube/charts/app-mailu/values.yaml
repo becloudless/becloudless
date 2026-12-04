@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../app/schema/values.schema.json
+# yaml-language-server: $schema=./schema/values.schema.json
 
 # Behind the edge nodes (app `edge`, to deploy with it): the mail ports are the ones of the edge nodes, which send the PROXY header (the address of
 # the client) through `edge` to the service `mailu-front-ext` of the front. In the cluster values of `edge`:
@@ -12,6 +12,12 @@
 # host can be set on a release that is already installed):
 #   externalRelay:
 #     host: "[edge-relay.edge.svc.cluster.local]:2525" # the full name: postfix resolves with DNSSEC, without the search domains
+# The mails to the domains of `relayedDomains` (in the cluster values, `<domain>: <host>:<port>` of the server, the full name of its Service) are not
+# delivered to a mailbox: postfix sends them on to that server (`mailu-post` makes the relayed domains of the API), after the checks of rspamd. The MX
+# of such a domain is the mail server of this app (the public address of `edge`), like the domain of the app. The app `postmoogle` is one (its domain
+# is `postmoogle.<domain>`, its SMTP port is `postmoogle.postmoogle.svc.cluster.local:25`):
+#   relayedDomains:
+#     postmoogle.example.com: postmoogle.postmoogle.svc.cluster.local:25
 # The domain (`app.domain`) and the first admin account (`admin@<domain>`) are created by the admin at its start (`initialAccount`,
 # `flask mailu admin`, mode `ifmissing`: an existing account is never changed, so a password changed in the web UI stays). Its password is
 # generated in the secret `mailu-initial-account` (key `password`, backed up with the other generated secrets).
@@ -183,6 +189,11 @@ resources:
         internet: # the outgoing mails without a relay: the smtp of the other servers, and the MTA-STS policies (https)
           toEntities: [world]
           toPorts: [25, 443]
+        postmoogle: # the domains relayed to the app `postmoogle` (`relayedDomains`): its SMTP port (the service is the port 25)
+          toEndpoints:
+            postmoogle:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": postmoogle, "k8s:app.kubernetes.io/instance": postmoogle, "k8s:app.kubernetes.io/component": postmoogle}
+          toPorts: [2525]
 
     mailu-dovecot: # the mailboxes
       endpointSelector:
@@ -903,7 +914,9 @@ resources:
     #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`), at `<id>@<app.domain>` (the id of the user in lldap,
     #    whatever its email is: the address the web UI logs in, `proxyAuth`), created with a random password and never changed after: the user sets its
     #    password in the web UI. The account of a user removed from the group is kept (its mails).
-    # The Job is named after its revision and the users: change the 4 of its name when its spec changes (immutable fields), or delete it to run
+    #  - the relayed domains (`relayedDomains`): the mails to these domains are sent on to their server (`smtp` of the relay of the API), set again at
+    #    each run
+    # The Job is named after its revision, the users and the relayed domains: change the 4 of its name when its spec changes (immutable fields), or delete it to run
     # it again (a new database).
     mailu-post:
       dependsOn:
@@ -912,7 +925,7 @@ resources:
         resources:
           jobs:
             mailu-accounts:
-              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0
               activeDeadlineSeconds: 1200
               template:
@@ -950,6 +963,17 @@ resources:
                                    -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
                             *) echo "unexpected status $code"; exit 1 ;;
                           esac
+                          printf '%s\n' "$RELAYS" | while read -r name smtp; do
+                            case "$name" in ''|'#'*) continue ;; esac
+                            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/relay/$name")
+                            case "$code" in
+                              200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+                                     -d "{\"smtp\":\"$smtp\"}" "$api/relay/$name" ;;
+                              404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
+                                     -d "{\"name\":\"$name\",\"smtp\":\"$smtp\",\"comment\":\"relayed domain\"}" "$api/relay" ;;
+                              *) echo "unexpected status $code for the relayed domain $name"; exit 1 ;;
+                            esac
+                          done
                           printf '%s\n' "$ACCOUNTS" | while read -r id name; do
                             case "$id" in ''|'#'*) continue ;; esac
                             email="$id@$DOMAIN"
@@ -966,6 +990,11 @@ resources:
                       env:
                         DOMAIN: "{{ .Values.app.domain }}"
                         AUTHELIA_EMAIL: authelia@{{ .Values.app.domain }}
+                        RELAYS: |
+                          # <domain> <smtp>, the `relayedDomains`
+                          {{- range $name, $smtp := (.Values.relayedDomains | default dict) }}
+                          {{ $name }} {{ $smtp }}
+                          {{- end }}
                         ACCOUNTS: |
                           # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
                           {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
@@ -1126,3 +1155,6 @@ expose:
     port: 80
     hostname: mailu # the web UI: `mail.<domain>` is the name of the mail protocols (certificate `tls-mailu`, MX, relay)
     auth: authelia
+
+# The domains whose mails are sent on to another server instead of a mailbox, by domain (see the top of the file): `<host>:<port>` of the server
+relayedDomains: {}

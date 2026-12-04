@@ -1,0 +1,259 @@
+
+# yaml-language-server: $schema=./schema/values.schema.json
+
+# Postmoogle (https://github.com/etkecc/postmoogle): an email to Matrix bridge, the bot of the Matrix homeserver of `app-tuwunel` is an SMTP server.
+# One room is one mailbox (`<name>@<mailDomain>`): the emails sent to it are in the room (an email thread is a Matrix thread), and a reply in the
+# thread, or a message of the format of `!pm send`, is sent as an email. The mailboxes are the ones of `mailboxes` below (the bot creates their rooms
+# and invites their owner), the ones the users of the server create with `!pm mailbox <name>` in a room they invite the bot (`@postmoogle:matrix.<domain>`) in,
+# when an admin allowed them (`!pm users`, for example `@*:matrix.<domain>`; the admins are `admins` below).
+# The domain of the mailboxes is `mailDomain` (`postmoogle.<domain>` by default): its MX record is the public address of the SMTP port, and its SPF and
+# DKIM (`!pm dkim`, an admin command) records are the ones of the sending of the emails, see https://github.com/etkecc/postmoogle/blob/main/docs/dns.md
+# The SMTP server only listens in the cluster (the service `postmoogle`, port 25, with no TLS certificate and no PROXY header). The emails of the internet
+# come from the mail server of the cluster, `app-mailu`, which sends the mails to `mailDomain` on to it (a relayed domain, after its checks: spam, ...),
+# in the cluster values of `mailu`, and the MX of `mailDomain` is its mail server (the public address of `edge`):
+#   relayedDomains:
+#     postmoogle.example.com: postmoogle.postmoogle.svc.cluster.local:25
+# The mails are sent from the address of mailu, so the SPF, DKIM and RBL checks of a mailbox (`!pm spamcheck:*`) and the banlist (`!pm banlist`) would
+# see that one for every sender: keep them off (rspamd of mailu already checks the mails).
+# The outgoing emails leave directly (SMTP, port 25), unless the cluster has the relay of the edge nodes (`edge-relay`, they leave from the address of
+# an edge node): set `relay` in the cluster values of the release `postmoogle`.
+# The bot is a user of the homeserver, which has no login with a password: it is an application service of tuwunel with no URL (its registration is made
+# by the app `tuwunel`, `postmoogle-appservice`, copied here by external-secrets), and at each start the init container logs in with its token, as
+# the same device (the keys of the encryption of the bot, in the database, stay valid), the new access token is in a file of the environment of the bot.
+# The database (PostgreSQL, CloudNativePG: the keys of the bot, its settings and the mailboxes) is the cluster `postmoogle-postgresql`, and the key
+# which encrypts the settings in the account data of the bot is generated here (`postmoogle-data`): without the secret and the database the mailboxes
+# have to be set again. The federation of tuwunel is disabled, so are the rooms of the bot.
+
+resources:
+
+  ciliumNetworkPolicies:
+    postmoogle:
+      endpointSelector: ref:postmoogle
+      ingress:
+        mailu: # the emails of the internet: the postfix of `app-mailu` sends the mails of the domain on to the bot
+          fromEndpoints:
+            postfix:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": mailu, "k8s:app.kubernetes.io/name": mailu, "k8s:app.kubernetes.io/component": postfix}
+          toPorts: [2525]
+      egress:
+        tuwunel: # the homeserver of the bot
+          toEndpoints:
+            tuwunel:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": tuwunel, "k8s:app.kubernetes.io/instance": tuwunel, "k8s:app.kubernetes.io/component": tuwunel}
+          toPorts: [8008]
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: postmoogle-postgresql}
+          toPorts: [5432]
+        relay: # the outgoing emails: the relay of the edge nodes (`edge`), they leave from their address
+          toEndpoints:
+            edge:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
+          toPorts: [2525]
+        internet: # the outgoing emails without a relay, and the checks of the incoming ones (the SMTP server of the sender)
+          toEntities: [world]
+          toPorts: [25]
+
+  fluxHelmReleases:
+    postmoogle-pre:
+      dependsOn:
+        - name: app-external-secrets
+          namespace: external-secrets
+        - name: app-secret-generator
+          namespace: secret-generator
+        - name: tuwunel-pre # the generated tokens and the right to read them
+          namespace: tuwunel
+      values:
+        resources:
+          serviceAccounts:
+            tuwunel-reader:
+              automountServiceAccountToken: false
+
+          secretStores:
+            tuwunel:
+              provider:
+                kubernetes:
+                  remoteNamespace: tuwunel
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:tuwunel-reader
+
+          externalSecrets:
+            # the registration of the bot, generated by the app `tuwunel`
+            postmoogle-appservice:
+              refreshInterval: 1h
+              secretStoreRef: ref:tuwunel
+              data:
+                as-token:
+                  secretKey: as-token
+                  remoteRef:
+                    key: postmoogle-appservice
+                    property: as-token
+
+          stringSecrets:
+            postmoogle-data:
+              fields:
+                secret: # encrypts the settings of the bot in its account data (16, 24 or 32 letters and numbers)
+                  encoding: hex
+                  length: "32"
+
+    postmoogle-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          postmoogle:
+            matchLabels: {app.kubernetes.io/instance: postmoogle, app.kubernetes.io/component: postmoogle}
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    postmoogle:
+      dependsOn:
+        - ref:postmoogle-pre
+        - ref:postmoogle-postgresql
+      values:
+        resources:
+          configMaps:
+            postmoogle-login:
+              data:
+                login.sh: |
+                  #!/usr/bin/env bash
+                  set -euo pipefail
+                  # The access token of the bot: the login of an application service with its token (the user is in its namespace, tuwunel creates it).
+                  # The device is always the same one, so the keys of its encryption in the database stay valid, and the token of the last start
+                  # is the only one. The bot reads it in `.env` of its working directory (the file loaded by its environment library: the image has no shell).
+                  # env: HOMESERVER AS_TOKEN USERNAME DEVICE_ID
+                  token=$(jq -n --arg user "$USERNAME" --arg device "$DEVICE_ID" \
+                    '{type: "m.login.application_service", identifier: {type: "m.id.user", user: $user}, device_id: $device}' |
+                    curl -sS --fail-with-body --max-time 20 -H "Authorization: Bearer $AS_TOKEN" -H 'Content-Type: application/json' -d @- \
+                      "$HOMESERVER/_matrix/client/v3/login" | jq -er .access_token)
+                  umask 077
+                  printf 'POSTMOOGLE_TOKEN=%s\n' "$token" > /work/.env
+
+          deployments:
+            postmoogle:
+              replicas: 1 # one bot at a time (the database is the PostgreSQL cluster)
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  initContainers:
+                    login:
+                      name: login
+                      image: docker.io/alpine/k8s:1.37.2 # renovate: versioning=loose
+                      command: [ bash, /scripts/login.sh ]
+                      env:
+                        HOMESERVER: http://tuwunel.tuwunel:8008
+                        USERNAME: postmoogle # `sender_localpart` of the registration of tuwunel
+                        DEVICE_ID: POSTMOOGLE
+                        AS_TOKEN:
+                          secretKeyRef:
+                            name: ref:postmoogle-appservice
+                            key: as-token
+                      securityContext:
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                        work:
+                          name: work
+                          mountPath: /work
+                  containers:
+                    postmoogle:
+                      name: postmoogle
+                      # The `latest` image is the one of the main branch: the release v0.9.31 has no access token login (`POSTMOOGLE_TOKEN`), which the
+                      # bot needs, the login with a password being disabled.
+                      image: ghcr.io/etkecc/postmoogle:latest@sha256:288743f866ad69e123123a9fb02cf3acd22d0adf31b8bee4efa005176a198eea
+                      workingDir: /work
+                      # The variables are sorted by name when the pod is rendered, and `$(NAME)` only gets the variables defined before it:
+                      # `A_DATABASE_PASSWORD` is named before `POSTMOOGLE_DB_DSN`.
+                      env:
+                        A_DATABASE_PASSWORD:
+                          secretKeyRef:
+                            name: postmoogle-postgresql-app
+                            key: password
+                        POSTMOOGLE_ADMINS: '{{ join " " .Values.admins }}'
+                        POSTMOOGLE_DATA_SECRET:
+                          secretKeyRef:
+                            name: ref:postmoogle-data
+                            key: secret
+                        POSTMOOGLE_DB_DIALECT: postgres
+                        POSTMOOGLE_DB_DSN: postgres://app:$(A_DATABASE_PASSWORD)@postmoogle-postgresql-rw:5432/app?sslmode=require
+                        POSTMOOGLE_DOMAINS: '{{ .Values.mailDomain | default (printf "postmoogle.%s" .Values.app.domain) }}'
+                        POSTMOOGLE_HOMESERVER: http://tuwunel.tuwunel:8008
+                        POSTMOOGLE_MAILBOXES_SETUP: '{{ .Values.mailboxes | toJson }}'
+                        POSTMOOGLE_PORT: "2525" # the service is the port 25
+                        POSTMOOGLE_RELAY_HOST: '{{ .Values.relay.host }}'
+                        POSTMOOGLE_RELAY_PORT: '{{ .Values.relay.port }}'
+                      ports:
+                        smtp:
+                          containerPort: 2525
+                      probe:
+                        tcpSocket:
+                          port: smtp
+                      securityContext:
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        work:
+                          name: work
+                          mountPath: /work
+                          readOnly: true
+                  volumes:
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:postmoogle-login
+                    work:
+                      name: work
+                      emptyDir:
+                        medium: Memory # the access token
+
+          services:
+            postmoogle:
+              ports:
+                smtp:
+                  port: 25
+                  targetPort: 2525
+
+# The domain of the mailboxes, `<name>@<mailDomain>`: `postmoogle.<domain>` when empty.
+mailDomain: ""
+
+# The admins of the bot (`!pm users`, `!pm adminroom`, `!pm dkim`, ...): Matrix IDs or patterns, `@alice:matrix.example.com`. The users who may use the bot
+# (create their mailbox) are set by an admin in a room of the bot, `!pm users @*:matrix.example.com`.
+admins: []
+
+# The mailboxes the bot sets up by itself at each start (a room for each one, its owner is invited):
+#   - address: inbox@postmoogle.example.com # the domain is `mailDomain`
+#     owner: "@alice:matrix.example.com"
+#     name: Inbox # the name of the room, the address by default
+#     relay: smtp://user:password@smtp.example.com:587 # optional, the SMTP relay of this mailbox
+mailboxes: []
+
+# The relay of the outgoing emails (SMTP, no authentication), empty to send them directly:
+#   host: edge-relay.edge.svc.cluster.local # the relay of the edge nodes (app `edge`)
+relay:
+  host: ""
+  port: 2525

@@ -90,6 +90,15 @@ spec:
     - ports:
       - port: "8008"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: postmoogle
+        k8s:app.kubernetes.io/instance: postmoogle
+        k8s:io.kubernetes.pod.namespace: postmoogle
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
 ---
 # Source: app-tuwunel/templates/loader.yaml
 apiVersion: cilium.io/v2
@@ -220,12 +229,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -256,6 +271,9 @@ spec:
             namespace: default
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
+            namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
             namespace: default
     resources:
       deployments:
@@ -292,6 +310,16 @@ spec:
                         name: ref:adminsync-appservice
                     TUWUNEL_APPSERVICE__ADMINSYNC__SENDER_LOCALPART: adminsync
                     TUWUNEL_APPSERVICE__ADMINSYNC__USERS: '[{exclusive=true, regex="^@adminsync:"}]'
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:postmoogle-appservice
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:postmoogle-appservice
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__SENDER_LOCALPART: postmoogle
+                    TUWUNEL_APPSERVICE__POSTMOOGLE__USERS: '[{exclusive=true, regex="^@postmoogle:"}]'
                     TUWUNEL_APPSERVICE__SIGNAL__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -483,12 +511,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -519,6 +553,9 @@ spec:
             namespace: default
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
+            namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
             namespace: default
     resources:
       configMaps:
@@ -728,12 +765,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -764,6 +807,9 @@ spec:
             namespace: default
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
+            namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
             namespace: default
     resources:
       certManagerCertificates:
@@ -919,12 +965,18 @@ spec:
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
             namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
+            namespace: default
         roles:
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
           mautrix-whatsapp-secrets-reader:
             name: mautrix-whatsapp-secrets-reader
+            namespace: default
+          postmoogle-secrets-reader:
+            name: postmoogle-secrets-reader
             namespace: default
         secretStores:
           authelia:
@@ -955,6 +1007,9 @@ spec:
             namespace: default
           mautrix-whatsapp-appservice:
             name: mautrix-whatsapp-appservice
+            namespace: default
+          postmoogle-appservice:
+            name: postmoogle-appservice
             namespace: default
     resources:
       externalSecrets:
@@ -1005,6 +1060,13 @@ spec:
               kind: ServiceAccount
               name: tuwunel-reader
               namespace: mautrix-whatsapp
+        postmoogle-secrets-reader:
+          roleRef: ref:postmoogle-secrets-reader
+          subjects:
+            tuwunel-reader:
+              kind: ServiceAccount
+              name: tuwunel-reader
+              namespace: postmoogle
       roles:
         mautrix-signal-secrets-reader:
           rules:
@@ -1024,6 +1086,17 @@ spec:
               - ""
               resourceNames:
               - mautrix-whatsapp-appservice
+              resources:
+              - secrets
+              verbs:
+              - get
+        postmoogle-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - postmoogle-appservice
               resources:
               - secrets
               verbs:
@@ -1093,6 +1166,14 @@ spec:
               encoding: hex
               length: "32"
         mautrix-whatsapp-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
+              encoding: hex
+              length: "32"
+        postmoogle-appservice:
           fields:
             as-token:
               encoding: hex

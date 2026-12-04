@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../base/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../base/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "defaults": {
+      "$ref": "../../base/schema/values.schema.json#/properties/defaults"
+    },
+    "resources": {
+      "$ref": "../../base/schema/values.schema.json#/properties/resources"
+    },
+    "mailDomain": {
+      "default": "",
+      "description": "The domain of the mailboxes (`<name>@<mailDomain>`): `postmoogle.<domain>` when empty.",
+      "type": "string"
+    },
+    "admins": {
+      "default": [],
+      "description": "The admins of the bot (`!pm users`, `!pm dkim`, ...): Matrix IDs or patterns, like `@alice:matrix.example.com`. The users who may create mailboxes are set by an admin with `!pm users`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "mailboxes": {
+      "default": [],
+      "description": "The mailboxes the bot sets up by itself at each start: a room for each one, its owner is invited.",
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "The mailbox, its domain must be `mailDomain`.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The Matrix user who owns the mailbox (`@alice:matrix.example.com`), invited to its room.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of the room, the address by default.",
+            "type": "string"
+          },
+          "relay": {
+            "description": "The SMTP relay used to send from this mailbox: `smtp://user:password@host:port`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "owner"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "relay": {
+      "additionalProperties": false,
+      "description": "The relay of the outgoing emails, no authentication (the relay of the edge nodes, `edge-relay.edge.svc.cluster.local`).",
+      "properties": {
+        "host": {
+          "default": "",
+          "description": "The host of the relay, empty to send the emails directly.",
+          "type": "string"
+        },
+        "port": {
+          "default": 2525,
+          "description": "The port of the relay.",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "object"
+}
