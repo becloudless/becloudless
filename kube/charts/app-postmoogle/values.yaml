@@ -19,10 +19,10 @@
 # an edge node): set `relay` in the cluster values of the release `postmoogle`.
 # The domains of `extraDomains` (the mail server of the domain of the app, for example) are the other domains of the bot: a mailbox of the bot is
 # `<name>@<domain>` for each of them (the name of a mailbox is the same for all the domains), a reply to an email sent to one is sent from that address, and the
-# room of a mailbox sends its new emails from the domain it is set to (`!pm domain`, or the `mailboxes` below). The emails to these domains come from the
-# mail server of the cluster (a forward of its account), the MX of the domain stays its own. The bot refuses the emails whose sender has one of its domains
-# (it only accepts them from its own mailboxes), and signs the emails it sends with the key of `!pm dkim`: its record `postmoogle._domainkey.<domain>` is
-# to publish for each domain.
+# room of a mailbox sends its new emails from the domain it is set to (`!pm domain`, or the `mailboxes` below). The upstream bot refuses every email whose
+# envelope sender has one of its domains, and mailu rewrites the envelope sender of its forwards to its own domain (SRS): the image of the bot is
+# built here (docker/misc/postmoogle) to accept the SRS senders. The bot signs the emails it sends with the key of `!pm dkim`: its record
+# `postmoogle._domainkey.<domain>` is to publish for each domain.
 # The bot is a user of the homeserver, which has no login with a password: it is an application service of tuwunel with no URL (its registration is made
 # by the app `tuwunel`, `postmoogle-appservice`, copied here by external-secrets), and at each start the init container logs in with its token, as
 # the same device (the keys of the encryption of the bot, in the database, stay valid), the new access token is in a file of the environment of the bot.
