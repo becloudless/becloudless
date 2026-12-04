@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../base/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../base/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "defaults": {
+      "$ref": "../../base/schema/values.schema.json#/properties/defaults"
+    },
+    "resources": {
+      "$ref": "../../base/schema/values.schema.json#/properties/resources"
+    },
+    "maxRunners": {
+      "default": 4,
+      "description": "The jobs that run at the same time: the other ones wait for a runner to end.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "pollInterval": {
+      "default": 5,
+      "description": "The seconds between two requests of the scaler to Forgejo: the time a job waits at least for its runner.",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "jobTimeout": {
+      "default": "3h",
+      "description": "The time a job may run (a Go duration, the one of Forgejo is 3h by default, the shortest wins).",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$",
+      "type": "string"
+    },
+    "labels": {
+      "default": [
+        "docker:docker://docker.io/library/node:lts-bookworm",
+        "ubuntu-latest:docker://docker.io/library/node:lts-bookworm"
+      ],
+      "description": "The labels of the runners (`runs-on` of the workflows): `<label>:docker://<image>`, the image of the job. The scaler only starts a runner for the jobs that run on these labels.",
+      "items": {
+        "pattern": "^[^:,\\s]+:docker://\\S+$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "dockerDataSize": {
+      "default": "20Gi",
+      "description": "The size the images, the layers and the volumes of a job may take on the disk of the node (an emptyDir: gone with the pod).",
+      "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$",
+      "type": "string"
+    }
+  },
+  "type": "object"
+}
