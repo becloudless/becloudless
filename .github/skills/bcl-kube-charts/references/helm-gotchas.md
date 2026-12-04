@@ -35,6 +35,10 @@ cp "$chart_dir"/tests/*.yaml "$tmp/tests/"
 
 The wrapper chart name hardcoded in `ci/run.sh` and `tests/run.sh` must match the one used by the goldens (`# Source:` line); a mismatch after a chart rename fails every case.
 
+## Text with `{{` in the values of a sub-release
+
+The strings of `resources.fluxHelmReleases.<id>.values` are rendered as templates twice: by the app chart, then by the release itself (`base-loader`, defaults mutation `tpl`). A file with Go template syntax of another tool (a webhook receiver, `block.super` of Django) needs both escapes: put `{{ "{{ \"{{\" }}" }}` (raw string in sprig `replace "{{"`) where it must end as `{{`. One level only leaves a bare `{{` and the release fails with `function "X" not defined`. Check by rendering the extracted `.spec.values` of the HelmRelease with `helm template x kube/charts/base-loader -f values.yaml`. Files read with `.Files.Get` in a feature template (`app-alertmanager-matrix/templates/_config.tpl`) keep the script and the config highlighted and testable.
+
 ## Refactors that leave stale files
 
 After renaming a chart or generator directory, an old copy (`build/`, `generate/`, `_computeMetadata.tpl`) can reappear untracked. Check `git status --short` for siblings with the old name before and after, diff against the new one, then delete.

@@ -49,6 +49,20 @@ spec:
     - ports:
       - port: "29318"
         protocol: TCP
+  - toFQDNs:
+    - matchName: matrix.gateway.unifiedpush.org
+    - matchName: matrix.org
+    - matchName: ntfy.test.com
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEntities:
+    - ingress
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: tuwunel
@@ -57,6 +71,15 @@ spec:
   - fromEndpoints:
     - matchLabels:
         k8s:app.kubernetes.io/component: tuwunel-adminsync
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: alertmanager-matrix
+        k8s:app.kubernetes.io/instance: alertmanager-matrix
+        k8s:io.kubernetes.pod.namespace: alertmanager-matrix
     toPorts:
     - ports:
       - port: "8008"
@@ -229,6 +252,9 @@ spec:
             name: tuwunel-oidc
             namespace: default
         roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -239,6 +265,9 @@ spec:
             name: postmoogle-secrets-reader
             namespace: default
         roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -271,6 +300,9 @@ spec:
         stringSecrets:
           adminsync-appservice:
             name: adminsync-appservice
+            namespace: default
+          alertmanager-appservice:
+            name: alertmanager-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -317,6 +349,18 @@ spec:
                         name: ref:adminsync-appservice
                     TUWUNEL_APPSERVICE__ADMINSYNC__SENDER_LOCALPART: adminsync
                     TUWUNEL_APPSERVICE__ADMINSYNC__USERS: '[{exclusive=true, regex="^@adminsync:"}]'
+                    TUWUNEL_APPSERVICE__ALERTMANAGER__ALIASES: '[{exclusive=true,
+                      regex="^#alerts:"}]'
+                    TUWUNEL_APPSERVICE__ALERTMANAGER__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:alertmanager-appservice
+                    TUWUNEL_APPSERVICE__ALERTMANAGER__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:alertmanager-appservice
+                    TUWUNEL_APPSERVICE__ALERTMANAGER__SENDER_LOCALPART: alertmanager
+                    TUWUNEL_APPSERVICE__ALERTMANAGER__USERS: '[{exclusive=true, regex="^@alertmanager:"}]'
                     TUWUNEL_APPSERVICE__POSTMOOGLE__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -516,6 +560,9 @@ spec:
             name: tuwunel-oidc
             namespace: default
         roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -526,6 +573,9 @@ spec:
             name: postmoogle-secrets-reader
             namespace: default
         roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -558,6 +608,9 @@ spec:
         stringSecrets:
           adminsync-appservice:
             name: adminsync-appservice
+            namespace: default
+          alertmanager-appservice:
+            name: alertmanager-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -800,6 +853,9 @@ spec:
             name: tuwunel-oidc
             namespace: default
         roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -810,6 +866,9 @@ spec:
             name: postmoogle-secrets-reader
             namespace: default
         roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -842,6 +901,9 @@ spec:
         stringSecrets:
           adminsync-appservice:
             name: adminsync-appservice
+            namespace: default
+          alertmanager-appservice:
+            name: alertmanager-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -1000,6 +1062,9 @@ spec:
             name: tuwunel-oidc
             namespace: default
         roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -1010,6 +1075,9 @@ spec:
             name: postmoogle-secrets-reader
             namespace: default
         roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -1042,6 +1110,9 @@ spec:
         stringSecrets:
           adminsync-appservice:
             name: adminsync-appservice
+            namespace: default
+          alertmanager-appservice:
+            name: alertmanager-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -1087,6 +1158,13 @@ spec:
           refreshInterval: 1h
           secretStoreRef: ref:authelia
       roleBindings:
+        alertmanager-secrets-reader:
+          roleRef: ref:alertmanager-secrets-reader
+          subjects:
+            tuwunel-reader:
+              kind: ServiceAccount
+              name: tuwunel-reader
+              namespace: alertmanager-matrix
         mautrix-signal-secrets-reader:
           roleRef: ref:mautrix-signal-secrets-reader
           subjects:
@@ -1109,6 +1187,17 @@ spec:
               name: tuwunel-reader
               namespace: postmoogle
       roles:
+        alertmanager-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - alertmanager-appservice
+              resources:
+              - secrets
+              verbs:
+              - get
         mautrix-signal-secrets-reader:
           rules:
             secrets:
@@ -1196,6 +1285,14 @@ spec:
               encoding: hex
               length: "32"
             password:
+              encoding: hex
+              length: "32"
+        alertmanager-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
               encoding: hex
               length: "32"
         mautrix-signal-appservice:

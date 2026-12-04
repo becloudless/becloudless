@@ -82,6 +82,17 @@ resources:
             grafana:
               matchLabels: {app.kubernetes.io/name: grafana}
           toPorts: [9093]
+      egress:
+        alertmanager-matrix: # the receiver of the app `alertmanager-matrix`: the alerts in a Matrix room
+          toEndpoints:
+            alertmanager-matrix:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": alertmanager-matrix, "k8s:app.kubernetes.io/instance": alertmanager-matrix, "k8s:app.kubernetes.io/component": alertmanager-matrix}
+          toPorts: [8080]
+        ntfy: # the app `ntfy`: the critical alerts on the phone
+          toEndpoints:
+            ntfy:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": ntfy, "k8s:app.kubernetes.io/instance": ntfy, "k8s:app.kubernetes.io/component": ntfy}
+          toPorts: [8080]
 
     grafana:
       endpointSelector:

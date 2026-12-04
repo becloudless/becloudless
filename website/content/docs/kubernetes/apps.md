@@ -10,6 +10,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 
 | App | Category | Description |
 |---|---|---|
+| `alertmanager-matrix` | Observability | Receiver of Alertmanager that posts the alerts in a Matrix room of `tuwunel` (notifications on the phone with Element X) |
 | `authelia` | Security | Single sign-on (SSO) and two-factor authentication proxy |
 | `bcl` | Platform | BeCloudLess internal cluster services |
 | `cert-manager` | Security | Automatic TLS certificate issuance (Let's Encrypt / internal CA) |
@@ -40,6 +41,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms) |
 | `multus` | Networking | Meta-CNI plugin for attaching multiple network interfaces to pods |
 | `multus-config` | Networking | NetworkAttachmentDefinitions for Multus |
+| `ntfy` | Observability | Self-hosted notification server: the critical alerts of Alertmanager on the phone, and the UnifiedPush distributor (Matrix push gateway) of Element X, with no Google or other server |
 | `paperless` | Productivity | Document management with OCR and full text search (Paperless-ngx), SSO with Authelia |
 | `edge` | Networking | Entry point of the cluster through the edge nodes (WireGuard tunnels the cluster dials, the address of the clients kept with the PROXY protocol), and of the LAN |
 | `prometheus` | Observability | Prometheus + Grafana monitoring stack |

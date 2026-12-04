@@ -10,8 +10,10 @@
 # by name: `templates/features/_federation.tpl`), and the delegation (`/.well-known/matrix/server` is `matrix.<domain>:443`, the port of the
 # Gateway). The other server has to list this one the same way. Its users are invited to the rooms of this server, or invite this one's: a room
 # of the other server is joined from a client with its alias or its id. The keys of a server are asked to it and to nobody else.
-# No mails, no push notifications (they need the egress to the push
-# gateway of the clients), no URL previews, no TURN (the voice and video calls between two users on different networks need one).
+# No mails, no URL previews, no TURN (the voice and video calls between two users on different networks need one). No push notifications either, until
+# `pushGateways` lists the push gateways of the clients (the egress to them): `matrix.org` for the Element X apps that use Firebase or APNs,
+# `matrix.gateway.unifiedpush.org` for the ones with UnifiedPush. The notification only carries the id of the event, the client reads the message itself.
+# `ntfy.<domain>` (the app `ntfy`, which has a Matrix push gateway) is the gateway of the Element X apps with UnifiedPush, with no server outside of the cluster.
 # SSO: the login with a password is disabled and so is the registration: the only way in is authelia, and a user of the groups
 #    `app_tuwunel` gets an account (`@<preferred_username>:matrix.<domain>`) at its first login. The first user to
 #    log in is made an administrator of the server by tuwunel (it joins the admin room `#admins`, where the commands start with `!admin`),
@@ -34,6 +36,8 @@
 # The bot of the app `postmoogle` (emails in rooms) is an application service too, with no URL (nothing is sent to it) and no device management: its
 #    user is created here, and the app logs in as it with the token of its registration (the `postmoogle-appservice` secret, read the same way by the
 #    role `postmoogle-secrets-reader`), as the login with a password is disabled.
+# The bot of the app `alertmanager-matrix` (the alerts of Alertmanager in a room) is the same kind of application service (`alertmanager-appservice`,
+#    role `alertmanager-secrets-reader`), and it also owns the alias `#alerts` (it creates the room of the alerts with it).
 
 resources:
 
@@ -63,6 +67,11 @@ resources:
           fromEndpoints:
             postmoogle:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": postmoogle, "k8s:app.kubernetes.io/instance": postmoogle, "k8s:app.kubernetes.io/component": postmoogle}
+          toPorts: [8008]
+        alertmanager-matrix: # the bot of the app `alertmanager-matrix` (the alerts in a room): it is a client of the server
+          fromEndpoints:
+            alertmanager-matrix:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": alertmanager-matrix, "k8s:app.kubernetes.io/instance": alertmanager-matrix, "k8s:app.kubernetes.io/component": alertmanager-matrix}
           toPorts: [8008]
         adminsync: # the CronJob `tuwunel-adminsync`: the members of the admin room, and its commands
           fromEndpoints:
@@ -208,6 +217,14 @@ resources:
                 hs-token: # tuwunel to the bot (never used: the appservice has no URL)
                   encoding: hex
                   length: "32"
+            alertmanager-appservice: # the registration of the bot of the app `alertmanager-matrix`, copied by it
+              fields:
+                as-token: # the bot to tuwunel (its login, and the creation of the room of the alerts)
+                  encoding: hex
+                  length: "32"
+                hs-token: # tuwunel to the bot (never used: the appservice has no URL)
+                  encoding: hex
+                  length: "32"
 
           # lets the app `mautrix-signal` (its SecretStore) read the tokens of its registration, and only this secret
           roles:
@@ -234,6 +251,14 @@ resources:
                   resources: [ secrets ]
                   resourceNames: [ postmoogle-appservice ]
                   verbs: [ get ]
+            # the same for the app `alertmanager-matrix`
+            alertmanager-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ alertmanager-appservice ]
+                  verbs: [ get ]
 
           roleBindings:
             mautrix-signal-secrets-reader:
@@ -257,6 +282,13 @@ resources:
                   kind: ServiceAccount
                   name: tuwunel-reader
                   namespace: postmoogle
+            alertmanager-secrets-reader:
+              roleRef: ref:alertmanager-secrets-reader
+              subjects:
+                tuwunel-reader:
+                  kind: ServiceAccount
+                  name: tuwunel-reader
+                  namespace: alertmanager-matrix
 
     tuwunel:
       dependsOn:
@@ -411,6 +443,19 @@ resources:
                             key: hs-token
                         TUWUNEL_APPSERVICE__POSTMOOGLE__SENDER_LOCALPART: postmoogle
                         TUWUNEL_APPSERVICE__POSTMOOGLE__USERS: '[{exclusive=true, regex="^@postmoogle:"}]'
+                        # The bot of the app `alertmanager-matrix`, the same (no URL, no device management), and the alias of the room of the alerts is in
+                        # its namespace: an appservice only creates the aliases of its namespace.
+                        TUWUNEL_APPSERVICE__ALERTMANAGER__AS_TOKEN:
+                          secretKeyRef:
+                            name: ref:alertmanager-appservice
+                            key: as-token
+                        TUWUNEL_APPSERVICE__ALERTMANAGER__HS_TOKEN:
+                          secretKeyRef:
+                            name: ref:alertmanager-appservice
+                            key: hs-token
+                        TUWUNEL_APPSERVICE__ALERTMANAGER__SENDER_LOCALPART: alertmanager
+                        TUWUNEL_APPSERVICE__ALERTMANAGER__USERS: '[{exclusive=true, regex="^@alertmanager:"}]'
+                        TUWUNEL_APPSERVICE__ALERTMANAGER__ALIASES: '[{exclusive=true, regex="^#alerts:"}]'
                       probe:
                         httpGet:
                           path: /_matrix/client/versions
@@ -608,3 +653,9 @@ federation: {}
 # Lets the servers of `federation` list (browse) the public rooms of this server, its room directory: false by default. Without it they can still
 # join a public room by its alias, they just cannot list the rooms.
 federationListPublicRooms: false
+
+# The push gateways of the clients, the host names tuwunel may send the push notifications to (port 443): none by default, which means no push
+# notification (a client that is not open does not hear of its messages). `matrix.org` is the one of the Element X apps with Firebase or APNs,
+# `matrix.gateway.unifiedpush.org` the one of the Element X apps with UnifiedPush, `ntfy.<domain>` the one of the app `ntfy` (a server of the cluster, the UnifiedPush
+# distributor of the phone).
+pushGateways: []

@@ -269,6 +269,12 @@ apps:
     appChart:
       name: app-vaultwarden
 
+  ntfy: # the notifications on the phone (the critical alerts of Alertmanager, the UnifiedPush of Element X), its password for Alertmanager is read by `prometheus`
+    groups:
+      extra: true
+    appChart:
+      name: app-ntfy
+
   tuwunel:
     groups:
       extra: true
@@ -302,6 +308,13 @@ apps:
       matrix: true
     appChart:
       name: app-postmoogle
+
+  alertmanager-matrix: # the alerts of Alertmanager in a room of tuwunel (registered by tuwunel, its token is copied from it)
+    groups:
+      extra: true
+      matrix: true
+    appChart:
+      name: app-alertmanager-matrix
 
   element:
     groups:

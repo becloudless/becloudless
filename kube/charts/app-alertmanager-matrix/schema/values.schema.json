@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../base/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../base/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "defaults": {
+      "$ref": "../../base/schema/values.schema.json#/properties/defaults"
+    },
+    "resources": {
+      "$ref": "../../base/schema/values.schema.json#/properties/resources"
+    },
+    "users": {
+      "default": [],
+      "description": "The users invited in the room of the alerts: their ids on the homeserver (the `preferred_username` of authelia), `n0rad` is `@n0rad:matrix.<domain>`. A user that left the room is not invited again.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "roomName": {
+      "default": "Alerts",
+      "description": "The name of the room of the alerts, set when it is created.",
+      "type": "string"
+    }
+  },
+  "type": "object"
+}

@@ -1,0 +1,495 @@
+---
+# Source: app-ntfy/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ntfy
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: ntfy-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: ntfy
+      app.kubernetes.io/instance: ntfy
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/name: alertmanager
+        k8s:io.kubernetes.pod.namespace: prometheus
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+---
+# Source: app-ntfy/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ntfy
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: ntfy-pre
+  - name: ntfy-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      ntfy:
+        configMaps:
+          ntfy:
+            name: ntfy
+            namespace: default
+        deployments:
+          ntfy:
+            labels:
+              app.kubernetes.io/component: ntfy
+              app.kubernetes.io/instance: ntfy
+            name: ntfy
+            namespace: default
+        services:
+          ntfy:
+            name: ntfy
+            namespace: default
+      ntfy-integration:
+        certManagerCertificates:
+          ntfy-gateway:
+            name: ntfy-gateway
+            namespace: default
+            secretName: tls-ntfy-gateway
+        httpRoutes:
+          ntfy:
+            name: ntfy
+            namespace: default
+        listenerSets:
+          ntfy:
+            name: ntfy
+            namespace: default
+      ntfy-pre:
+        roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
+        roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
+        stringSecrets:
+          ntfy-alertmanager:
+            name: ntfy-alertmanager
+            namespace: default
+          ntfy-phone:
+            name: ntfy-phone
+            namespace: default
+    resources:
+      configMaps:
+        ntfy:
+          data:
+            entrypoint.sh: |-
+              set -eu
+              hash() { printf '%s\n%s\n' "$1" "$1" | ntfy user hash; }
+              export NTFY_DATABASE_URL="postgres://app:${DATABASE_PASSWORD}@ntfy-postgresql-rw:5432/app?sslmode=require"
+              export NTFY_AUTH_USERS="alertmanager:$(hash "$ALERTMANAGER_PASSWORD"):user,phone:$(hash "$PHONE_PASSWORD"):user"
+              export NTFY_AUTH_ACCESS="alertmanager:alerts:wo,phone:alerts:ro,phone:up*:rw,*:up*:wo"
+              exec ntfy serve
+      deployments:
+        ntfy:
+          replicas: 1
+          template:
+            spec:
+              containers:
+                ntfy:
+                  command:
+                  - sh
+                  - /config/entrypoint.sh
+                  env:
+                    ALERTMANAGER_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:ntfy-alertmanager
+                    DATABASE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ntfy-postgresql-app
+                    NTFY_AUTH_DEFAULT_ACCESS: deny-all
+                    NTFY_BASE_URL: https://ntfy.test.com
+                    NTFY_BEHIND_PROXY: "true"
+                    NTFY_ENABLE_LOGIN: "true"
+                    NTFY_LISTEN_HTTP: :8080
+                    PHONE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:ntfy-phone
+                  image: binwiederhier/ntfy:v2.38.3
+                  name: ntfy
+                  ports:
+                    http:
+                      containerPort: 8080
+                  probe:
+                    httpGet:
+                      path: /v1/health
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                      readOnly: true
+              securityContext:
+                runAsGroup: 65534
+                runAsUser: 65534
+              volumes:
+                config:
+                  configMap:
+                    name: ref:ntfy
+                  name: config
+      services:
+        ntfy:
+          ports:
+            http:
+              port: 8080
+---
+# Source: app-ntfy/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ntfy-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: ntfy
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      ntfy:
+        configMaps:
+          ntfy:
+            name: ntfy
+            namespace: default
+        deployments:
+          ntfy:
+            labels:
+              app.kubernetes.io/component: ntfy
+              app.kubernetes.io/instance: ntfy
+            name: ntfy
+            namespace: default
+        services:
+          ntfy:
+            name: ntfy
+            namespace: default
+      ntfy-integration:
+        certManagerCertificates:
+          ntfy-gateway:
+            name: ntfy-gateway
+            namespace: default
+            secretName: tls-ntfy-gateway
+        httpRoutes:
+          ntfy:
+            name: ntfy
+            namespace: default
+        listenerSets:
+          ntfy:
+            name: ntfy
+            namespace: default
+      ntfy-pre:
+        roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
+        roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
+        stringSecrets:
+          ntfy-alertmanager:
+            name: ntfy-alertmanager
+            namespace: default
+          ntfy-phone:
+            name: ntfy-phone
+            namespace: default
+    resources:
+      certManagerCertificates:
+        ntfy-gateway:
+          dnsNames:
+            ntfy: ntfy.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-ntfy-gateway
+      httpRoutes:
+        ntfy:
+          hostnames:
+            ntfy: ntfy.test.com
+          parentRefs:
+            ntfy:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: ntfy
+              sectionName: ntfy
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:ntfy
+                  port: 8080
+              timeouts:
+                request: 0s
+      listenerSets:
+        ntfy:
+          listeners:
+            ntfy:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: ntfy.test.com
+              name: ntfy
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:ntfy-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-ntfy/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ntfy-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      ntfy:
+        matchLabels:
+          app.kubernetes.io/component: ntfy
+          app.kubernetes.io/instance: ntfy
+    instances: 2
+---
+# Source: app-ntfy/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ntfy-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      ntfy:
+        configMaps:
+          ntfy:
+            name: ntfy
+            namespace: default
+        deployments:
+          ntfy:
+            labels:
+              app.kubernetes.io/component: ntfy
+              app.kubernetes.io/instance: ntfy
+            name: ntfy
+            namespace: default
+        services:
+          ntfy:
+            name: ntfy
+            namespace: default
+      ntfy-integration:
+        certManagerCertificates:
+          ntfy-gateway:
+            name: ntfy-gateway
+            namespace: default
+            secretName: tls-ntfy-gateway
+        httpRoutes:
+          ntfy:
+            name: ntfy
+            namespace: default
+        listenerSets:
+          ntfy:
+            name: ntfy
+            namespace: default
+      ntfy-pre:
+        roleBindings:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
+        roles:
+          alertmanager-secrets-reader:
+            name: alertmanager-secrets-reader
+            namespace: default
+        stringSecrets:
+          ntfy-alertmanager:
+            name: ntfy-alertmanager
+            namespace: default
+          ntfy-phone:
+            name: ntfy-phone
+            namespace: default
+    resources:
+      roleBindings:
+        alertmanager-secrets-reader:
+          roleRef: ref:alertmanager-secrets-reader
+          subjects:
+            ntfy-reader:
+              kind: ServiceAccount
+              name: ntfy-reader
+              namespace: prometheus
+      roles:
+        alertmanager-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - ntfy-alertmanager
+              resources:
+              - secrets
+              verbs:
+              - get
+      stringSecrets:
+        ntfy-alertmanager:
+          fields:
+            password:
+              encoding: hex
+              length: "32"
+        ntfy-phone:
+          fields:
+            password:
+              encoding: hex
+              length: "32"
