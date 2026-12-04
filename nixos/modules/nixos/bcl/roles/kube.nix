@@ -232,7 +232,7 @@ in
       };
     };
 
-    boot.kernelModules = [ "overlay" "br_netfilter" "bridge" ];
+    boot.kernelModules = [ "overlay" "br_netfilter" "bridge" "tun" ]; # tun: /dev/net/tun for the rootless dockerd of the CI runners (see kubeCrio)
 
 
     boot.kernel.sysctl = {
