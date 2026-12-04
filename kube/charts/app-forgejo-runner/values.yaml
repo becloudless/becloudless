@@ -1,0 +1,461 @@
+# yaml-language-server: $schema=./schema/values.schema.json
+
+# Forgejo Actions runners (https://forgejo.org/docs/latest/admin/actions/runner-installation/) for the Forgejo of `app-forgejo`, on demand: nothing
+# runs while no job waits. The `forgejo-runner-scaler` asks Forgejo (the API of the administrator, `forgejo_admin`: its secret is copied from the
+# namespace of Forgejo by external-secrets, the store `forgejo`, the service account `forgejo-reader`, which the role of `forgejo-pre` allows to read
+# this secret only) for the jobs that wait for the labels below (the jobs of every organization and repository: the runners are global). For each
+# one it registers an ephemeral runner (Forgejo removes it after its job) and starts a Job of Kubernetes (cloned from the suspended CronJob
+# `forgejo-runner`) that runs `forgejo-runner one-job` for this job only: a runner never runs the code of two jobs. Every job has a rootless Docker
+# daemon of its own in its pod (no privileged container, no access to the container runtime of the node): the images are pulled for every job, and
+# the pod and everything it ran are deleted at its end (`ttlSecondsAfterFinished`).
+# The jobs reach Forgejo by its public address (the Gateway) and the internet (ports 80 and 443): every other destination of the cluster is denied
+# by the network policy. At most `maxRunners` jobs run at the same time, the others wait.
+# The cluster needs `/dev/net/tun` in the pods (the network of the rootless daemon, slirp4netns): the CRI-O of the nodes allows it for the pods with
+# the annotation `workload.bcl.tf/tun` (`bcl.role.kube`).
+
+resources:
+
+  ciliumNetworkPolicies:
+    forgejo-runner: # the pods of the jobs, they run the code of the workflows
+      endpointSelector: ref:forgejo-runner
+      egress:
+        forgejo: # the runner polls its job and sends the logs
+          toEndpoints:
+            forgejo:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": forgejo, "k8s:app.kubernetes.io/name": forgejo}
+          toPorts: [3000]
+        gateway: # the public address of Forgejo (the clone urls, the API of the jobs) is the Gateway
+          toEntities: [ingress]
+          toPorts: [443]
+        internet: # the images, the actions (`data.forgejo.org`), the packages: any name, the destinations are chosen by the workflows
+          toFQDNs:
+            any: {matchPattern: "*"}
+          toPorts: [80, 443]
+
+    forgejo-runner-scaler:
+      endpointSelector: ref:forgejo-runner-scaler
+      egress:
+        forgejo: # the API
+          toEndpoints:
+            forgejo:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": forgejo, "k8s:app.kubernetes.io/name": forgejo}
+          toPorts: [3000]
+        kube-apiserver: # the Jobs and their secrets
+          toEntities: [kube-apiserver]
+
+  fluxHelmReleases:
+    forgejo-runner-pre:
+      dependsOn:
+        - name: app-external-secrets
+          namespace: external-secrets
+        - name: forgejo-pre # the right to read the secret of the administrator
+          namespace: forgejo
+      values:
+        resources:
+          serviceAccounts:
+            forgejo-reader:
+              automountServiceAccountToken: false
+
+          secretStores:
+            forgejo:
+              provider:
+                kubernetes:
+                  remoteNamespace: forgejo
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:forgejo-reader
+
+          externalSecrets:
+            # the administrator of Forgejo (the secret of the chart of Forgejo): the scaler registers the runners with its API
+            forgejo-admin:
+              refreshInterval: 1h
+              secretStoreRef: ref:forgejo
+              data:
+                username:
+                  secretKey: username
+                  remoteRef:
+                    key: forgejo-admin
+                    property: username
+                password:
+                  secretKey: password
+                  remoteRef:
+                    key: forgejo-admin
+                    property: password
+
+    forgejo-runner:
+      dependsOn:
+        - ref:forgejo-runner-pre
+      values:
+        resources:
+          serviceAccounts:
+            forgejo-runner-scaler:
+              automountServiceAccountToken: true # the Jobs and the secrets of the namespace
+
+          roles:
+            forgejo-runner-scaler:
+              rules:
+                jobs:
+                  apiGroups: [ batch ]
+                  resources: [ jobs ]
+                  verbs: [ get, list, create, delete ]
+                template: # the Job of a runner is a copy of the template
+                  apiGroups: [ batch ]
+                  resources: [ cronjobs ]
+                  resourceNames: [ forgejo-runner ]
+                  verbs: [ get ]
+                secrets: # the identity of the runners, and the administrator of Forgejo
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  verbs: [ get, list, create, patch, delete ]
+
+          roleBindings:
+            forgejo-runner-scaler:
+              roleRef: ref:forgejo-runner-scaler
+              subjects:
+                forgejo-runner-scaler:
+                  kind: ServiceAccount
+                  name: forgejo-runner-scaler
+
+          configMaps:
+            forgejo-runner: # the configuration of the runners (`forgejo-runner one-job`)
+              data:
+                config.yml: |
+                  log:
+                    level: info
+                    job_level: info
+                  runner:
+                    timeout: {{ .Values.jobTimeout }}
+                    shutdown_timeout: 20s
+                    labels: {{ .Values.labels | toJson }}
+                  cache:
+                    enabled: false # the cache proxy of the runner is not reachable from the containers of the jobs
+                  container:
+                    privileged: false
+
+            forgejo-runner-scaler:
+              data:
+                scaler.sh: |
+                  #!/usr/bin/env bash
+                  set -euo pipefail
+                  # See the comment at the top of the values of the chart app-forgejo-runner.
+                  # env: FORGEJO_URL ADMIN_USER ADMIN_PASSWORD LABELS NAMESPACE MAX_RUNNERS POLL_INTERVAL
+                  # A failed command ends the script: the container is restarted by Kubernetes.
+
+                  auth=$(mktemp)
+                  printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$ADMIN_USER" "$ADMIN_PASSWORD" | base64 -w0)" > "$auth"
+                  api() { curl -sS --fail --max-time 20 -H "@$auth" -H 'Content-Type: application/json' "$@"; }
+                  kube() { kubectl -n "$NAMESPACE" "$@"; }
+                  log() { echo "$(date -u +%T) $*"; }
+
+                  # the name of the Job, of its secret and of the runner of a job of Forgejo: the handle identifies one attempt of the job
+                  runner_name() { printf 'forgejo-runner-%s' "$(printf '%s' "$1" | sha256sum | cut -c1-12)"; }
+
+                  # registers an ephemeral runner, and starts the Job that runs `one-job` for this handle with its identity
+                  create_runner() { # handle, name
+                    local handle=$1 name=$2 runner uid
+                    runner=$(jq -n --arg name "$name" --arg handle "$handle" '{name: $name, description: ("job " + $handle), ephemeral: true}' |
+                      api -d @- "$FORGEJO_URL/api/v1/admin/actions/runners")
+                    jq -n --arg name "$name" --arg uuid "$(jq -er .uuid <<< "$runner")" --arg token "$(jq -er .token <<< "$runner")" \
+                      '{apiVersion: "v1", kind: "Secret", metadata: {name: $name, labels: {"runner.bcl.tf/runner": "true"}}, stringData: {uuid: $uuid, token: $token}}' |
+                      kube apply -f - > /dev/null
+                    uid=$(kube get cronjob forgejo-runner -o json | jq --arg name "$name" --arg handle "$handle" '
+                      {apiVersion: "batch/v1", kind: "Job",
+                       metadata: {name: $name, labels: {"runner.bcl.tf/job": "true"}, annotations: {"runner.bcl.tf/handle": $handle}},
+                       spec: (.spec.jobTemplate.spec
+                         | .template.spec.containers |= map(if .name == "runner" then .env = ((.env // []) + [{name: "HANDLE", value: $handle}]) else . end)
+                         | .template.spec.volumes |= map(if .name == "runner" then .secret.secretName = $name else . end))}' |
+                      kube create -f - -o jsonpath='{.metadata.uid}')
+                    # the secret goes with the Job
+                    jq -n --arg name "$name" --arg uid "$uid" '{metadata: {ownerReferences: [{apiVersion: "batch/v1", kind: "Job", name: $name, uid: $uid}]}}' |
+                      kube patch secret "$name" --type merge --patch-file /dev/stdin > /dev/null
+                  }
+
+                  reconcile() {
+                    local waiting jobs active handle name state
+                    # `null` when no job waits
+                    waiting=$(api "$FORGEJO_URL/api/v1/admin/actions/runners/jobs?labels=$LABELS" | jq -r '.[]? | select(.status == "waiting") | .handle')
+                    jobs=$(kube get jobs -l runner.bcl.tf/job=true -o json)
+                    active=$(jq '[.items[] | select((.status.succeeded // 0) == 0 and (.status.failed // 0) == 0)] | length' <<< "$jobs")
+                    for handle in $waiting; do
+                      name=$(runner_name "$handle")
+                      # a Job that failed (the node, the daemon) is replaced after a while: its logs are kept for that time
+                      state=$(jq -r --arg name "$name" '.items[] | select(.metadata.name == $name) |
+                        if (.status.failed // 0) > 0 then (if (now - (.metadata.creationTimestamp | fromdate)) > 120 then "replace" else "failed" end)
+                        else "started" end' <<< "$jobs")
+                      case "$state" in
+                        "")
+                          if [ "$active" -ge "$MAX_RUNNERS" ]; then log "$MAX_RUNNERS runners are running, the job $handle waits"; break; fi
+                          log "job $handle: starting $name"
+                          create_runner "$handle" "$name"
+                          active=$((active + 1)) ;;
+                        replace)
+                          log "job $handle: $name failed, deleting it to start another one"
+                          kube delete job "$name" --wait=false > /dev/null ;;
+                      esac
+                    done
+                  }
+
+                  # the objects left by a scaler that stopped in the middle: a secret without its Job, and an ephemeral runner never used (Forgejo
+                  # removes the runner that ran its job) without its Job
+                  garbage_collect() {
+                    local names name page runners orphans id
+                    names=$(kube get jobs -l runner.bcl.tf/job=true -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+                    for name in $(kube get secrets -l runner.bcl.tf/runner=true -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do
+                      if ! grep -qx "$name" <<< "$names"; then
+                        log "the secret $name has no Job, deleting it"
+                        kube delete secret "$name" > /dev/null
+                      fi
+                    done
+                    orphans=""
+                    page=1
+                    while :; do
+                      runners=$(api "$FORGEJO_URL/api/v1/admin/actions/runners?limit=50&page=$page")
+                      [ "$(jq length <<< "$runners")" -gt 0 ] || break
+                      orphans+=$(jq -r '.[] | select(.ephemeral and (.name | startswith("forgejo-runner-"))) | "\(.id) \(.name)"' <<< "$runners")$'\n'
+                      page=$((page + 1))
+                    done
+                    while read -r id name; do
+                      [ -n "$id" ] || continue
+                      if ! grep -qx "$name" <<< "$names"; then
+                        log "the runner $name has no Job, deleting it"
+                        api -X DELETE "$FORGEJO_URL/api/v1/admin/actions/runners/$id" > /dev/null
+                      fi
+                    done <<< "$orphans"
+                  }
+
+                  cycle=0
+                  while true; do
+                    reconcile
+                    cycle=$((cycle + 1))
+                    if [ $((cycle % 12)) -eq 0 ]; then garbage_collect; fi
+                    sleep "$POLL_INTERVAL"
+                  done
+
+          deployments:
+            forgejo-runner-scaler:
+              replicas: 1
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  serviceAccountName: forgejo-runner-scaler
+                  containers:
+                    scaler:
+                      name: scaler
+                      image: docker.io/alpine/k8s:1.37.2 # renovate: versioning=loose
+                      command: [ bash, /scripts/scaler.sh ]
+                      env:
+                        FORGEJO_URL: http://forgejo-http.forgejo.svc.cluster.local:3000
+                        NAMESPACE: "{{ .Release.Namespace }}"
+                        LABELS: '{{ range $index, $label := .Values.labels }}{{ if $index }},{{ end }}{{ index (splitList ":" $label) 0 }}{{ end }}'
+                        MAX_RUNNERS: '{{ .Values.maxRunners }}'
+                        POLL_INTERVAL: '{{ .Values.pollInterval }}'
+                        ADMIN_USER:
+                          secretKeyRef:
+                            name: forgejo-admin
+                            key: username
+                        ADMIN_PASSWORD:
+                          secretKeyRef:
+                            name: forgejo-admin
+                            key: password
+                      securityContext:
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        script:
+                          name: script
+                          mountPath: /scripts
+                          readOnly: true
+                  volumes:
+                    script:
+                      name: script
+                      configMap:
+                        name: ref:forgejo-runner-scaler
+
+          # The template of the Jobs of the scaler: it never runs itself (suspended, and the schedule is a date that does not exist).
+          cronJobs:
+            forgejo-runner:
+              schedule: "0 0 31 2 *"
+              suspend: true
+              jobTemplate:
+                spec:
+                  backoffLimit: 0
+                  ttlSecondsAfterFinished: 600
+                  activeDeadlineSeconds: 14400 # the timeout of a job (`jobTimeout`) and an hour for the start and the end
+                  template:
+                    metadata:
+                      annotations:
+                        # the rootless Docker daemon: it creates user namespaces (no seccomp profile, no AppArmor, `procMount: Unmasked`), setuid
+                        # helpers (`newuidmap`) and writes in its root filesystem
+                        policy.bcl.tf/skipContainerSetNoPrivilegeEscalation: "true"
+                        policy.bcl.tf/skipPodSetSeccompProfile: "true"
+                        policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true"
+                        workload.bcl.tf/tun: "" # CRI-O gives `/dev/net/tun` (the network of the daemon, slirp4netns) to the pods that ask for it
+                        io.kubernetes.cri-o.Devices: /dev/net/tun
+                    spec:
+                      restartPolicy: Never
+                      automountServiceAccountToken: false # the code of the workflows must not reach the API of the cluster
+                      hostUsers: false # the API requires it for `procMount: Unmasked` (Kyverno only sets it on the pods)
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        seccompProfile:
+                          type: Unconfined
+                      initContainers:
+                        config: # the ids of the user of the rootless daemon (`/etc/subuid` and `/etc/subgid` of its container)
+                          name: config
+                          image: code.forgejo.org/forgejo/runner:13.3.0
+                          command: [/bin/sh, -c]
+                          # the user namespace of the pod only has 65536 ids, and the range must not contain 0 (newuidmap refuses it). A ConfigMap
+                          # loses the last newline of the file, which newuidmap refuses too.
+                          args:
+                            - printf 'rootless:1:999\nrootless:1001:64535\n' | tee /ids/subuid > /ids/subgid
+                          securityContext:
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            ids:
+                              name: ids
+                              mountPath: /ids
+                        # The Docker daemon of the job, without root. A sidecar: the runner starts when it answers and it stops when the runner ends
+                        # (the Job ends). `/run` is copied up for containerd: the socket is in its own volume, outside of it. The iptables of the
+                        # daemon are needed by the network of the containers of the job. rootlesskit is started directly: the entrypoint of the
+                        # image publishes the ports, which needs another network.
+                        dockerd:
+                          name: dockerd
+                          restartPolicy: Always
+                          image: docker.io/library/docker:29.10.1-dind-rootless
+                          command: [/bin/sh, -c]
+                          args:
+                            - >-
+                              exec rootlesskit --net=slirp4netns --mtu=1500 --disable-host-loopback --port-driver=builtin
+                              --copy-up=/etc --copy-up=/run --propagation=rslave
+                              dockerd -H unix:///docker-socket/docker.sock
+                          env:
+                            DOCKER_HOST: unix:///docker-socket/docker.sock
+                            XDG_RUNTIME_DIR: /run/user/1000
+                          probe:
+                            exec:
+                              command: [docker, info]
+                          startupProbe:
+                            timeoutSeconds: 10
+                            failureThreshold: 60
+                          livenessProbe:
+                            timeoutSeconds: 10
+                          readinessProbe:
+                            timeoutSeconds: 10
+                          securityContext:
+                            runAsUser: 1000
+                            runAsGroup: 1000
+                            allowPrivilegeEscalation: true
+                            readOnlyRootFilesystem: false
+                            procMount: Unmasked
+                            appArmorProfile:
+                              type: Unconfined
+                            seccompProfile:
+                              type: Unconfined
+                          volumeMounts:
+                            data:
+                              name: docker-data
+                              mountPath: /home/rootless/.local/share
+                            run:
+                              name: run
+                              mountPath: /run/user/1000
+                            socket:
+                              name: docker-socket
+                              mountPath: /docker-socket
+                            subuid:
+                              name: ids
+                              mountPath: /etc/subuid
+                              subPath: subuid
+                              readOnly: true
+                            subgid:
+                              name: ids
+                              mountPath: /etc/subgid
+                              subPath: subgid
+                              readOnly: true
+                      containers:
+                        runner:
+                          name: runner
+                          image: code.forgejo.org/forgejo/runner:13.3.0
+                          command: [/bin/sh, -c]
+                          # `$HANDLE` (the job) is added by the scaler, the secret `runner` is the one it makes for this runner
+                          args:
+                            - >-
+                              exec forgejo-runner one-job --config /config/config.yml --url "$FORGEJO_URL" --uuid "$(cat /runner/uuid)"
+                              --token-url file:/runner/token --handle "$HANDLE" --wait
+                          env:
+                            FORGEJO_URL: http://forgejo-http.forgejo.svc.cluster.local:3000
+                            DOCKER_HOST: unix:///docker-socket/docker.sock
+                            HOME: /data
+                          securityContext:
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            config:
+                              name: config
+                              mountPath: /config
+                              readOnly: true
+                            runner:
+                              name: runner
+                              mountPath: /runner
+                              readOnly: true
+                            socket:
+                              name: docker-socket
+                              mountPath: /docker-socket
+                            data:
+                              name: data
+                              mountPath: /data
+                      volumes:
+                        config:
+                          name: config
+                          configMap:
+                            name: ref:forgejo-runner
+                        runner: # replaced by the scaler: the secret of this runner
+                          name: runner
+                          secret:
+                            secretName: forgejo-runner-template
+                        ids:
+                          name: ids
+                          emptyDir: {}
+                        data:
+                          name: data
+                          emptyDir: {}
+                        docker-data:
+                          name: docker-data
+                          emptyDir:
+                            sizeLimit: "{{ .Values.dockerDataSize }}"
+                        run:
+                          name: run
+                          emptyDir: {}
+                        docker-socket:
+                          name: docker-socket
+                          emptyDir: {}
+
+# The jobs that run at the same time: the other ones wait for a runner to end
+maxRunners: 4
+
+# The seconds between two requests of the scaler to Forgejo: the time a job waits at least for its runner
+pollInterval: 5
+
+# The time a job may run (the one of Forgejo is 3h by default, the shortest wins)
+jobTimeout: 3h
+
+# The labels of the runners (`runs-on` of the workflows): `<label>:docker://<image>`, the image of the job. The scaler only starts a runner for the jobs
+# that run on these labels.
+labels:
+  - docker:docker://docker.io/library/node:lts-bookworm
+  - ubuntu-latest:docker://docker.io/library/node:lts-bookworm
+
+# The size the images, the layers and the volumes of a job may take on the disk of the node (an emptyDir: gone with the pod)
+dockerDataSize: 20Gi

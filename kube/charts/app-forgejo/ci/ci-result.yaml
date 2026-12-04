@@ -52,6 +52,13 @@ spec:
         protocol: TCP
   - fromEndpoints:
     - matchLabels:
+        k8s:io.kubernetes.pod.namespace: forgejo-runner
+    toPorts:
+    - ports:
+      - port: "3000"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
         k8s:app: source-controller
         k8s:io.kubernetes.pod.namespace: flux-system
     - matchLabels:
@@ -305,6 +312,14 @@ spec:
         externalSecrets:
           forgejo-oidc:
             name: forgejo-oidc
+            namespace: default
+        roleBindings:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
+        roles:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
             namespace: default
         secretStores:
           authelia:
@@ -586,6 +601,14 @@ spec:
           forgejo-oidc:
             name: forgejo-oidc
             namespace: default
+        roleBindings:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
+        roles:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
         secretStores:
           authelia:
             name: authelia
@@ -850,6 +873,14 @@ spec:
           forgejo-oidc:
             name: forgejo-oidc
             namespace: default
+        roleBindings:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
+        roles:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
         secretStores:
           authelia:
             name: authelia
@@ -874,6 +905,26 @@ spec:
               secretKey: secret
           refreshInterval: 1h
           secretStoreRef: ref:authelia
+      roleBindings:
+        forgejo-admin-reader:
+          roleRef: ref:forgejo-admin-reader
+          subjects:
+            forgejo-reader:
+              kind: ServiceAccount
+              name: forgejo-reader
+              namespace: forgejo-runner
+      roles:
+        forgejo-admin-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - forgejo-admin
+              resources:
+              - secrets
+              verbs:
+              - get
       secretStores:
         authelia:
           provider:
