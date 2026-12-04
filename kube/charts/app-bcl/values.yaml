@@ -207,9 +207,10 @@ apps:
       name: app-su
 
   # extra
-  prometheus:
+  prometheus: # the monitoring, with the alerts to the phone (group `prometheus`: with `ntfy`)
     groups:
       extra: true
+      prometheus: true
     clusterAdmin: true # CRDs
     appChart:
       name: app-prometheus
@@ -269,9 +270,11 @@ apps:
     appChart:
       name: app-vaultwarden
 
-  ntfy: # the notifications on the phone (the critical alerts of Alertmanager, the UnifiedPush of Element X), its password for Alertmanager is read by `prometheus`
+  ntfy: # the notifications on the phone (the critical alerts of Alertmanager, the UnifiedPush of Element X): required by `prometheus` and `tuwunel` (the receiver and the password of its user, the push gateway)
     groups:
       extra: true
+      prometheus: true
+      matrix: true
     appChart:
       name: app-ntfy
 

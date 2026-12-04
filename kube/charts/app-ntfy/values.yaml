@@ -10,11 +10,10 @@
 # this chart (`ntfy-pre`), nothing is created by hand:
 #  - `alertmanager` publishes (and only that) in the topic `alerts`; its password is `ntfy-alertmanager` and is copied by external-secrets in the namespace
 #    of Alertmanager (the role `alertmanager-secrets-reader` lets the service account `ntfy-reader` of the namespace `prometheus` read this secret, and
-#    only it). The cluster values of `prometheus` set this copy and the receiver (it needs the secret `alertmanager-ntfy` mounted in Alertmanager):
-#      resources.fluxHelmReleases.prometheus-pre.values.resources: a service account `ntfy-reader`, a SecretStore `ntfy` (the kubernetes provider, remote
-#        namespace `ntfy`) and an ExternalSecret `alertmanager-ntfy` (key `password`, remote key `ntfy-alertmanager`)
-#      resources.fluxHelmReleases.prometheus.values.alertmanager.alertmanagerSpec.secrets: [alertmanager-ntfy]
-#      and in the configuration of Alertmanager, the receiver of the critical alerts:
+#    only it). `app-prometheus` does the copy (`prometheus-pre`: a service account `ntfy-reader`, a SecretStore `ntfy` and an ExternalSecret
+#    `alertmanager-ntfy`) and sets the receiver of the critical alerts by default (the secret is mounted in Alertmanager, `password_file`), so this app is
+#    required by `prometheus`: a cluster without it has to remove these from the values of `prometheus`. A cluster that gives its own Alertmanager
+#    configuration (`configSecret`) keeps the same receiver:
 #        receivers:
 #          - name: ntfy
 #            webhook_configs:

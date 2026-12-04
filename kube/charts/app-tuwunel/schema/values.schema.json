@@ -38,8 +38,8 @@
       "type": "boolean"
     },
     "pushGateways": {
-      "default": [],
-      "description": "The push gateways of the clients, the host names tuwunel may send the push notifications to (port 443). None: no push notification. `matrix.org` is the gateway of the Element X apps with Firebase or APNs, `matrix.gateway.unifiedpush.org` the one with UnifiedPush, `ntfy.<domain>` the one of the app `ntfy` (in the cluster).",
+      "default": ["ntfy.{{ .Values.app.domain }}"],
+      "description": "The push gateways of the clients, the host names (templated) tuwunel may send the push notifications to (port 443). The app `ntfy` of the cluster by default; an empty list: no push notification. `matrix.org` is the gateway of the Element X apps with Firebase or APNs, `matrix.gateway.unifiedpush.org` the one with UnifiedPush.",
       "items": {
         "type": "string"
       },

@@ -10,8 +10,8 @@
 # by name: `templates/features/_federation.tpl`), and the delegation (`/.well-known/matrix/server` is `matrix.<domain>:443`, the port of the
 # Gateway). The other server has to list this one the same way. Its users are invited to the rooms of this server, or invite this one's: a room
 # of the other server is joined from a client with its alias or its id. The keys of a server are asked to it and to nobody else.
-# No mails, no URL previews, no TURN (the voice and video calls between two users on different networks need one). No push notifications either, until
-# `pushGateways` lists the push gateways of the clients (the egress to them): `matrix.org` for the Element X apps that use Firebase or APNs,
+# No mails, no URL previews, no TURN (the voice and video calls between two users on different networks need one). Push notifications go through the app `ntfy` of the cluster
+# (`pushGateways`, the egress to the gateways): `matrix.org` for the Element X apps that use Firebase or APNs,
 # `matrix.gateway.unifiedpush.org` for the ones with UnifiedPush. The notification only carries the id of the event, the client reads the message itself.
 # `ntfy.<domain>` (the app `ntfy`, which has a Matrix push gateway) is the gateway of the Element X apps with UnifiedPush, with no server outside of the cluster.
 # SSO: the login with a password is disabled and so is the registration: the only way in is authelia, and a user of the groups
@@ -654,8 +654,9 @@ federation: {}
 # join a public room by its alias, they just cannot list the rooms.
 federationListPublicRooms: false
 
-# The push gateways of the clients, the host names tuwunel may send the push notifications to (port 443): none by default, which means no push
-# notification (a client that is not open does not hear of its messages). `matrix.org` is the one of the Element X apps with Firebase or APNs,
-# `matrix.gateway.unifiedpush.org` the one of the Element X apps with UnifiedPush, `ntfy.<domain>` the one of the app `ntfy` (a server of the cluster, the UnifiedPush
-# distributor of the phone).
-pushGateways: []
+# The push gateways of the clients, the host names tuwunel may send the push notifications to (port 443), templated: the app `ntfy` of the cluster by default (a
+# server of the cluster, the UnifiedPush distributor of the phone, which has a Matrix push gateway: no server outside of the cluster; the app is in the group
+# `matrix` with tuwunel). The list REPLACES this one, an empty list means no push notification (a client that is not open does not hear of its messages).
+# `matrix.org` is the one of the Element X apps with Firebase or APNs, `matrix.gateway.unifiedpush.org` the one of the Element X apps with UnifiedPush.
+pushGateways:
+  - ntfy.{{ .Values.app.domain }}
