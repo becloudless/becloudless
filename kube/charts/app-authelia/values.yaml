@@ -397,6 +397,11 @@ resources:
               - domain_regex: # the Syncthing instance of a user (app-syncthing): the `User` named group has to be the username (no subject needed)
                   - '^(?P<User>[a-z0-9-]+)\.syncthing\.{{ regexQuoteMeta .Values.app.domain }}$'
                 policy: two_factor
+              - domain: # the redirect to the instance of the user (app-syncthing)
+                  - syncthing.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_syncthing' ]
+                policy: two_factor
               - domain:
                   - homer.{{ .Values.app.domain }}
                 subject:

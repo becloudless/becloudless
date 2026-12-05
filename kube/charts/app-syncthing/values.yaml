@@ -6,6 +6,8 @@
 #    `https://<user>.syncthing.<domain>`, behind the Gateway with the forward auth of authelia, which only lets this user in (see its
 #    access control, `domain_regex`). The data of the instance is a volume backed up daily by longhorn. The instances are not exposed
 #    for the synchronization: their devices are reached through the relay below, the instances configure themselves for it;
+#  - `https://syncthing.<domain>`, behind the same forward auth (members of `app_syncthing`): a redirect to the instance of the user
+#    (`remote-user` of authelia), the one link for everybody (homer...);
 #  - a relay (`syncthing-relay`, https://docs.syncthing.net/users/strelaysrv.html), public on the TCP port 22067 of the Gateway (a
 #    TCPRoute, the relay does its own TLS and its clients send no SNI). It is private: it does not join the public pools. A device that
 #    cannot be reached directly is reached through it.
@@ -29,8 +31,81 @@ resources:
         relay: # served by the Gateway service without Envoy: the source is the client itself (public, or in the cluster)
           fromEntities: [world, cluster]
           toPorts: [22067]
+    syncthing:
+      endpointSelector: ref:syncthing
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8080]
 
   fluxHelmReleases:
+
+    # the redirect from `syncthing.<domain>` to `<user>.syncthing.<domain>`: the user is the `Remote-User` header of the forward auth
+    # (set by the Gateway from the answer of authelia, never by the client), checked as a DNS label before it ends up in the location
+    syncthing:
+      values:
+        resources:
+          configMaps:
+            syncthing-redirect:
+              data:
+                default.conf: |
+                  server {
+                    listen 8080;
+                    location = /healthz {
+                      access_log off;
+                      return 200 "ok\n";
+                    }
+                    location / {
+                      if ($http_remote_user !~ "^[a-z0-9-]+$") {
+                        return 403;
+                      }
+                      return 302 https://$http_remote_user.syncthing.{{ .Values.app.domain }}/;
+                    }
+                  }
+          deployments:
+            syncthing:
+              replicas: "{{ .Values.app.scaling.replicas }}"
+              template:
+                spec:
+                  securityContext:
+                    runAsUser: 101
+                    runAsGroup: 101
+                  containers:
+                    nginx:
+                      name: nginx
+                      image: nginxinc/nginx-unprivileged:1.31.7 # renovate: versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8080
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      resources:
+                        requests:
+                          cpu: 10m
+                          memory: 16Mi
+                        limits:
+                          memory: 64Mi
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        conf:
+                          name: conf
+                          mountPath: /etc/nginx/conf.d/default.conf
+                          subPath: default.conf
+                          readOnly: true
+                  volumes:
+                    conf:
+                      name: conf
+                      configMap:
+                        name: ref:syncthing-redirect
+          services:
+            syncthing:
+              ports:
+                http:
+                  port: 8080
 
     syncthing-pre:
       dependsOn:
@@ -144,3 +219,8 @@ resources:
                     syncthing-relay:
                       name: syncthing-relay
                       port: 22067
+
+expose:
+  syncthing:
+    port: 8080
+    auth: authelia

@@ -3,6 +3,27 @@
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
+  name: syncthing
+  namespace: default
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: syncthing
+      app.kubernetes.io/instance: syncthing
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+---
+# Source: app-syncthing/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
   name: syncthing-relay
   namespace: default
 spec:
@@ -18,6 +39,328 @@ spec:
     - ports:
       - port: "22067"
         protocol: TCP
+---
+# Source: app-syncthing/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: syncthing
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      syncthing:
+        configMaps:
+          syncthing-redirect:
+            name: syncthing-redirect
+            namespace: default
+        deployments:
+          syncthing:
+            labels:
+              app.kubernetes.io/component: syncthing
+              app.kubernetes.io/instance: syncthing
+            name: syncthing
+            namespace: default
+        services:
+          syncthing:
+            name: syncthing
+            namespace: default
+      syncthing-integration:
+        certManagerCertificates:
+          syncthing-gateway:
+            name: syncthing-gateway
+            namespace: default
+            secretName: tls-syncthing-gateway
+        httpRoutes:
+          syncthing:
+            name: syncthing
+            namespace: default
+        listenerSets:
+          syncthing:
+            name: syncthing
+            namespace: default
+      syncthing-pre:
+        certManagerCertificates:
+          syncthing-relay-keys:
+            name: syncthing-relay-keys
+            namespace: default
+      syncthing-relay:
+        deployments:
+          syncthing-relay:
+            labels:
+              app.kubernetes.io/component: syncthing-relay
+              app.kubernetes.io/instance: syncthing-relay
+            name: syncthing-relay
+            namespace: default
+        listenerSets:
+          syncthing-relay:
+            name: syncthing-relay
+            namespace: default
+        services:
+          syncthing-relay:
+            name: syncthing-relay
+            namespace: default
+        tcpRoutes:
+          syncthing-relay:
+            name: syncthing-relay
+            namespace: default
+    resources:
+      configMaps:
+        syncthing-redirect:
+          data:
+            default.conf: |-
+              server {
+                listen 8080;
+                location = /healthz {
+                  access_log off;
+                  return 200 "ok\n";
+                }
+                location / {
+                  if ($http_remote_user !~ "^[a-z0-9-]+$") {
+                    return 403;
+                  }
+                  return 302 https://$http_remote_user.syncthing.test.com/;
+                }
+              }
+      deployments:
+        syncthing:
+          replicas: 2
+          template:
+            spec:
+              containers:
+                nginx:
+                  image: nginxinc/nginx-unprivileged:1.31.7
+                  name: nginx
+                  ports:
+                    http:
+                      containerPort: 8080
+                  probe:
+                    httpGet:
+                      path: /healthz
+                  resources:
+                    limits:
+                      memory: 64Mi
+                    requests:
+                      cpu: 10m
+                      memory: 16Mi
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                  volumeMounts:
+                    conf:
+                      mountPath: /etc/nginx/conf.d/default.conf
+                      name: conf
+                      readOnly: true
+                      subPath: default.conf
+              securityContext:
+                runAsGroup: 101
+                runAsUser: 101
+              volumes:
+                conf:
+                  configMap:
+                    name: ref:syncthing-redirect
+                  name: conf
+      services:
+        syncthing:
+          ports:
+            http:
+              port: 8080
+---
+# Source: app-syncthing/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: syncthing-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: syncthing
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      syncthing:
+        configMaps:
+          syncthing-redirect:
+            name: syncthing-redirect
+            namespace: default
+        deployments:
+          syncthing:
+            labels:
+              app.kubernetes.io/component: syncthing
+              app.kubernetes.io/instance: syncthing
+            name: syncthing
+            namespace: default
+        services:
+          syncthing:
+            name: syncthing
+            namespace: default
+      syncthing-integration:
+        certManagerCertificates:
+          syncthing-gateway:
+            name: syncthing-gateway
+            namespace: default
+            secretName: tls-syncthing-gateway
+        httpRoutes:
+          syncthing:
+            name: syncthing
+            namespace: default
+        listenerSets:
+          syncthing:
+            name: syncthing
+            namespace: default
+      syncthing-pre:
+        certManagerCertificates:
+          syncthing-relay-keys:
+            name: syncthing-relay-keys
+            namespace: default
+      syncthing-relay:
+        deployments:
+          syncthing-relay:
+            labels:
+              app.kubernetes.io/component: syncthing-relay
+              app.kubernetes.io/instance: syncthing-relay
+            name: syncthing-relay
+            namespace: default
+        listenerSets:
+          syncthing-relay:
+            name: syncthing-relay
+            namespace: default
+        services:
+          syncthing-relay:
+            name: syncthing-relay
+            namespace: default
+        tcpRoutes:
+          syncthing-relay:
+            name: syncthing-relay
+            namespace: default
+    resources:
+      certManagerCertificates:
+        syncthing-gateway:
+          dnsNames:
+            syncthing: syncthing.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-syncthing-gateway
+      httpRoutes:
+        syncthing:
+          hostnames:
+            syncthing: syncthing.test.com
+          parentRefs:
+            syncthing:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: syncthing
+              sectionName: syncthing
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:syncthing
+                  port: 8080
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+      listenerSets:
+        syncthing:
+          listeners:
+            syncthing:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: syncthing.test.com
+              name: syncthing
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:syncthing-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
 ---
 # Source: app-syncthing/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -110,6 +453,36 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      syncthing:
+        configMaps:
+          syncthing-redirect:
+            name: syncthing-redirect
+            namespace: default
+        deployments:
+          syncthing:
+            labels:
+              app.kubernetes.io/component: syncthing
+              app.kubernetes.io/instance: syncthing
+            name: syncthing
+            namespace: default
+        services:
+          syncthing:
+            name: syncthing
+            namespace: default
+      syncthing-integration:
+        certManagerCertificates:
+          syncthing-gateway:
+            name: syncthing-gateway
+            namespace: default
+            secretName: tls-syncthing-gateway
+        httpRoutes:
+          syncthing:
+            name: syncthing
+            namespace: default
+        listenerSets:
+          syncthing:
+            name: syncthing
+            namespace: default
       syncthing-pre:
         certManagerCertificates:
           syncthing-relay-keys:
@@ -189,6 +562,36 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      syncthing:
+        configMaps:
+          syncthing-redirect:
+            name: syncthing-redirect
+            namespace: default
+        deployments:
+          syncthing:
+            labels:
+              app.kubernetes.io/component: syncthing
+              app.kubernetes.io/instance: syncthing
+            name: syncthing
+            namespace: default
+        services:
+          syncthing:
+            name: syncthing
+            namespace: default
+      syncthing-integration:
+        certManagerCertificates:
+          syncthing-gateway:
+            name: syncthing-gateway
+            namespace: default
+            secretName: tls-syncthing-gateway
+        httpRoutes:
+          syncthing:
+            name: syncthing
+            namespace: default
+        listenerSets:
+          syncthing:
+            name: syncthing
+            namespace: default
       syncthing-pre:
         certManagerCertificates:
           syncthing-relay-keys:
