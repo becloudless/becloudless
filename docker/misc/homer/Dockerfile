@@ -37,6 +37,7 @@ mailu png/mailu.png
 paperless svg/paperless-dark.svg
 prometheus svg/prometheus.svg
 prowlarr svg/prowlarr.svg
+qbittorrent svg/qbittorrent.svg
 radarr svg/radarr.svg
 seafile svg/seafile.svg
 seerr svg/seerr.svg

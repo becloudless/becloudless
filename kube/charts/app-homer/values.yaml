@@ -231,7 +231,7 @@ resources:
                             class: access-immich
                           {{- end }}
                       {{- end }}
-                      {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) }}
+                      {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) (has "qbittorrent" $a) }}
                       - name: "Download"
                         icon: "fas fa-download"
                         items:
@@ -262,6 +262,13 @@ resources:
                             logo: assets/logos/prowlarr.svg
                             url: https://prowlarr.{{ .Values.app.domain }}
                             class: access-prowlarr
+                          {{- end }}
+                          {{- if has "qbittorrent" $a }}
+                          - name: qBittorrent
+                            subtitle: Torrents
+                            logo: assets/logos/qbittorrent.svg
+                            url: https://qbittorrent.{{ .Values.app.domain }}
+                            class: access-qbittorrent
                           {{- end }}
                       {{- end }}
                       {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) }}
@@ -416,6 +423,7 @@ resources:
                         "paperless" "app_paperless"
                         "prometheus" "app_prometheus"
                         "prowlarr" "app_prowlarr"
+                        "qbittorrent" "app_qbittorrent"
                         "radarr" "app_radarr"
                         "seafile" "app_seafile"
                         "seerr" "app_seerr"

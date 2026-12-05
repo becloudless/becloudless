@@ -1,0 +1,145 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# qBittorrent (https://www.qbittorrent.org): the BitTorrent download client (`qbittorrent-nox`, the web UI only).
+#
+# The image is the official one (`qbittorrentofficial/qbittorrent-nox`): it runs with a non root user and a read only root filesystem.
+# The configuration is the file `qBittorrent.conf`, made from a ConfigMap by the init container `config` at each start: the settings
+# changed in the web UI are lost at the next start, change them here (the torrents, their resume data and the categories are not
+# in this file and are kept in the volume `qbittorrent-config`).
+#  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
+#    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
+#    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
+#  - the downloads go in the volume `qbittorrent-downloads` (`/downloads`, temporary files in `/downloads/temp`), the volume is
+#    not shared with another app yet;
+#  - the pod can not be reached from the internet: the peers that connect to it are not possible, the connections are made by the
+#    client only (the egress to the internet is open on every port for the peers, the trackers and DHT).
+
+resources:
+
+  ciliumNetworkPolicies:
+    qbittorrent:
+      endpointSelector: ref:qbittorrent
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8080]
+      egress:
+        internet: # the peers, the trackers, the DHT (any port, TCP and UDP)
+          toEntities: [world]
+
+  fluxHelmReleases:
+    qbittorrent:
+      values:
+        resources:
+          configMaps:
+            qbittorrent-template:
+              data:
+                qBittorrent.conf: |
+                  [BitTorrent]
+                  Session\DefaultSavePath=/downloads
+                  Session\Port=6881
+                  Session\TempPath=/downloads/temp
+                  Session\TempPathEnabled=true
+
+                  [LegalNotice]
+                  Accepted=true
+
+                  [Meta]
+                  MigrationVersion=12
+
+                  [WebUI]
+                  AuthSubnetWhitelist=10.42.0.0/16
+                  AuthSubnetWhitelistEnabled=true
+                  Port=8080
+
+          persistentVolumeClaims:
+            qbittorrent-config:
+              storageClassName: longhorn-db # the resume data of the torrents are written every minute
+              resources:
+                requests:
+                  storage: 1Gi
+
+            qbittorrent-downloads:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 50Gi
+
+          deployments:
+            qbittorrent:
+              replicas: 1 # qBittorrent is not HA ready
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    fsGroup: 1000
+                    fsGroupChangePolicy: OnRootMismatch
+                  initContainers:
+                    config:
+                      name: config
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      command: [ sh, -c, "mkdir -p /config/qBittorrent/config && cp /template/qBittorrent.conf /config/qBittorrent/config/qBittorrent.conf" ]
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        template:
+                          name: template
+                          mountPath: /template
+                          readOnly: true
+                  containers:
+                    qbittorrent:
+                      name: qbittorrent
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8080
+                      env:
+                        TZ: Europe/Paris
+                        QBT_LEGAL_NOTICE: confirm
+                      probe:
+                        tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        downloads:
+                          name: downloads
+                          mountPath: /downloads
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:qbittorrent-config
+                    downloads:
+                      name: downloads
+                      persistentVolumeClaim:
+                        claimName: ref:qbittorrent-downloads
+                    template:
+                      name: template
+                      configMap:
+                        name: ref:qbittorrent-template
+
+          services:
+            qbittorrent:
+              ports:
+                http:
+                  port: 8080
+
+expose:
+  qbittorrent:
+    port: 8080
+    auth: authelia

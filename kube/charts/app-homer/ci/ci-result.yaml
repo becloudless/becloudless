@@ -203,6 +203,11 @@ spec:
                       logo: assets/logos/prowlarr.svg
                       url: https://prowlarr.test.com
                       class: access-prowlarr
+                    - name: qBittorrent
+                      subtitle: Torrents
+                      logo: assets/logos/qbittorrent.svg
+                      url: https://qbittorrent.test.com
+                      class: access-qbittorrent
                 - name: "Personal"
                   icon: "fas fa-user"
                   items:
@@ -415,6 +420,10 @@ spec:
                 default ".access-prowlarr { cursor: not-allowed; } .access-prowlarr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-prowlarr:hover .card { transform: none !important; } body #main-section .access-prowlarr:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_prowlarr)(,|$)" "";
               }
+              map $http_remote_groups $css_qbittorrent {
+                default ".access-qbittorrent { cursor: not-allowed; } .access-qbittorrent .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-qbittorrent:hover .card { transform: none !important; } body #main-section .access-qbittorrent:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_qbittorrent)(,|$)" "";
+              }
               map $http_remote_groups $css_radarr {
                 default ".access-radarr { cursor: not-allowed; } .access-radarr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-radarr:hover .card { transform: none !important; } body #main-section .access-radarr:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_radarr)(,|$)" "";
@@ -453,7 +462,7 @@ spec:
                 location = /assets/access.css {
                   default_type text/css;
                   add_header Cache-Control "no-store" always;
-                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lidarr$css_lldap$css_longhorn$css_mailu$css_paperless$css_prometheus$css_prowlarr$css_radarr$css_seafile$css_seerr$css_sonarr$css_syncthing$css_vaultwarden$css_vikunja";
+                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lidarr$css_lldap$css_longhorn$css_mailu$css_paperless$css_prometheus$css_prowlarr$css_qbittorrent$css_radarr$css_seafile$css_seerr$css_sonarr$css_syncthing$css_vaultwarden$css_vikunja";
                 }
                 location / {
                   proxy_pass http://127.0.0.1:8081;

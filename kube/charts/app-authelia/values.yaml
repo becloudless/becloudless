@@ -434,6 +434,11 @@ resources:
                   - [ 'group:app_prowlarr' ]
                 policy: two_factor
               - domain:
+                  - qbittorrent.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_qbittorrent' ]
+                policy: two_factor
+              - domain:
                   - jellyfin.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_jellyfin' ]
@@ -565,6 +570,10 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: prowlarr
+                qbittorrent:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: qbittorrent
               to:
                 authelia:
                   group: ""

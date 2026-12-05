@@ -1,0 +1,356 @@
+---
+# Source: app-qbittorrent/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: qbittorrent
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: qbittorrent
+      app.kubernetes.io/instance: qbittorrent
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+---
+# Source: app-qbittorrent/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: qbittorrent
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      qbittorrent:
+        configMaps:
+          qbittorrent-template:
+            name: qbittorrent-template
+            namespace: default
+        deployments:
+          qbittorrent:
+            labels:
+              app.kubernetes.io/component: qbittorrent
+              app.kubernetes.io/instance: qbittorrent
+            name: qbittorrent
+            namespace: default
+        persistentVolumeClaims:
+          qbittorrent-config:
+            name: qbittorrent-config
+            namespace: default
+          qbittorrent-downloads:
+            name: qbittorrent-downloads
+            namespace: default
+        services:
+          qbittorrent:
+            name: qbittorrent
+            namespace: default
+      qbittorrent-integration:
+        certManagerCertificates:
+          qbittorrent-gateway:
+            name: qbittorrent-gateway
+            namespace: default
+            secretName: tls-qbittorrent-gateway
+        httpRoutes:
+          qbittorrent:
+            name: qbittorrent
+            namespace: default
+        listenerSets:
+          qbittorrent:
+            name: qbittorrent
+            namespace: default
+    resources:
+      configMaps:
+        qbittorrent-template:
+          data:
+            qBittorrent.conf: |-
+              [BitTorrent]
+              Session\DefaultSavePath=/downloads
+              Session\Port=6881
+              Session\TempPath=/downloads/temp
+              Session\TempPathEnabled=true
+
+              [LegalNotice]
+              Accepted=true
+
+              [Meta]
+              MigrationVersion=12
+
+              [WebUI]
+              AuthSubnetWhitelist=10.42.0.0/16
+              AuthSubnetWhitelistEnabled=true
+              Port=8080
+      deployments:
+        qbittorrent:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                qbittorrent:
+                  env:
+                    QBT_LEGAL_NOTICE: confirm
+                    TZ: Europe/Paris
+                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-1
+                  name: qbittorrent
+                  ports:
+                    http:
+                      containerPort: 8080
+                  probe:
+                    tcpSocket: {}
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    downloads:
+                      mountPath: /downloads
+                      name: downloads
+              initContainers:
+                config:
+                  command:
+                  - sh
+                  - -c
+                  - mkdir -p /config/qBittorrent/config && cp /template/qBittorrent.conf
+                    /config/qBittorrent/config/qBittorrent.conf
+                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-1
+                  name: config
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    template:
+                      mountPath: /template
+                      name: template
+                      readOnly: true
+              securityContext:
+                fsGroup: 1000
+                fsGroupChangePolicy: OnRootMismatch
+              volumes:
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:qbittorrent-config
+                downloads:
+                  name: downloads
+                  persistentVolumeClaim:
+                    claimName: ref:qbittorrent-downloads
+                template:
+                  configMap:
+                    name: ref:qbittorrent-template
+                  name: template
+      persistentVolumeClaims:
+        qbittorrent-config:
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: longhorn-db
+        qbittorrent-downloads:
+          resources:
+            requests:
+              storage: 50Gi
+          storageClassName: longhorn-files
+      services:
+        qbittorrent:
+          ports:
+            http:
+              port: 8080
+---
+# Source: app-qbittorrent/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: qbittorrent-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: qbittorrent
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      qbittorrent:
+        configMaps:
+          qbittorrent-template:
+            name: qbittorrent-template
+            namespace: default
+        deployments:
+          qbittorrent:
+            labels:
+              app.kubernetes.io/component: qbittorrent
+              app.kubernetes.io/instance: qbittorrent
+            name: qbittorrent
+            namespace: default
+        persistentVolumeClaims:
+          qbittorrent-config:
+            name: qbittorrent-config
+            namespace: default
+          qbittorrent-downloads:
+            name: qbittorrent-downloads
+            namespace: default
+        services:
+          qbittorrent:
+            name: qbittorrent
+            namespace: default
+      qbittorrent-integration:
+        certManagerCertificates:
+          qbittorrent-gateway:
+            name: qbittorrent-gateway
+            namespace: default
+            secretName: tls-qbittorrent-gateway
+        httpRoutes:
+          qbittorrent:
+            name: qbittorrent
+            namespace: default
+        listenerSets:
+          qbittorrent:
+            name: qbittorrent
+            namespace: default
+    resources:
+      certManagerCertificates:
+        qbittorrent-gateway:
+          dnsNames:
+            qbittorrent: qbittorrent.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-qbittorrent-gateway
+      httpRoutes:
+        qbittorrent:
+          hostnames:
+            qbittorrent: qbittorrent.test.com
+          parentRefs:
+            qbittorrent:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: qbittorrent
+              sectionName: qbittorrent
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:qbittorrent
+                  port: 8080
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+      listenerSets:
+        qbittorrent:
+          listeners:
+            qbittorrent:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: qbittorrent.test.com
+              name: qbittorrent
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:qbittorrent-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium

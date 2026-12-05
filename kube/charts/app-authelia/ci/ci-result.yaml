@@ -185,6 +185,11 @@ spec:
           subject:
           - - group:app_prowlarr
         - domain:
+          - qbittorrent.test.com
+          policy: two_factor
+          subject:
+          - - group:app_qbittorrent
+        - domain:
           - jellyfin.test.com
           policy: two_factor
           subject:
@@ -1145,6 +1150,10 @@ spec:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: pushprox
+            qbittorrent:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: qbittorrent
             radarr:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
