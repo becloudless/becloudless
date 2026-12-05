@@ -61,6 +61,9 @@ spec:
           homer-config:
             name: homer-config
             namespace: default
+          homer-nginx:
+            name: homer-nginx
+            namespace: default
         deployments:
           homer:
             labels:
@@ -109,6 +112,7 @@ spec:
               theme: default # 'default' or one of the themes available in 'src/assets/themes'.
               stylesheet:
                 - "assets/custom.css"
+                - "assets/access.css" # generated for the user by the nginx of this pod, from the groups given by authelia
               # Here is the exhaustive list of customization parameters
               # However all value are optional and will fallback to default if not set.
               # if you want to change only some of the colors, feel free to remove all unused key.
@@ -156,6 +160,9 @@ spec:
               # Services
               # First level array represents a group.
               # Leave only a "items" key if not using group (group name, icon & tagstyle are optional, section separation will not be displayed).
+              # Only the apps enabled in the cluster are listed (`app.enabledApps`, from the `apps` of app-bcl), a group with none of them is not
+              # either. The `access-<app>` class of a tile is greyed out by `assets/access.css` (the nginx of this pod, see `homer-nginx`) when
+              # the user does not have the lldap group that gives the login of the app.
               services:
                 - name: "Media"
                   icon: "fas fa-photo-video"
@@ -164,52 +171,20 @@ spec:
                       subtitle: Media player
                       logo: https://jellyfin.org/images/favicon.ico # assets on the service are hashed, so we cannot use them directly
                       url: https://jellyfin.test.com
-                    - name: Seerr
-                      subtitle: Media discovery
-                      logo: https://seerr.test.com/favicon.ico
-                      url: https://seerr.test.com
+                      class: access-jellyfin
                     - name: Immich
                       subtitle: Photos management
                       logo: https://immich.test.com/favicon.ico
                       url: https://immich.test.com
+                      class: access-immich
                 - name: "Personal"
                   icon: "fas fa-user"
                   items:
-                    - name: Seafile
-                      subtitle: Files hosting
-                      logo: https://seafile.test.com/media/favicons/favicon.png
-                      url: https://seafile.test.com
                     - name: Syncthing
                       subtitle: Files synchronization
                       logo: https://raw.githubusercontent.com/syncthing/syncthing/main/assets/logo-128.png # the assets of the instances are behind the login
                       url: https://syncthing.test.com
-                    - name: Paperless
-                      subtitle: Document management
-                      logo: https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/src-ui/src/apple-touch-icon.png # the assets of the service are behind the login
-                      url: https://paperless.test.com
-                    - name: Vikunja
-                      subtitle: Tasks management
-                      logo: https://vikunja.test.com/images/icons/apple-touch-icon.png
-                      url: https://vikunja.test.com
-                    - name: Vaultwarden
-                      subtitle: Passwords management
-                      logo: https://vaultwarden.test.com/vw_static/vaultwarden-icon.png
-                      url: https://vaultwarden.test.com/#/sso?identifier=sso # the login goes straight to authelia: Vaultwarden accepts any identifier, the web vault skips the email prompt
-                    - name: Mailu
-                      subtitle: Emails
-                      logo: https://mailu.test.com/favicon.ico
-                      url: https://mailu.test.com
-                    - name: Element
-                      subtitle: Chat (Matrix)
-                      logo: https://element.test.com/vector-icons/180.png
-                      url: https://element.test.com
-                - name: "Development"
-                  icon: "fas fa-code-branch"
-                  items:
-                    - name: Forgejo
-                      subtitle: Source code management
-                      logo: https://forgejo.test.com/assets/img/favicon.png
-                      url: https://forgejo.test.com
+                      class: access-syncthing
                 - name: "System"
                   icon: "fas fa-cogs"
                   items:
@@ -217,18 +192,11 @@ spec:
                       subtitle: Login portal
                       logo: https://authelia.test.com/favicon.ico
                       url: https://authelia.test.com
-                    - name: Su
-                      subtitle: Admin on demand
-                      logo: https://su.test.com/logo.svg
-                      url: https://su.test.com
                     - name: Lldap
                       subtitle: Accounts management
                       icon: "fas fa-users"
                       url: https://lldap.test.com
-                    - name: Longhorn
-                      subtitle: Distributed cluster storage
-                      logo: https://longhorn.test.com/favicon.ico
-                      url: https://longhorn.test.com
+                      class: access-lldap
                     - name: WhoAmI
                       subtitle: Info about current connection
                       icon: "fas fa-id-card"
@@ -240,14 +208,17 @@ spec:
                       subtitle: Graph dashboards
                       logo: https://grafana.test.com/public/build/img/fav32.png
                       url: https://grafana.test.com
+                      class: access-grafana
                     - name: Prometheus
                       subtitle: Metrics monitoring
                       logo: https://prometheus.test.com/favicon.svg
                       url: https://prometheus.test.com
+                      class: access-prometheus
                     - name: AlertManager
                       subtitle: Alerting
                       logo: https://alertmanager.test.com/favicon.ico
                       url: https://alertmanager.test.com
+                      class: access-alertmanager
             custom.css: |-
               @charset "UTF-8";
               /* raleway-regular - latin */
@@ -358,6 +329,90 @@ spec:
                 background-color: rgba(0, 0, 0, 0);
                 color: var(--link-hover);
               }
+        homer-nginx:
+          data:
+            default.conf: |-
+              map $http_remote_groups $css_alertmanager {
+                default ".access-alertmanager { cursor: not-allowed; } .access-alertmanager .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_alertmanager)(,|$)" "";
+              }
+              map $http_remote_groups $css_element {
+                default ".access-element { cursor: not-allowed; } .access-element .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_tuwunel)(,|$)" "";
+              }
+              map $http_remote_groups $css_forgejo {
+                default ".access-forgejo { cursor: not-allowed; } .access-forgejo .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_forgejo)(,|$)" "";
+              }
+              map $http_remote_groups $css_grafana {
+                default ".access-grafana { cursor: not-allowed; } .access-grafana .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_grafana)(,|$)" "";
+              }
+              map $http_remote_groups $css_immich {
+                default ".access-immich { cursor: not-allowed; } .access-immich .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_immich|app_immich_one_factor)(,|$)" "";
+              }
+              map $http_remote_groups $css_jellyfin {
+                default ".access-jellyfin { cursor: not-allowed; } .access-jellyfin .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_jellyfin)(,|$)" "";
+              }
+              map $http_remote_groups $css_lldap {
+                default ".access-lldap { cursor: not-allowed; } .access-lldap .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_lldap)(,|$)" "";
+              }
+              map $http_remote_groups $css_longhorn {
+                default ".access-longhorn { cursor: not-allowed; } .access-longhorn .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_longhorn)(,|$)" "";
+              }
+              map $http_remote_groups $css_mailu {
+                default ".access-mailu { cursor: not-allowed; } .access-mailu .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_mailu)(,|$)" "";
+              }
+              map $http_remote_groups $css_paperless {
+                default ".access-paperless { cursor: not-allowed; } .access-paperless .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_paperless)(,|$)" "";
+              }
+              map $http_remote_groups $css_prometheus {
+                default ".access-prometheus { cursor: not-allowed; } .access-prometheus .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_prometheus)(,|$)" "";
+              }
+              map $http_remote_groups $css_seafile {
+                default ".access-seafile { cursor: not-allowed; } .access-seafile .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_seafile)(,|$)" "";
+              }
+              map $http_remote_groups $css_seerr {
+                default ".access-seerr { cursor: not-allowed; } .access-seerr .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_seerr)(,|$)" "";
+              }
+              map $http_remote_groups $css_syncthing {
+                default ".access-syncthing { cursor: not-allowed; } .access-syncthing .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_syncthing)(,|$)" "";
+              }
+              map $http_remote_groups $css_vaultwarden {
+                default ".access-vaultwarden { cursor: not-allowed; } .access-vaultwarden .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_vaultwarden)(,|$)" "";
+              }
+              map $http_remote_groups $css_vikunja {
+                default ".access-vikunja { cursor: not-allowed; } .access-vikunja .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                "~(^|,)(app_vikunja)(,|$)" "";
+              }
+
+              server {
+                listen 8080;
+                location = /healthz {
+                  access_log off;
+                  return 200 "ok\n";
+                }
+                location = /assets/access.css {
+                  default_type text/css;
+                  add_header Cache-Control "no-store" always;
+                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lldap$css_longhorn$css_mailu$css_paperless$css_prometheus$css_seafile$css_seerr$css_syncthing$css_vaultwarden$css_vikunja";
+                }
+                location / {
+                  proxy_pass http://127.0.0.1:8081;
+                  proxy_set_header Host $host;
+                }
+              }
       deployments:
         homer:
           replicas: 2
@@ -367,11 +422,12 @@ spec:
                 homer:
                   env:
                     INIT_ASSETS: "0"
+                    PORT: "8081"
                   image: b4bz/homer:v26.11.4
                   name: homer
                   ports:
                     http:
-                      containerPort: 8080
+                      containerPort: 8081
                   probe:
                     httpGet:
                       path: /
@@ -390,6 +446,33 @@ spec:
                       name: config
                       readOnly: true
                       subPath: custom.css
+                nginx:
+                  image: nginxinc/nginx-unprivileged:1.31.7
+                  name: nginx
+                  ports:
+                    http:
+                      containerPort: 8080
+                  probe:
+                    httpGet:
+                      path: /healthz
+                  resources:
+                    limits:
+                      memory: 64Mi
+                    requests:
+                      cpu: 10m
+                      memory: 16Mi
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 101
+                    runAsUser: 101
+                  volumeMounts:
+                    nginx:
+                      mountPath: /etc/nginx/conf.d/default.conf
+                      name: nginx
+                      readOnly: true
+                      subPath: default.conf
               securityContext:
                 runAsGroup: 1000
                 runAsUser: 1000
@@ -398,6 +481,10 @@ spec:
                   configMap:
                     name: ref:homer-config
                   name: config
+                nginx:
+                  configMap:
+                    name: ref:homer-nginx
+                  name: nginx
       services:
         homer:
           ports:
@@ -452,6 +539,9 @@ spec:
         configMaps:
           homer-config:
             name: homer-config
+            namespace: default
+          homer-nginx:
+            name: homer-nginx
             namespace: default
         deployments:
           homer:

@@ -8,6 +8,12 @@
 - Instances self-configure through a sidecar `relay-config` (script in a ConfigMap; pod restart on change comes from the checksum mutation): computes the relay ID from the public cert, reads the API key from `config.xml`, PATCHes `/rest/config/options` `listenAddresses = relay://syncthing-relay:22067/?id=<id>&token=<tok>`; loop 2 s then 30 s (UI edits reverted). A wrong token gives a relay listener restart loop and never "Joined relay". The token lands in `config.xml` and logs (unavoidable).
 - Remote peers use `relay://<public dns of the Gateway IP>:22067/?id=<id>&token=<token>` (DNS is a manual step).
 
+## homer / app-homer
+
+- Dashboard filtered by what is installed: `app-bcl` puts the sorted ids of the enabled apps in `.Values.app.enabledApps` (global values, schema in the `app` library); `config.yml` skips a tile (and a group left empty) when its app is not listed. A new app = add its tile guarded by `has "<id>" $a`.
+- Greying out is cosmetic only (Authelia still enforces): a gated tile has `class: access-<id>` (Homer puts it on the root of the card) and the pod runs nginx (port 8080, uid 101) in front of Homer (`PORT=8081`). nginx builds `/assets/access.css` per request from the `Remote-Groups` header sent by Authelia forward auth (a `map` per tile, regex on the exact group name, `no-store`). A new gated tile = add its `<id>: <groups regex>` entry in the `$access` dict of `values.yaml` (the group of the Authelia access rule of the app).
+- Authelia, su and whoami are never greyed. A change of `enabledApps` is only seen at the next HelmRelease reconcile (valuesFrom without the Flux watch label).
+
 ## seafile
 
 Seafile CE 13 (`seafile-mc`) + mariadb (own HelmRelease) + valkey. Runs as root with caps `CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL, NET_BIND_SERVICE` (dropping all breaks nginx chown). Required env: `SEAFILE_MYSQL_DB_{CCNET,SEAFILE,SEAHUB}_DB_NAME`, `REDIS_PORT` (else no redis), `JWT_PRIVATE_KEY` >= 32 chars, `enableServiceLinks: false`. OAuth through a ConfigMap `local_settings.py` symlinked into the seahub dir by the container command (uses `$SEAFILE_VERSION`).

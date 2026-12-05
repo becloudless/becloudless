@@ -149,6 +149,7 @@ resources:
                     theme: default # 'default' or one of the themes available in 'src/assets/themes'.
                     stylesheet:
                       - "assets/custom.css"
+                      - "assets/access.css" # generated for the user by the nginx of this pod, from the groups given by authelia
                     # Here is the exhaustive list of customization parameters
                     # However all value are optional and will fallback to default if not set.
                     # if you want to change only some of the colors, feel free to remove all unused key.
@@ -196,53 +197,92 @@ resources:
                     # Services
                     # First level array represents a group.
                     # Leave only a "items" key if not using group (group name, icon & tagstyle are optional, section separation will not be displayed).
+                    # Only the apps enabled in the cluster are listed (`app.enabledApps`, from the `apps` of app-bcl), a group with none of them is not
+                    # either. The `access-<app>` class of a tile is greyed out by `assets/access.css` (the nginx of this pod, see `homer-nginx`) when
+                    # the user does not have the lldap group that gives the login of the app.
+                    {{- $a := .Values.app.enabledApps | default list }}
                     services:
+                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) }}
                       - name: "Media"
                         icon: "fas fa-photo-video"
                         items:
+                          {{- if has "jellyfin" $a }}
                           - name: Jellyfin
                             subtitle: Media player
                             logo: https://jellyfin.org/images/favicon.ico # assets on the service are hashed, so we cannot use them directly
                             url: https://jellyfin.{{ .Values.app.domain }}
+                            class: access-jellyfin
+                          {{- end }}
+                          {{- if has "seerr" $a }}
                           - name: Seerr
                             subtitle: Media discovery
                             logo: https://seerr.{{ .Values.app.domain }}/favicon.ico
                             url: https://seerr.{{ .Values.app.domain }}
+                            class: access-seerr
+                          {{- end }}
+                          {{- if has "immich" $a }}
                           - name: Immich
                             subtitle: Photos management
                             logo: https://immich.{{ .Values.app.domain }}/favicon.ico
                             url: https://immich.{{ .Values.app.domain }}
+                            class: access-immich
+                          {{- end }}
+                      {{- end }}
+                      {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) }}
                       - name: "Personal"
                         icon: "fas fa-user"
                         items:
+                          {{- if has "seafile" $a }}
                           - name: Seafile
                             subtitle: Files hosting
                             logo: https://seafile.{{ .Values.app.domain }}/media/favicons/favicon.png
                             url: https://seafile.{{ .Values.app.domain }}
+                            class: access-seafile
+                          {{- end }}
+                          {{- if has "syncthing" $a }}
                           - name: Syncthing
                             subtitle: Files synchronization
                             logo: https://raw.githubusercontent.com/syncthing/syncthing/main/assets/logo-128.png # the assets of the instances are behind the login
                             url: https://syncthing.{{ .Values.app.domain }}
+                            class: access-syncthing
+                          {{- end }}
+                          {{- if has "paperless" $a }}
                           - name: Paperless
                             subtitle: Document management
                             logo: https://raw.githubusercontent.com/paperless-ngx/paperless-ngx/main/src-ui/src/apple-touch-icon.png # the assets of the service are behind the login
                             url: https://paperless.{{ .Values.app.domain }}
+                            class: access-paperless
+                          {{- end }}
+                          {{- if has "vikunja" $a }}
                           - name: Vikunja
                             subtitle: Tasks management
                             logo: https://vikunja.{{ .Values.app.domain }}/images/icons/apple-touch-icon.png
                             url: https://vikunja.{{ .Values.app.domain }}
+                            class: access-vikunja
+                          {{- end }}
+                          {{- if has "vaultwarden" $a }}
                           - name: Vaultwarden
                             subtitle: Passwords management
                             logo: https://vaultwarden.{{ .Values.app.domain }}/vw_static/vaultwarden-icon.png
                             url: https://vaultwarden.{{ .Values.app.domain }}/#/sso?identifier=sso # the login goes straight to authelia: Vaultwarden accepts any identifier, the web vault skips the email prompt
+                            class: access-vaultwarden
+                          {{- end }}
+                          {{- if has "mailu" $a }}
                           - name: Mailu
                             subtitle: Emails
                             logo: https://mailu.{{ .Values.app.domain }}/favicon.ico
                             url: https://mailu.{{ .Values.app.domain }}
+                            class: access-mailu
+                          {{- end }}
+                          {{- if has "element" $a }}
                           - name: Element
                             subtitle: Chat (Matrix)
                             logo: https://element.{{ .Values.app.domain }}/vector-icons/180.png
                             url: https://element.{{ .Values.app.domain }}
+                            class: access-element
+                          {{- end }}
+                      {{- end }}
+                      {{- if has "forgejo" $a }}
                       - name: "Development"
                         icon: "fas fa-code-branch"
                         items:
@@ -250,29 +290,46 @@ resources:
                             subtitle: Source code management
                             logo: https://forgejo.{{ .Values.app.domain }}/assets/img/favicon.png
                             url: https://forgejo.{{ .Values.app.domain }}
+                            class: access-forgejo
+                      {{- end }}
+                      {{- if or (has "authelia" $a) (has "su" $a) (has "lldap" $a) (has "longhorn" $a) (has "whoami" $a) }}
                       - name: "System"
                         icon: "fas fa-cogs"
                         items:
+                          {{- if has "authelia" $a }}
                           - name: Authelia
                             subtitle: Login portal
                             logo: https://authelia.{{ .Values.app.domain }}/favicon.ico
                             url: https://authelia.{{ .Values.app.domain }}
+                          {{- end }}
+                          {{- if has "su" $a }}
                           - name: Su
                             subtitle: Admin on demand
                             logo: https://su.{{ .Values.app.domain }}/logo.svg
                             url: https://su.{{ .Values.app.domain }}
+                          {{- end }}
+                          {{- if has "lldap" $a }}
                           - name: Lldap
                             subtitle: Accounts management
                             icon: "fas fa-users"
                             url: https://lldap.{{ .Values.app.domain }}
+                            class: access-lldap
+                          {{- end }}
+                          {{- if has "longhorn" $a }}
                           - name: Longhorn
                             subtitle: Distributed cluster storage
                             logo: https://longhorn.{{ .Values.app.domain }}/favicon.ico
                             url: https://longhorn.{{ .Values.app.domain }}
+                            class: access-longhorn
+                          {{- end }}
+                          {{- if has "whoami" $a }}
                           - name: WhoAmI
                             subtitle: Info about current connection
                             icon: "fas fa-id-card"
                             url: https://whoami.{{ .Values.app.domain }}
+                          {{- end }}
+                      {{- end }}
+                      {{- if has "prometheus" $a }}
                       - name: "Observability"
                         icon: "fas fa-chart-line"
                         items:
@@ -280,14 +337,68 @@ resources:
                             subtitle: Graph dashboards
                             logo: https://grafana.{{ .Values.app.domain }}/public/build/img/fav32.png
                             url: https://grafana.{{ .Values.app.domain }}
+                            class: access-grafana
                           - name: Prometheus
                             subtitle: Metrics monitoring
                             logo: https://prometheus.{{ .Values.app.domain }}/favicon.svg
                             url: https://prometheus.{{ .Values.app.domain }}
+                            class: access-prometheus
                           - name: AlertManager
                             subtitle: Alerting
                             logo: https://alertmanager.{{ .Values.app.domain }}/favicon.ico
                             url: https://alertmanager.{{ .Values.app.domain }}
+                            class: access-alertmanager
+                      {{- end }}
+
+            # The nginx in front of Homer (the port of the service): it proxies everything to Homer, except `assets/access.css`, the stylesheet that
+            # greys out the tiles of the apps the user cannot log in to. Homer is a static page, it does not know the user: the forward auth of
+            # authelia gives the groups of the user to every request (`Remote-Groups`, the groups of lldap separated by commas) and the stylesheet
+            # is made from them (a `map` for each app: nothing if a group of the app is in the header, the rule of its `access-<app>` class else).
+            # It is only a look: the access is still checked by authelia and by the app, a forged header only changes the page of who sends it.
+            homer-nginx:
+              data:
+                default.conf: |
+                  {{- /* the app (the class `access-<app>` of its tile) and the groups of lldap that give its login, any of them */}}
+                  {{- $access := dict
+                        "alertmanager" "app_alertmanager"
+                        "element" "app_tuwunel"
+                        "forgejo" "app_forgejo"
+                        "grafana" "app_grafana"
+                        "immich" "app_immich|app_immich_one_factor"
+                        "jellyfin" "app_jellyfin"
+                        "lldap" "app_lldap"
+                        "longhorn" "app_longhorn"
+                        "mailu" "app_mailu"
+                        "paperless" "app_paperless"
+                        "prometheus" "app_prometheus"
+                        "seafile" "app_seafile"
+                        "seerr" "app_seerr"
+                        "syncthing" "app_syncthing"
+                        "vaultwarden" "app_vaultwarden"
+                        "vikunja" "app_vikunja" }}
+                  {{- range $id := keys $access | sortAlpha }}
+                  map $http_remote_groups $css_{{ $id }} {
+                    default ".access-{{ $id }} { cursor: not-allowed; } .access-{{ $id }} .card { opacity: 0.35; filter: grayscale(1); pointer-events: none; }";
+                    "~(^|,)({{ get $access $id }})(,|$)" "";
+                  }
+                  {{- end }}
+
+                  server {
+                    listen 8080;
+                    location = /healthz {
+                      access_log off;
+                      return 200 "ok\n";
+                    }
+                    location = /assets/access.css {
+                      default_type text/css;
+                      add_header Cache-Control "no-store" always;
+                      return 200 "{{ range $id := keys $access | sortAlpha }}$css_{{ $id }}{{ end }}";
+                    }
+                    location / {
+                      proxy_pass http://127.0.0.1:8081;
+                      proxy_set_header Host $host;
+                    }
+                  }
 
           deployments:
             homer:
@@ -303,9 +414,10 @@ resources:
                       image: b4bz/homer:v26.11.4 # renovate: versioning=loose
                       env:
                         INIT_ASSETS: "0" # the entrypoint would copy the default assets in /www/assets, read only
+                        PORT: "8081" # the port of the pod is the one of the nginx in front of it
                       ports:
                         http:
-                          containerPort: 8080
+                          containerPort: 8081
                       probe:
                         httpGet:
                           path: /
@@ -324,11 +436,42 @@ resources:
                           mountPath: /www/assets/custom.css
                           subPath: custom.css
                           readOnly: true
+                    nginx:
+                      name: nginx
+                      image: nginxinc/nginx-unprivileged:1.31.7 # renovate: versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8080
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      resources:
+                        requests:
+                          cpu: 10m
+                          memory: 16Mi
+                        limits:
+                          memory: 64Mi
+                      securityContext:
+                        runAsUser: 101
+                        runAsGroup: 101
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        nginx:
+                          name: nginx
+                          mountPath: /etc/nginx/conf.d/default.conf
+                          subPath: default.conf
+                          readOnly: true
                   volumes:
                     config:
                       name: config
                       configMap:
                         name: ref:homer-config
+                    nginx:
+                      name: nginx
+                      configMap:
+                        name: ref:homer-nginx
 
           services:
             homer:
