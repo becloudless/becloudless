@@ -7,7 +7,7 @@
 #    `loki-data`. Only one pod can use the volume, so the logs are not served while it restarts. The retention is the variable
 #    `LOKI_RETENTION_PERIOD` (30 days), the compactor deletes what is older: a cluster that keeps the logs longer also grows the volume
 #    (`resources.fluxHelmReleases.loki.values.resources.persistentVolumeClaims.loki-data`, it can only grow);
-#  - `alloy` (https://grafana.com/docs/alloy/) is a pod on every node (the nodes tainted too) that reads the logs of the pods of its node through
+#  - `alloy` (https://grafana.com/docs/alloy/) is a pod on every node (the control plane and the container nodes too, see below) that reads the logs of the pods of its node through
 #    the API server (no host path, no root: the ClusterRole `alloy` only reads the pods and their logs) and pushes them to Loki, with the labels
 #    `cluster`, `namespace`, `pod`, `container`, `node` and `app` (`app.kubernetes.io/name`). It does not keep where it stopped: after a restart
 #    it reads again the logs the kubelet still has, and Loki drops the lines it already has.
@@ -20,10 +20,10 @@ resources:
     loki:
       endpointSelector: ref:loki
       ingress:
-        alloy: # the logs
+        alloy: # the logs, from the two DaemonSets of the release `alloy`
           fromEndpoints:
             alloy:
-              matchLabels: {app.kubernetes.io/instance: alloy, app.kubernetes.io/component: alloy}
+              matchLabels: {app.kubernetes.io/instance: alloy}
           toPorts: [3100]
         grafana: # the queries
           fromEndpoints:
@@ -32,7 +32,8 @@ resources:
           toPorts: [3100]
 
     alloy:
-      endpointSelector: ref:alloy
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/instance: alloy} # the two DaemonSets of the release `alloy`
       egress:
         kube-apiserver: # the pods of the node and their logs
           toEntities: [kube-apiserver]
@@ -270,10 +271,19 @@ resources:
                 rollingUpdate:
                   maxUnavailable: 1
               template:
-                spec:
+                spec: &alloySpec # shared with `alloy-container-nodes`
                   serviceAccountName: alloy
-                  tolerations: # the logs of every node, the control plane and the container nodes too
-                    - operator: Exists
+                  tolerations: # the control plane too, not the container nodes (taint `bcl.tf/no-persistent-storage`): see `alloy-container-nodes`
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: Exists
+                      effect: NoSchedule
+                  affinity:
+                    nodeAffinity:
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        nodeSelectorTerms:
+                          - matchExpressions:
+                              - key: bcl.tf/container-node
+                                operator: DoesNotExist
                   securityContext:
                     runAsUser: 473 # the user `alloy` of the image
                     runAsGroup: 473
@@ -318,3 +328,31 @@ resources:
                     data:
                       name: data
                       emptyDir: {}
+
+            # The nodes that are containers (label `bcl.tf/container-node`, set by the kubelet of the role `serverContainerKubeletNode`, and taint
+            # `bcl.tf/no-persistent-storage`) can not do the id-mapped mounts of a user namespace (`MOUNT_ATTR_IDMAP` fails on the emptyDir): the pod
+            # stays in CrashLoopBackOff there. Only these pods leave the user namespace (like app-jellyfin and app-intel-gpu-plugin), the other
+            # nodes keep it. A node without the label gets no logs (neither DaemonSet runs on it), which is safer than the opt-out everywhere.
+            alloy-container-nodes:
+              updateStrategy:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxUnavailable: 1
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true"
+                spec:
+                  <<: *alloySpec
+                  tolerations:
+                    - key: bcl.tf/no-persistent-storage
+                      operator: Equal
+                      value: "true"
+                      effect: NoSchedule
+                  affinity:
+                    nodeAffinity:
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        nodeSelectorTerms:
+                          - matchExpressions:
+                              - key: bcl.tf/container-node
+                                operator: Exists

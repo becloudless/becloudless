@@ -1,4 +1,13 @@
 #!/bin/sh
+
+# The labels of the node (`key=value,key=value`), written by the host in a file of the container: the KubeletConfiguration has no field for
+# them, and a kubelet can only set its own labels with this flag (outside of the `kubernetes.io` ones).
+labels=""
+if [ -s /etc/kubernetes/kubelet-node-labels ]; then
+  labels="--node-labels=$(cat /etc/kubernetes/kubelet-node-labels)"
+fi
+
 exec kubelet \
   --config=/etc/kubernetes/kubelet-config.yaml \
-  --kubeconfig=/etc/kubernetes/kubelet.conf
+  --kubeconfig=/etc/kubernetes/kubelet.conf \
+  $labels

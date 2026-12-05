@@ -80,7 +80,6 @@ spec:
         protocol: TCP
   endpointSelector:
     matchLabels:
-      app.kubernetes.io/component: alloy
       app.kubernetes.io/instance: alloy
 ---
 # Source: app-loki/templates/loader.yaml
@@ -97,7 +96,6 @@ spec:
   ingress:
   - fromEndpoints:
     - matchLabels:
-        app.kubernetes.io/component: alloy
         app.kubernetes.io/instance: alloy
     toPorts:
     - ports:
@@ -161,6 +159,12 @@ spec:
               app.kubernetes.io/component: alloy
               app.kubernetes.io/instance: alloy
             name: alloy
+            namespace: default
+          alloy-container-nodes:
+            labels:
+              app.kubernetes.io/component: alloy-container-nodes
+              app.kubernetes.io/instance: alloy
+            name: alloy-container-nodes
             namespace: default
       loki:
         configMaps:
@@ -251,6 +255,13 @@ spec:
         alloy:
           template:
             spec:
+              affinity:
+                nodeAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    nodeSelectorTerms:
+                    - matchExpressions:
+                      - key: bcl.tf/container-node
+                        operator: DoesNotExist
               containers:
                 alloy:
                   args:
@@ -289,7 +300,76 @@ spec:
                 runAsUser: 473
               serviceAccountName: alloy
               tolerations:
-              - operator: Exists
+              - effect: NoSchedule
+                key: node-role.kubernetes.io/control-plane
+                operator: Exists
+              volumes:
+                config:
+                  configMap:
+                    name: ref:alloy
+                  name: config
+                data:
+                  emptyDir: {}
+                  name: data
+          updateStrategy:
+            rollingUpdate:
+              maxUnavailable: 1
+            type: RollingUpdate
+        alloy-container-nodes:
+          template:
+            metadata:
+              annotations:
+                policy.bcl.tf/skipPodSetHostUsers: "true"
+            spec:
+              affinity:
+                nodeAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    nodeSelectorTerms:
+                    - matchExpressions:
+                      - key: bcl.tf/container-node
+                        operator: Exists
+              containers:
+                alloy:
+                  args:
+                  - run
+                  - /etc/alloy/config.alloy
+                  - --storage.path=/var/lib/alloy/data
+                  - --server.http.listen-addr=0.0.0.0:12345
+                  - --disable-reporting
+                  env:
+                    NODE_NAME:
+                      fieldRef:
+                        fieldPath: spec.nodeName
+                  image: grafana/alloy:v1.22.0
+                  name: alloy
+                  ports:
+                    http:
+                      containerPort: 12345
+                  probe:
+                    httpGet:
+                      path: /-/ready
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                  volumeMounts:
+                    config:
+                      mountPath: /etc/alloy
+                      name: config
+                      readOnly: true
+                    data:
+                      mountPath: /var/lib/alloy/data
+                      name: data
+              securityContext:
+                fsGroup: 473
+                runAsGroup: 473
+                runAsUser: 473
+              serviceAccountName: alloy
+              tolerations:
+              - effect: NoSchedule
+                key: bcl.tf/no-persistent-storage
+                operator: Equal
+                value: "true"
               volumes:
                 config:
                   configMap:
@@ -353,6 +433,12 @@ spec:
               app.kubernetes.io/component: alloy
               app.kubernetes.io/instance: alloy
             name: alloy
+            namespace: default
+          alloy-container-nodes:
+            labels:
+              app.kubernetes.io/component: alloy-container-nodes
+              app.kubernetes.io/instance: alloy
+            name: alloy-container-nodes
             namespace: default
       loki:
         configMaps:

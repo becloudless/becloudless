@@ -16,6 +16,12 @@ let
     ${indent}  value: "${t.value}"
     ${indent}  effect: "${t.effect}"'') kn.taints;
 
+  # `kn.labels` as the single `key=value,key=value` line the kubelet of the image reads (`--node-labels`, there is no field for it in
+  # the KubeletConfiguration). The labels are set again on every start of the kubelet, a node that already exists gets them too.
+  nodeLabelsFile = {
+    "etc/kubernetes/kubelet-node-labels" = lib.concatStringsSep "," (lib.mapAttrsToList (k: v: "${k}=${v}") kn.labels);
+  };
+
   # s6-overlay compiles its service database from /etc/s6-overlay/s6-rc.d at
   # container STARTUP (not image build time), so this extra oneshot service
   # can be added purely via bind-mounted files. cilium's cluster-wide
@@ -126,7 +132,7 @@ let
       address = w.address;
       gateway = kn.gateway;
     };
-    files = netrenameFiles // cniBinDirsFile // {
+    files = netrenameFiles // cniBinDirsFile // nodeLabelsFile // {
       "etc/kubernetes/kubeadm-worker.yaml" = ''
         apiVersion: kubeadm.k8s.io/v1beta3
         kind: ClusterConfiguration
@@ -156,7 +162,7 @@ let
       address = cp.address;
       gateway = kn.gateway;
     };
-    files = netrenameFiles // cniBinDirsFile // {
+    files = netrenameFiles // cniBinDirsFile // nodeLabelsFile // {
       # Bind-mounted read-only (like every other `files.` entry), but the
       # kubeadm/up override below needs to `sed` it (to flip
       # initial-cluster-state) - so it's placed under a different name here
@@ -472,6 +478,20 @@ in
         container's own network namespace), so by default these nodes are
         tainted to keep Longhorn and any pod requiring a Longhorn volume
         from being scheduled onto them at all.
+      '';
+    };
+    labels = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { "bcl.tf/container-node" = "true"; };
+      description = ''
+        Labels of every node created by this preset, set by the kubelet
+        (`--node-labels`, read by the image from
+        `/etc/kubernetes/kubelet-node-labels`, so it needs an image that
+        does). The default label tells the container nodes apart from the
+        others: the user namespaces of the pods (`hostUsers: false`) do not
+        work in these containers (the id-mapped mounts fail), a workload
+        that has to run there anyway opts out of the user namespace for
+        these nodes only (`affinity` on this label, see app-loki).
       '';
     };
     masters = lib.mkOption {
