@@ -88,6 +88,11 @@ resources:
             alertmanager:
               matchLabels: {app.kubernetes.io/name: alertmanager}
           toPorts: [9093]
+        loki: # the logs, when the app `loki` is deployed (its datasource is a ConfigMap of its namespace)
+          toEndpoints:
+            loki:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": loki, "k8s:app.kubernetes.io/instance": loki, "k8s:app.kubernetes.io/component": loki}
+          toPorts: [3100]
         authelia: # the OIDC issuer is the public address of authelia
           toFQDNs:
             authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
@@ -369,6 +374,8 @@ resources:
                   options:
                     path: /var/lib/grafana/dashboards/hardware
           sidecar:
+            datasources:
+              searchNamespace: ALL # the datasources of the other apps (`loki`)
             dashboards:
               enabled: true
               searchNamespace: ALL

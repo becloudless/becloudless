@@ -33,6 +33,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `kyverno-config` | Security | Kyverno ClusterPolicies |
 | `livekit` | Productivity | Media server (SFU) of the Matrix calls of `tuwunel` (required by it) |
 | `lldap` | Security | Lightweight LDAP server (user directory for SSO) |
+| `loki` | Observability | Logs of the pods (Loki, collected by Alloy on every node), read in Grafana |
 | `longhorn` | Storage | Distributed block storage for Kubernetes |
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |

@@ -107,6 +107,15 @@ spec:
     - kube-apiserver
   - toEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: loki
+        k8s:app.kubernetes.io/instance: loki
+        k8s:io.kubernetes.pod.namespace: loki
+    toPorts:
+    - ports:
+      - port: "3100"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
         app.kubernetes.io/name: prometheus
     toPorts:
     - ports:
@@ -429,6 +438,8 @@ spec:
             disableDelete: true
             folder: dashboards
             foldersFromFilesStructure: true
+          searchNamespace: ALL
+        datasources:
           searchNamespace: ALL
     kubeControllerManager:
       service:
