@@ -663,8 +663,9 @@ spec:
                 local k8s lh
                 k8s=$(kubectl get volumeattachments.storage.k8s.io -o json) || return 1
                 lh=$(kubectl -n "$NAMESPACE" get volumeattachments.longhorn.io -o json) || return 1
-                jq -r --argjson k8s "$k8s" '
-                  ($k8s.items | map({key: .metadata.name, value: true}) | from_entries) as $known
+                # (`--slurpfile` on a file descriptor: `--argjson` is limited by the size of an argument, 128 KiB)
+                jq -r --slurpfile k8s <(printf '%s' "$k8s") '
+                  ($k8s[0].items | map({key: .metadata.name, value: true}) | from_entries) as $known
                   | .items[]
                   | .metadata.name as $volume
                   | (.spec.attachmentTickets // {}) | to_entries[]
@@ -680,9 +681,9 @@ spec:
                 local nodes replicas
                 nodes=$(kubectl -n "$NAMESPACE" get nodes.longhorn.io -o json) || return 1
                 replicas=$(kubectl -n "$NAMESPACE" get replicas.longhorn.io -o json) || return 1
-                jq -r --argjson nodes "$nodes" '
+                jq -r --slurpfile nodes <(printf '%s' "$nodes") '
                   # the UUIDs of the disks of each node, a node without any known disk (not started yet) has no entry
-                  ($nodes.items
+                  ($nodes[0].items
                     | map({key: .metadata.name, value: [(.status.diskStatus // {}) | .[] | .diskUUID // empty | select(. != "")]})
                     | map(select(.value | length > 0))
                     | from_entries) as $disks
@@ -2035,8 +2036,10 @@ spec:
               # One line for each volume that has not the wanted number of replicas: `<volume> <StorageClass> <current> <wanted> <robustness>`
               # (tab separated, `-` for a volume without StorageClass: `read` would drop an empty field). The name of the volume wins over
               # its StorageClass, the volumes of the other classes are not listed.
-              changes=$(jq -r --argjson want "$REPLICAS" --argjson pvs "$pvs" '
-                ($pvs.items | map({key: .metadata.name, value: (.spec.storageClassName // "")}) | from_entries) as $class
+              # (the PVs go through a file descriptor: as an argument of jq (`--argjson`) they hit the limit of the size of an argument, 128 KiB,
+              # on a cluster with many volumes: "Argument list too long")
+              changes=$(jq -r --argjson want "$REPLICAS" --slurpfile pvs <(printf '%s' "$pvs") '
+                ($pvs[0].items | map({key: .metadata.name, value: (.spec.storageClassName // "")}) | from_entries) as $class
                 | .items[]
                 | select(.metadata.deletionTimestamp == null)
                 | .metadata.name as $name
