@@ -205,7 +205,7 @@ resources:
                     # keeps a font `icon`, like whoami).
                     {{- $a := .Values.app.enabledApps | default list }}
                     services:
-                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) }}
+                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) }}
                       - name: "Media"
                         icon: "fas fa-photo-video"
                         items:
@@ -223,6 +223,18 @@ resources:
                             url: https://seerr.{{ .Values.app.domain }}
                             class: access-seerr
                           {{- end }}
+                          {{- if has "immich" $a }}
+                          - name: Immich
+                            subtitle: Photos management
+                            logo: assets/logos/immich.svg
+                            url: https://immich.{{ .Values.app.domain }}
+                            class: access-immich
+                          {{- end }}
+                      {{- end }}
+                      {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) }}
+                      - name: "Download"
+                        icon: "fas fa-download"
+                        items:
                           {{- if has "sonarr" $a }}
                           - name: Sonarr
                             subtitle: Series
@@ -250,13 +262,6 @@ resources:
                             logo: assets/logos/prowlarr.svg
                             url: https://prowlarr.{{ .Values.app.domain }}
                             class: access-prowlarr
-                          {{- end }}
-                          {{- if has "immich" $a }}
-                          - name: Immich
-                            subtitle: Photos management
-                            logo: assets/logos/immich.svg
-                            url: https://immich.{{ .Values.app.domain }}
-                            class: access-immich
                           {{- end }}
                       {{- end }}
                       {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) }}
@@ -327,6 +332,12 @@ resources:
                       - name: "System"
                         icon: "fas fa-cogs"
                         items:
+                          {{- if has "whoami" $a }}
+                          - name: WhoAmI
+                            subtitle: Info about current connection
+                            icon: "fas fa-id-card"
+                            url: https://whoami.{{ .Values.app.domain }}
+                          {{- end }}
                           {{- if has "authelia" $a }}
                           - name: Authelia
                             subtitle: Login portal
@@ -352,12 +363,6 @@ resources:
                             logo: assets/logos/longhorn.svg
                             url: https://longhorn.{{ .Values.app.domain }}
                             class: access-longhorn
-                          {{- end }}
-                          {{- if has "whoami" $a }}
-                          - name: WhoAmI
-                            subtitle: Info about current connection
-                            icon: "fas fa-id-card"
-                            url: https://whoami.{{ .Values.app.domain }}
                           {{- end }}
                       {{- end }}
                       {{- if has "prometheus" $a }}
