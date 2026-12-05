@@ -215,6 +215,13 @@ apps:
     appChart:
       name: app-prometheus
 
+  pushprox: # the proxy that lets Prometheus scrape the targets it can not reach (behind a nat), the clients are the nodes (`pushprox-client`) with a user of the group `app_pushprox`
+    groups:
+      extra: true
+      prometheus: true
+    appChart:
+      name: app-pushprox
+
   forgejo:
     groups:
       extra: true
@@ -269,6 +276,19 @@ apps:
       extra: true
     appChart:
       name: app-vaultwarden
+
+  vikunja:
+    groups:
+      extra: true
+    appChart:
+      name: app-vikunja
+
+  loki: # the logs of the pods (read in the Grafana of `prometheus`, which gets the datasource when this app is deployed)
+    groups:
+      extra: true
+    clusterAdmin: true # a ClusterRole and its binding (the collector reads the pods and their logs)
+    appChart:
+      name: app-loki
 
   ntfy: # the notifications on the phone (the critical alerts of Alertmanager, the UnifiedPush of Element X): required by `prometheus` and `tuwunel` (the receiver and the password of its user, the push gateway)
     groups:

@@ -397,6 +397,11 @@ resources:
               - domain_regex: # the Syncthing instance of a user (app-syncthing): the `User` named group has to be the username (no subject needed)
                   - '^(?P<User>[a-z0-9-]+)\.syncthing\.{{ regexQuoteMeta .Values.app.domain }}$'
                 policy: two_factor
+              - domain: # the redirect to the instance of the user (app-syncthing)
+                  - syncthing.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_syncthing' ]
+                policy: two_factor
               - domain:
                   - homer.{{ .Values.app.domain }}
                 subject:
@@ -503,6 +508,10 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: prometheus
+                pushprox:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: pushprox
                 seerr:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
@@ -612,6 +621,12 @@ oidcClients:
     pkce: true
     redirectUris:
       - https://vaultwarden.{{ .Values.app.domain }}/identity/connect/oidc-signin
+
+  # vikunja: the user is created from the preferred_username and the email (read in the userinfo). Vikunja does not use PKCE, it sends
+  # the secret with the HTTP basic scheme. The callback is the one of its web app, with the key of the provider (`authelia`)
+  vikunja:
+    redirectUris:
+      - https://vikunja.{{ .Values.app.domain }}/auth/openid/authelia
 
   # tuwunel (Matrix homeserver): the user is created from the preferred_username, the claims are read in the id token. The callback of
   # tuwunel ends with the client id, and the answer can be a form post.

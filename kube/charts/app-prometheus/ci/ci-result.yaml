@@ -1,104 +1,5 @@
 ---
 # Source: app-prometheus/templates/loader.yaml
-apiVersion: v1
-kind: Service
-metadata:
-  labels:
-    app.kubernetes.io/component: pushprox
-    app.kubernetes.io/instance: test-release
-    app.kubernetes.io/name: app-prometheus
-  name: pushprox
-  namespace: default
-spec:
-  ports:
-  - name: http
-    port: 8080
-  selector:
-    app.kubernetes.io/component: pushprox
-    app.kubernetes.io/instance: test-release
-    app.kubernetes.io/name: app-prometheus
----
-# Source: app-prometheus/templates/loader.yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app.kubernetes.io/component: pushprox
-    app.kubernetes.io/instance: test-release
-    app.kubernetes.io/name: app-prometheus
-  name: pushprox
-  namespace: default
-spec:
-  replicas: 1
-  revisionHistoryLimit: 3
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: pushprox
-      app.kubernetes.io/instance: test-release
-      app.kubernetes.io/name: app-prometheus
-  strategy:
-    rollingUpdate:
-      maxSurge: 33%
-      maxUnavailable: 0
-    type: RollingUpdate
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/component: pushprox
-        app.kubernetes.io/instance: test-release
-        app.kubernetes.io/name: app-prometheus
-    spec:
-      containers:
-      - image: quay.io/prometheuscommunity/pushprox:v0.2.0
-        livenessProbe:
-          failureThreshold: 3
-          initialDelaySeconds: 0
-          periodSeconds: 10
-          successThreshold: 1
-          tcpSocket:
-            port: http
-          timeoutSeconds: 1
-        name: pushprox
-        ports:
-        - containerPort: 8080
-          name: http
-        readinessProbe:
-          failureThreshold: 3
-          initialDelaySeconds: 0
-          periodSeconds: 10
-          successThreshold: 1
-          tcpSocket:
-            port: http
-          timeoutSeconds: 1
-        securityContext:
-          allowPrivilegeEscalation: false
-          capabilities:
-            drop:
-            - ALL
-          readOnlyRootFilesystem: true
-        startupProbe:
-          failureThreshold: 30
-          initialDelaySeconds: 0
-          periodSeconds: 5
-          successThreshold: 1
-          tcpSocket:
-            port: http
-          timeoutSeconds: 1
-        volumeMounts:
-        - mountPath: /tmp
-          name: tmp
-      enableServiceLinks: false
-      securityContext:
-        runAsGroup: 65534
-        runAsNonRoot: true
-        runAsUser: 65534
-        seccompProfile:
-          type: RuntimeDefault
-      volumes:
-      - emptyDir: {}
-        name: tmp
----
-# Source: app-prometheus/templates/loader.yaml
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -206,6 +107,15 @@ spec:
     - kube-apiserver
   - toEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: loki
+        k8s:app.kubernetes.io/instance: loki
+        k8s:io.kubernetes.pod.namespace: loki
+    toPorts:
+    - ports:
+      - port: "3100"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
         app.kubernetes.io/name: prometheus
     toPorts:
     - ports:
@@ -298,27 +208,6 @@ spec:
     toPorts:
     - ports:
       - port: "10250"
-        protocol: TCP
----
-# Source: app-prometheus/templates/loader.yaml
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: pushprox
-  namespace: default
-spec:
-  endpointSelector:
-    matchLabels:
-      app.kubernetes.io/component: pushprox
-      app.kubernetes.io/instance: app-prometheus
-  ingress:
-  - fromEntities:
-    - ingress
-    - host
-    - remote-node
-    toPorts:
-    - ports:
-      - port: "8080"
         protocol: TCP
 ---
 # Source: app-prometheus/templates/loader.yaml
@@ -550,6 +439,8 @@ spec:
             folder: dashboards
             foldersFromFilesStructure: true
           searchNamespace: ALL
+        datasources:
+          searchNamespace: ALL
     kubeControllerManager:
       service:
         port: 10257
@@ -665,10 +556,6 @@ spec:
             name: prometheus-gateway
             namespace: default
             secretName: tls-prometheus-gateway
-          pushprox-gateway:
-            name: pushprox-gateway
-            namespace: default
-            secretName: tls-pushprox-gateway
         httpRoutes:
           alertmanager:
             name: alertmanager
@@ -678,9 +565,6 @@ spec:
             namespace: default
           prometheus:
             name: prometheus
-            namespace: default
-          pushprox:
-            name: pushprox
             namespace: default
         listenerSets:
           prometheus:
@@ -731,13 +615,6 @@ spec:
             kind: ClusterIssuer
             name: letsencrypt-prod
           secretName: tls-prometheus-gateway
-        pushprox-gateway:
-          dnsNames:
-            pushprox: pushprox.test.com
-          issuerRef:
-            kind: ClusterIssuer
-            name: letsencrypt-prod
-          secretName: tls-pushprox-gateway
       httpRoutes:
         alertmanager:
           hostnames:
@@ -828,43 +705,6 @@ spec:
                       path: /api/authz/ext-authz/
                     protocol: HTTP
                   type: ExternalAuth
-        pushprox:
-          hostnames:
-            pushprox: pushprox.test.com
-          parentRefs:
-            pushprox:
-              group: gateway.networking.k8s.io
-              kind: ListenerSet
-              name: prometheus
-              sectionName: pushprox
-          rules:
-            root:
-              backendRefs:
-                backend:
-                  name: pushprox
-                  port: 8080
-              filters:
-                authelia:
-                  externalAuth:
-                    backendRef:
-                      name: authelia
-                      namespace: authelia
-                      port: 80
-                    http:
-                      allowedHeaders:
-                        accept: accept
-                        cookie: cookie
-                        proxy-authorization: proxy-authorization
-                        x-forwarded-for: x-forwarded-for
-                        x-forwarded-proto: x-forwarded-proto
-                      allowedResponseHeaders:
-                        remote-email: remote-email
-                        remote-groups: remote-groups
-                        remote-name: remote-name
-                        remote-user: remote-user
-                      path: /api/authz/ext-authz/
-                    protocol: HTTP
-                  type: ExternalAuth
       listenerSets:
         prometheus:
           listeners:
@@ -906,19 +746,6 @@ spec:
                 certificateRefs:
                   tls:
                     name: ref:prometheus-gateway
-                mode: Terminate
-            pushprox:
-              allowedRoutes:
-                namespaces:
-                  from: Same
-              hostname: pushprox.test.com
-              name: pushprox
-              port: 443
-              protocol: HTTPS
-              tls:
-                certificateRefs:
-                  tls:
-                    name: ref:pushprox-gateway
                 mode: Terminate
           parentRef:
             group: gateway.networking.k8s.io
@@ -983,10 +810,6 @@ spec:
             name: prometheus-gateway
             namespace: default
             secretName: tls-prometheus-gateway
-          pushprox-gateway:
-            name: pushprox-gateway
-            namespace: default
-            secretName: tls-pushprox-gateway
         httpRoutes:
           alertmanager:
             name: alertmanager
@@ -996,9 +819,6 @@ spec:
             namespace: default
           prometheus:
             name: prometheus
-            namespace: default
-          pushprox:
-            name: pushprox
             namespace: default
         listenerSets:
           prometheus:

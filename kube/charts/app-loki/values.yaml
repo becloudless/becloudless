@@ -1,0 +1,358 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Loki (https://grafana.com/oss/loki/): the logs of the pods of the cluster, read in Grafana (the datasource `Loki`, added to the Grafana of
+# `app-prometheus` by the ConfigMap `loki-grafana-datasource`: Grafana is the only way to read them, Loki has no UI and no route).
+#
+#  - `loki` is the single binary (all the components in one process, no object storage): the chunks and the index are files of the volume
+#    `loki-data`. Only one pod can use the volume, so the logs are not served while it restarts. The retention is the variable
+#    `LOKI_RETENTION_PERIOD` (30 days), the compactor deletes what is older: a cluster that keeps the logs longer also grows the volume
+#    (`resources.fluxHelmReleases.loki.values.resources.persistentVolumeClaims.loki-data`, it can only grow);
+#  - `alloy` (https://grafana.com/docs/alloy/) is a pod on every node (the control plane and the container nodes too, see below) that reads the logs of the pods of its node through
+#    the API server (no host path, no root: the ClusterRole `alloy` only reads the pods and their logs) and pushes them to Loki, with the labels
+#    `cluster`, `namespace`, `pod`, `container`, `node` and `app` (`app.kubernetes.io/name`). It does not keep where it stopped: after a restart
+#    it reads again the logs the kubelet still has, and Loki drops the lines it already has.
+# Not configured: the logs of the nodes (journald) and of the host networked pods outside of the API (the ones of the API server do exist as
+# pods), the alerts on the logs, the metrics of Loki and Alloy (no ServiceMonitor).
+
+resources:
+
+  ciliumNetworkPolicies:
+    loki:
+      endpointSelector: ref:loki
+      ingress:
+        alloy: # the logs, from the two DaemonSets of the release `alloy`
+          fromEndpoints:
+            alloy:
+              matchLabels: {app.kubernetes.io/instance: alloy}
+          toPorts: [3100]
+        grafana: # the queries
+          fromEndpoints:
+            grafana:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prometheus, "k8s:app.kubernetes.io/name": grafana}
+          toPorts: [3100]
+
+    alloy:
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/instance: alloy} # the two DaemonSets of the release `alloy`
+      egress:
+        kube-apiserver: # the pods of the node and their logs
+          toEntities: [kube-apiserver]
+        loki:
+          toEndpoints:
+            loki:
+              matchLabels: {app.kubernetes.io/instance: loki, app.kubernetes.io/component: loki}
+          toPorts: [3100]
+
+  serviceAccounts:
+    alloy:
+      automountServiceAccountToken: true # the API server
+
+  clusterRoles:
+    alloy:
+      rules:
+        pods: # the discovery of the pods
+          apiGroups: [ "" ]
+          resources: [ pods ]
+          verbs: [ get, list, watch ]
+        logs: # the logs of their containers
+          apiGroups: [ "" ]
+          resources: [ pods/log ]
+          verbs: [ get ]
+
+  clusterRoleBindings:
+    alloy:
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: alloy
+      subjects:
+        alloy:
+          kind: ServiceAccount
+          name: alloy
+          namespace: loki
+
+  # The datasource of the Grafana of `app-prometheus`, read by its sidecar in every namespace (`sidecar.datasources.searchNamespace`).
+  configMaps:
+    loki-grafana-datasource:
+      labels:
+        grafana_datasource: "1"
+      data:
+        loki.yaml: |
+          apiVersion: 1
+          datasources:
+            - name: Loki
+              uid: loki
+              type: loki
+              access: proxy
+              url: http://loki.loki.svc:3100
+
+  fluxHelmReleases:
+    loki:
+      dependsOn:
+        - name: app-longhorn
+          namespace: longhorn-system
+      values:
+        resources:
+          configMaps:
+            loki:
+              data:
+                config.yaml: |
+                  auth_enabled: false
+                  server:
+                    http_listen_port: 3100
+                    grpc_listen_port: 9096
+                    log_level: warn
+                  common:
+                    path_prefix: /loki
+                    replication_factor: 1
+                    ring:
+                      instance_addr: 127.0.0.1
+                      kvstore:
+                        store: inmemory
+                    storage:
+                      filesystem:
+                        chunks_directory: /loki/chunks
+                        rules_directory: /loki/rules
+                  schema_config:
+                    configs:
+                      - from: "2024-04-01"
+                        store: tsdb
+                        object_store: filesystem
+                        schema: v13
+                        index:
+                          prefix: index_
+                          period: 24h
+                  compactor:
+                    working_directory: /loki/compactor
+                    retention_enabled: true
+                    delete_request_store: filesystem
+                  limits_config:
+                    retention_period: ${LOKI_RETENTION_PERIOD}
+                    allow_structured_metadata: true
+                    volume_enabled: true
+                  analytics:
+                    reporting_enabled: false
+
+          persistentVolumeClaims:
+            loki-data:
+              storageClassName: longhorn-files # the chunks are written once, in big files
+              resources:
+                requests:
+                  storage: 20Gi
+
+          deployments:
+            loki:
+              replicas: 1 # the chunks and the index are in a volume that only one pod can use
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    runAsUser: 10001
+                    runAsGroup: 10001
+                    fsGroup: 10001
+                  containers:
+                    loki:
+                      name: loki
+                      image: grafana/loki:3.7.11 # renovate: datasource=docker packageName=grafana/loki versioning=loose
+                      args:
+                        - -config.file=/etc/loki/config.yaml
+                        - -config.expand-env=true # the retention
+                      env:
+                        LOKI_RETENTION_PERIOD: 720h
+                      ports:
+                        http:
+                          containerPort: 3100
+                      probe:
+                        httpGet:
+                          path: /ready
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /etc/loki
+                          readOnly: true
+                        data:
+                          name: data
+                          mountPath: /loki
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:loki
+                    data:
+                      name: data
+                      persistentVolumeClaim:
+                        claimName: ref:loki-data
+
+          services:
+            loki:
+              ports:
+                http:
+                  port: 3100
+
+    alloy:
+      dependsOn:
+        - ref:loki
+      values:
+        resources:
+          configMaps:
+            alloy:
+              data:
+                config.alloy: |
+                  // the pods of the node, discovered through the API server
+                  discovery.kubernetes "pods" {
+                    role = "pod"
+
+                    selectors {
+                      role  = "pod"
+                      field = "spec.nodeName=" + sys.env("NODE_NAME")
+                    }
+                  }
+
+                  discovery.relabel "pods" {
+                    targets = discovery.kubernetes.pods.targets
+
+                    // no logs to read in a pod that is not running (a completed Job is not read again after a restart)
+                    rule {
+                      source_labels = ["__meta_kubernetes_pod_phase"]
+                      regex         = "Pending|Succeeded|Failed|Unknown"
+                      action        = "drop"
+                    }
+
+                    rule {
+                      source_labels = ["__meta_kubernetes_namespace"]
+                      target_label  = "namespace"
+                    }
+
+                    rule {
+                      source_labels = ["__meta_kubernetes_pod_name"]
+                      target_label  = "pod"
+                    }
+
+                    rule {
+                      source_labels = ["__meta_kubernetes_pod_container_name"]
+                      target_label  = "container"
+                    }
+
+                    rule {
+                      source_labels = ["__meta_kubernetes_pod_node_name"]
+                      target_label  = "node"
+                    }
+
+                    rule {
+                      source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                      target_label  = "app"
+                    }
+                  }
+
+                  loki.source.kubernetes "pods" {
+                    targets    = discovery.relabel.pods.output
+                    forward_to = [loki.write.loki.receiver]
+                  }
+
+                  loki.write "loki" {
+                    endpoint {
+                      url = "http://loki.loki.svc:3100/loki/api/v1/push"
+                    }
+
+                    external_labels = {
+                      cluster = "{{ .Values.app.name }}",
+                    }
+                  }
+
+          daemonSets:
+            alloy:
+              updateStrategy:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxUnavailable: 1
+              template:
+                spec: &alloySpec # shared with `alloy-container-nodes`
+                  serviceAccountName: alloy
+                  tolerations: # the control plane too, not the container nodes (taint `bcl.tf/no-persistent-storage`): see `alloy-container-nodes`
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: Exists
+                      effect: NoSchedule
+                  affinity:
+                    nodeAffinity:
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        nodeSelectorTerms:
+                          - matchExpressions:
+                              - key: bcl.tf/container-node
+                                operator: DoesNotExist
+                  securityContext:
+                    runAsUser: 473 # the user `alloy` of the image
+                    runAsGroup: 473
+                    fsGroup: 473
+                  containers:
+                    alloy:
+                      name: alloy
+                      image: grafana/alloy:v1.22.0 # renovate: datasource=docker packageName=grafana/alloy versioning=loose
+                      args:
+                        - run
+                        - /etc/alloy/config.alloy
+                        - --storage.path=/var/lib/alloy/data
+                        - --server.http.listen-addr=0.0.0.0:12345
+                        - --disable-reporting
+                      env:
+                        NODE_NAME:
+                          fieldRef:
+                            fieldPath: spec.nodeName
+                      ports:
+                        http:
+                          containerPort: 12345
+                      probe:
+                        httpGet:
+                          path: /-/ready
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /etc/alloy
+                          readOnly: true
+                        data:
+                          name: data
+                          mountPath: /var/lib/alloy/data
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:alloy
+                    data:
+                      name: data
+                      emptyDir: {}
+
+            # The nodes that are containers (label `bcl.tf/container-node`, set by the kubelet of the role `serverContainerKubeletNode`, and taint
+            # `bcl.tf/no-persistent-storage`) can not do the id-mapped mounts of a user namespace (`MOUNT_ATTR_IDMAP` fails on the emptyDir): the pod
+            # stays in CrashLoopBackOff there. Only these pods leave the user namespace (like app-jellyfin and app-intel-gpu-plugin), the other
+            # nodes keep it. A node without the label gets no logs (neither DaemonSet runs on it), which is safer than the opt-out everywhere.
+            alloy-container-nodes:
+              updateStrategy:
+                type: RollingUpdate
+                rollingUpdate:
+                  maxUnavailable: 1
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true"
+                spec:
+                  <<: *alloySpec
+                  tolerations:
+                    - key: bcl.tf/no-persistent-storage
+                      operator: Equal
+                      value: "true"
+                      effect: NoSchedule
+                  affinity:
+                    nodeAffinity:
+                      requiredDuringSchedulingIgnoredDuringExecution:
+                        nodeSelectorTerms:
+                          - matchExpressions:
+                              - key: bcl.tf/container-node
+                                operator: Exists

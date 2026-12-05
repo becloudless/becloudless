@@ -33,6 +33,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `kyverno-config` | Security | Kyverno ClusterPolicies |
 | `livekit` | Productivity | Media server (SFU) of the Matrix calls of `tuwunel` (required by it) |
 | `lldap` | Security | Lightweight LDAP server (user directory for SSO) |
+| `loki` | Observability | Logs of the pods (Loki, collected by Alloy on every node), read in Grafana |
 | `longhorn` | Storage | Distributed block storage for Kubernetes |
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |
@@ -45,18 +46,20 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `paperless` | Productivity | Document management with OCR and full text search (Paperless-ngx), SSO with Authelia |
 | `edge` | Networking | Entry point of the cluster through the edge nodes (WireGuard tunnels the cluster dials, the address of the clients kept with the PROXY protocol), and of the LAN |
 | `prometheus` | Observability | Prometheus + Grafana monitoring stack |
+| `pushprox` | Observability | Proxy that lets Prometheus scrape the targets it cannot reach (nodes behind a nat), behind Authelia with the group `app_pushprox` |
 | `renovate` | DevOps | Automated dependency update PRs |
 | `seafile` | Productivity | Self-hosted file sync and share (Dropbox alternative), SSO with Authelia |
 | `secret-generator` | Security | Generates random secrets and stores them as Kubernetes Secrets |
 | `seerr` | Media | Overseerr/Jellyseerr media request management |
 | `sftp` | Productivity | SFTP server over TLS on the Gateway (one chrooted directory for each lldap user of `app_sftp`, login with an SSH key and the approval of Authelia, with its second factor) |
-| `stalwart` | Email | All-in-one mail server (SMTP, IMAP, JMAP, web UI) with an embedded database, mail ports public on the Gateway |
+| `stalwart` | Email | **NOT READY, do not use** (use `mailu`): all-in-one mail server (SMTP, IMAP, JMAP, web UI) with an embedded database, mail ports public on the Gateway |
 | `syncthing` | Productivity | Continuous file synchronization (one instance for each user, web UI behind Authelia, and a public relay on TCP 22067 of the Gateway) |
 | `terraform` | Platform | Terraform runner for cloud resources |
 | `traefik` | Networking | Ingress controller and reverse proxy |
 | `traefik-config` | Networking | Traefik middlewares and IngressRoute defaults |
 | `tuwunel` | Productivity | Private Matrix homeserver (chat and video calls with LiveKit, no federation), SSO with Authelia |
 | `vaultwarden` | Productivity | Password manager (Bitwarden compatible server), SSO with Authelia |
+| `vikunja` | Productivity | To-do lists and projects (kanban, gantt, reminders, CalDAV), SSO with Authelia |
 | `whoami` | Networking | Request echo server to check the Gateway, TLS and the Authelia forward auth headers |
 
 ## App Directory Layout

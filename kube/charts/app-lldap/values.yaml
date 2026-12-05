@@ -2,7 +2,7 @@
 
 # setup applied to lldap by `lldap-post`
 lldapBootstrap:
-  revision: 8 # part of the name of the Job: bump it when the spec of the Job changes (immutable fields), see `lldap-post`
+  revision: 9 # part of the name of the Job: bump it when the spec of the Job changes (immutable fields), see `lldap-post`
   image: lldap/lldap:2026-09-22-debian-rootless # renovate: versioning=loose
   # the groups the apps authorize (see the access control of authelia and the roles of the apps)
   groups:
@@ -29,6 +29,7 @@ lldapBootstrap:
     - app_syncthing
     - app_tuwunel
     - app_vaultwarden
+    - app_vikunja
   # the `app_*` groups `apps: all` of a user does NOT give: not logins of an app (the first skips the second factor, the second reads the metrics)
   allAppsExcluded:
     - app_immich_one_factor

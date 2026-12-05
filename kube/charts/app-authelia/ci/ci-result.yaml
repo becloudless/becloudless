@@ -150,6 +150,11 @@ spec:
           - ^(?P<User>[a-z0-9-]+)\.syncthing\.test\.com$
           policy: two_factor
         - domain:
+          - syncthing.test.com
+          policy: two_factor
+          subject:
+          - - group:app_syncthing
+        - domain:
           - homer.test.com
           policy: one_factor
           subject:
@@ -307,6 +312,12 @@ spec:
               - policy: two_factor
                 subject:
                 - group:app_vaultwarden
+            vikunja_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:app_vikunja
           claims_policies:
             grafana:
               id_token:
@@ -618,6 +629,28 @@ spec:
             - email
             token_endpoint_auth_method: client_secret_basic
             userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
+            authorization_policy: vikunja_authz
+            client_id: '{{ secret "/secrets/authelia-oidc-vikunja/client-id" }}'
+            client_name: Vikunja
+            client_secret:
+              path: /config/oidc-vikunja.hash
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: ""
+            pre_configured_consent_duration: 1 year
+            public: false
+            redirect_uris:
+            - https://vikunja.test.com/auth/openid/authelia
+            require_pkce: false
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
+            token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
           enabled: true
           hmac_secret:
             secret_name: authelia-generated
@@ -770,6 +803,9 @@ spec:
         - mountPath: /secrets/authelia-oidc-vaultwarden
           name: secret-authelia-oidc-vaultwarden
           readOnly: true
+        - mountPath: /secrets/authelia-oidc-vikunja
+          name: secret-authelia-oidc-vikunja
+          readOnly: true
       kind: Deployment
       replicas: 2
       securityContext:
@@ -802,6 +838,7 @@ spec:
         authelia-oidc-su: {}
         authelia-oidc-tuwunel: {}
         authelia-oidc-vaultwarden: {}
+        authelia-oidc-vikunja: {}
         authelia-postgresql-app: {}
         authelia-valkey: {}
 ---
@@ -913,6 +950,9 @@ spec:
           vaultwarden-secrets-reader:
             name: vaultwarden-secrets-reader
             namespace: default
+          vikunja-secrets-reader:
+            name: vikunja-secrets-reader
+            namespace: default
         roles:
           forgejo-secrets-reader:
             name: forgejo-secrets-reader
@@ -946,6 +986,9 @@ spec:
             namespace: default
           vaultwarden-secrets-reader:
             name: vaultwarden-secrets-reader
+            namespace: default
+          vikunja-secrets-reader:
+            name: vikunja-secrets-reader
             namespace: default
         secretStores:
           lldap:
@@ -997,6 +1040,9 @@ spec:
             namespace: default
           authelia-oidc-vaultwarden:
             name: authelia-oidc-vaultwarden
+            namespace: default
+          authelia-oidc-vikunja:
+            name: authelia-oidc-vikunja
             namespace: default
     resources:
       certManagerCertificates:
@@ -1067,6 +1113,10 @@ spec:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: prometheus
+            pushprox:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: pushprox
             seerr:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
@@ -1240,6 +1290,9 @@ spec:
           vaultwarden-secrets-reader:
             name: vaultwarden-secrets-reader
             namespace: default
+          vikunja-secrets-reader:
+            name: vikunja-secrets-reader
+            namespace: default
         roles:
           forgejo-secrets-reader:
             name: forgejo-secrets-reader
@@ -1273,6 +1326,9 @@ spec:
             namespace: default
           vaultwarden-secrets-reader:
             name: vaultwarden-secrets-reader
+            namespace: default
+          vikunja-secrets-reader:
+            name: vikunja-secrets-reader
             namespace: default
         secretStores:
           lldap:
@@ -1324,6 +1380,9 @@ spec:
             namespace: default
           authelia-oidc-vaultwarden:
             name: authelia-oidc-vaultwarden
+            namespace: default
+          authelia-oidc-vikunja:
+            name: authelia-oidc-vikunja
             namespace: default
     resources:
       certManagerCertificates:
@@ -1430,6 +1489,13 @@ spec:
               kind: ServiceAccount
               name: authelia-reader
               namespace: vaultwarden
+        vikunja-secrets-reader:
+          roleRef: ref:vikunja-secrets-reader
+          subjects:
+            authelia-reader:
+              kind: ServiceAccount
+              name: authelia-reader
+              namespace: vikunja
       roles:
         forgejo-secrets-reader:
           rules:
@@ -1552,6 +1618,17 @@ spec:
               - secrets
               verbs:
               - get
+        vikunja-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - authelia-oidc-vikunja
+              resources:
+              - secrets
+              verbs:
+              - get
       secretStores:
         lldap:
           provider:
@@ -1632,6 +1709,10 @@ spec:
             client-id: {}
             secret: {}
         authelia-oidc-vaultwarden:
+          fields:
+            client-id: {}
+            secret: {}
+        authelia-oidc-vikunja:
           fields:
             client-id: {}
             secret: {}

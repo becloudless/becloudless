@@ -46,6 +46,7 @@ Interact with the Kubernetes cluster.
 |---|---|
 | `bcl kube status` | Show cluster and Flux reconciliation status |
 | `bcl kube kubeconfig` | Fetch and merge kubeconfig for the cluster |
+| `bcl kube doctor` | Read-only diagnosis of the cluster, root causes first: failed or stuck HelmReleases (immutable field, missing dependency, timeout), the releases that block the others, immutable fields that differ from the failed revision, Flux controllers restarting, stuck pods, failed Jobs without TTL, API latency. `--fix` shows the suggested commands (never run), `--app <name>` filters on an app, `--output json`, `--only`/`--skip` select checks, exits non-zero on errors (`--fail-on`) |
 
 ---
 

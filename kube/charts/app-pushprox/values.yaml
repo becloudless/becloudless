@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# https://github.com/prometheus-community/PushProx: the proxy that lets Prometheus scrape the targets that it can not reach (behind a nat, like the
+# nodes outside of the cluster). The clients (`pushprox-client` of the nixos role `global`) dial `https://pushprox.<domain>`, with the login and the
+# password of a user of the group `app_pushprox` of lldap, and the scrape configs of Prometheus use the proxy:
+#   proxyUrl: http://pushprox.pushprox.svc:8080/
+# Prometheus reaches it with the cluster wide policy of the app `prometheus`.
+
+resources:
+
+  ciliumNetworkPolicies:
+    pushprox:
+      endpointSelector: ref:pushprox
+      ingress:
+        gateway: # the clients
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8080]
+
+  fluxHelmReleases:
+    pushprox:
+      values:
+        resources:
+          deployments:
+            pushprox:
+              replicas: 1 # multiple pushprox pods makes connection lost in proxy
+              template:
+                spec:
+                  securityContext:
+                    runAsUser: 65534
+                    runAsGroup: 65534
+                  containers:
+                    pushprox:
+                      name: pushprox
+                      image: quay.io/prometheuscommunity/pushprox:v0.2.0 # renovate: versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8080
+                      probe:
+                        tcpSocket: {}
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+
+          services:
+            pushprox:
+              ports:
+                http:
+                  port: 8080
+
+expose:
+  pushprox:
+    port: 8080
+    auth: authelia

@@ -1,0 +1,160 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Vikunja (https://vikunja.io): the to-do lists and the projects of the users (lists, kanban, gantt and table views, reminders, CalDAV).
+#
+# The login is the SSO of authelia only (`auth.local` is disabled, so there is no password and no registration form): the users of
+# the group `app_vikunja` get their account at their first login, from their `preferred_username` and their email (read in the
+# userinfo, `forceuserinfo`). Vikunja has no administrator role to map. The CalDAV clients log in with a token created in the settings
+# of the user (the password of an account does not exist). The key signing the sessions is generated (`vikunja-generated`).
+# Not configured: the mails (the reminders and the notifications are not sent), the importers of the other task managers and the
+# webhooks (the pod has no egress to the Internet), the teams synchronized with the groups of authelia.
+# The attachments and the avatars are in the volume `vikunja-data`, the rest is in the database.
+
+resources:
+
+  ciliumNetworkPolicies:
+    vikunja:
+      endpointSelector: ref:vikunja
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [3456]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: vikunja-postgresql}
+          toPorts: [5432]
+        authelia: # the OIDC issuer is the public address of authelia
+          toFQDNs:
+            authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
+          toPorts: [443]
+        gateway: # the public addresses of the cluster are the gateway for the pods
+          toEntities: [ingress]
+          toPorts: [443]
+
+  fluxHelmReleases:
+    vikunja-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          vikunja:
+            matchLabels: {app.kubernetes.io/instance: vikunja, app.kubernetes.io/component: vikunja}
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    vikunja-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+        - name: app-external-secrets
+          namespace: external-secrets
+      values:
+        resources:
+          stringSecrets:
+            vikunja-generated:
+              fields:
+                secret: {} # signs the sessions (the users are logged out when it changes)
+
+    vikunja:
+      dependsOn:
+        - ref:vikunja-pre
+        - ref:vikunja-postgresql
+      values:
+        resources:
+          persistentVolumeClaims:
+            vikunja-data:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 5Gi
+
+          deployments:
+            vikunja:
+              replicas: 1 # the attachments are in a volume that only one pod can use
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    fsGroup: 1000
+                  containers:
+                    vikunja:
+                      name: vikunja
+                      image: vikunja/vikunja:2.8.0 # renovate: datasource=docker packageName=vikunja/vikunja versioning=loose
+                      ports:
+                        http:
+                          containerPort: 3456
+                      # The configuration is the `VIKUNJA_<KEY>` variables, the `_` is the separator of the keys of the configuration file.
+                      env:
+                        VIKUNJA_SERVICE_PUBLICURL: https://vikunja.{{ .Values.app.domain }}
+                        VIKUNJA_SERVICE_TIMEZONE: Europe/Paris
+                        VIKUNJA_SERVICE_ENABLEREGISTRATION: "false" # the accounts are created by the SSO
+                        VIKUNJA_SERVICE_SECRET:
+                          secretKeyRef:
+                            name: ref:vikunja-generated
+                            key: secret
+                        VIKUNJA_FILES_BASEPATH: /app/vikunja/files
+                        VIKUNJA_DATABASE_TYPE: postgres
+                        VIKUNJA_DATABASE_HOST: vikunja-postgresql-rw
+                        VIKUNJA_DATABASE_DATABASE: app
+                        VIKUNJA_DATABASE_USER: app
+                        VIKUNJA_DATABASE_PASSWORD:
+                          secretKeyRef:
+                            name: vikunja-postgresql-app
+                            key: password
+                        VIKUNJA_DATABASE_SSLMODE: require
+                        # SSO with authelia, the callback is /auth/openid/authelia (`authelia` is the key of the provider)
+                        VIKUNJA_AUTH_LOCAL_ENABLED: "false"
+                        VIKUNJA_AUTH_OPENID_ENABLED: "true"
+                        VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_NAME: Authelia
+                        VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_AUTHURL: https://authelia.{{ .Values.app.domain }}
+                        VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_SCOPE: openid profile email
+                        VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_FORCEUSERINFO: "true" # the username and the email are in the userinfo
+                        VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_CLIENTID:
+                          secretKeyRef:
+                            name: ref:vikunja-oidc
+                            key: client-id
+                        VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_CLIENTSECRET:
+                          secretKeyRef:
+                            name: ref:vikunja-oidc
+                            key: secret
+                      probe:
+                        httpGet:
+                          path: /health # the database and the files, not the issuer of the SSO
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        data:
+                          name: data
+                          mountPath: /app/vikunja/files
+                  volumes:
+                    data:
+                      name: data
+                      persistentVolumeClaim:
+                        claimName: ref:vikunja-data
+
+          services:
+            vikunja:
+              ports:
+                http:
+                  port: 3456
+
+expose:
+  vikunja: # no forward auth: the mobile app, the API tokens and the CalDAV clients can not follow the login redirect, Vikunja has its own SSO
+    port: 3456
+
+oidc:
+  vikunja: {}

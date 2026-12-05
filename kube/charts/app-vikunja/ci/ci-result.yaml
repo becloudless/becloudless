@@ -1,0 +1,520 @@
+---
+# Source: app-vikunja/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vikunja
+  namespace: default
+spec:
+  egress:
+  - toFQDNs:
+    - matchName: authelia.test.com
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEntities:
+    - ingress
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: vikunja-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: vikunja
+      app.kubernetes.io/instance: vikunja
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "3456"
+        protocol: TCP
+---
+# Source: app-vikunja/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vikunja
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vikunja-pre
+  - name: vikunja-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vikunja:
+        deployments:
+          vikunja:
+            labels:
+              app.kubernetes.io/component: vikunja
+              app.kubernetes.io/instance: vikunja
+            name: vikunja
+            namespace: default
+        persistentVolumeClaims:
+          vikunja-data:
+            name: vikunja-data
+            namespace: default
+        services:
+          vikunja:
+            name: vikunja
+            namespace: default
+      vikunja-integration:
+        certManagerCertificates:
+          vikunja-gateway:
+            name: vikunja-gateway
+            namespace: default
+            secretName: tls-vikunja-gateway
+        httpRoutes:
+          vikunja:
+            name: vikunja
+            namespace: default
+        listenerSets:
+          vikunja:
+            name: vikunja
+            namespace: default
+      vikunja-pre:
+        externalSecrets:
+          vikunja-oidc:
+            name: vikunja-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+        stringSecrets:
+          vikunja-generated:
+            name: vikunja-generated
+            namespace: default
+    resources:
+      deployments:
+        vikunja:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                vikunja:
+                  env:
+                    VIKUNJA_AUTH_LOCAL_ENABLED: "false"
+                    VIKUNJA_AUTH_OPENID_ENABLED: "true"
+                    VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_AUTHURL: https://authelia.test.com
+                    VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_CLIENTID:
+                      secretKeyRef:
+                        key: client-id
+                        name: ref:vikunja-oidc
+                    VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_CLIENTSECRET:
+                      secretKeyRef:
+                        key: secret
+                        name: ref:vikunja-oidc
+                    VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_FORCEUSERINFO: "true"
+                    VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_NAME: Authelia
+                    VIKUNJA_AUTH_OPENID_PROVIDERS_AUTHELIA_SCOPE: openid profile email
+                    VIKUNJA_DATABASE_DATABASE: app
+                    VIKUNJA_DATABASE_HOST: vikunja-postgresql-rw
+                    VIKUNJA_DATABASE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: vikunja-postgresql-app
+                    VIKUNJA_DATABASE_SSLMODE: require
+                    VIKUNJA_DATABASE_TYPE: postgres
+                    VIKUNJA_DATABASE_USER: app
+                    VIKUNJA_FILES_BASEPATH: /app/vikunja/files
+                    VIKUNJA_SERVICE_ENABLEREGISTRATION: "false"
+                    VIKUNJA_SERVICE_PUBLICURL: https://vikunja.test.com
+                    VIKUNJA_SERVICE_SECRET:
+                      secretKeyRef:
+                        key: secret
+                        name: ref:vikunja-generated
+                    VIKUNJA_SERVICE_TIMEZONE: Europe/Paris
+                  image: vikunja/vikunja:2.8.0
+                  name: vikunja
+                  ports:
+                    http:
+                      containerPort: 3456
+                  probe:
+                    httpGet:
+                      path: /health
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    data:
+                      mountPath: /app/vikunja/files
+                      name: data
+              securityContext:
+                fsGroup: 1000
+              volumes:
+                data:
+                  name: data
+                  persistentVolumeClaim:
+                    claimName: ref:vikunja-data
+      persistentVolumeClaims:
+        vikunja-data:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-files
+      services:
+        vikunja:
+          ports:
+            http:
+              port: 3456
+---
+# Source: app-vikunja/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vikunja-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vikunja
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vikunja:
+        deployments:
+          vikunja:
+            labels:
+              app.kubernetes.io/component: vikunja
+              app.kubernetes.io/instance: vikunja
+            name: vikunja
+            namespace: default
+        persistentVolumeClaims:
+          vikunja-data:
+            name: vikunja-data
+            namespace: default
+        services:
+          vikunja:
+            name: vikunja
+            namespace: default
+      vikunja-integration:
+        certManagerCertificates:
+          vikunja-gateway:
+            name: vikunja-gateway
+            namespace: default
+            secretName: tls-vikunja-gateway
+        httpRoutes:
+          vikunja:
+            name: vikunja
+            namespace: default
+        listenerSets:
+          vikunja:
+            name: vikunja
+            namespace: default
+      vikunja-pre:
+        externalSecrets:
+          vikunja-oidc:
+            name: vikunja-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+        stringSecrets:
+          vikunja-generated:
+            name: vikunja-generated
+            namespace: default
+    resources:
+      certManagerCertificates:
+        vikunja-gateway:
+          dnsNames:
+            vikunja: vikunja.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-vikunja-gateway
+      httpRoutes:
+        vikunja:
+          hostnames:
+            vikunja: vikunja.test.com
+          parentRefs:
+            vikunja:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: vikunja
+              sectionName: vikunja
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:vikunja
+                  port: 3456
+      listenerSets:
+        vikunja:
+          listeners:
+            vikunja:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: vikunja.test.com
+              name: vikunja
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:vikunja-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-vikunja/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vikunja-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      vikunja:
+        matchLabels:
+          app.kubernetes.io/component: vikunja
+          app.kubernetes.io/instance: vikunja
+    instances: 2
+---
+# Source: app-vikunja/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vikunja-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
+  - name: app-external-secrets
+    namespace: external-secrets
+  - name: authelia-pre
+    namespace: authelia
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vikunja:
+        deployments:
+          vikunja:
+            labels:
+              app.kubernetes.io/component: vikunja
+              app.kubernetes.io/instance: vikunja
+            name: vikunja
+            namespace: default
+        persistentVolumeClaims:
+          vikunja-data:
+            name: vikunja-data
+            namespace: default
+        services:
+          vikunja:
+            name: vikunja
+            namespace: default
+      vikunja-integration:
+        certManagerCertificates:
+          vikunja-gateway:
+            name: vikunja-gateway
+            namespace: default
+            secretName: tls-vikunja-gateway
+        httpRoutes:
+          vikunja:
+            name: vikunja
+            namespace: default
+        listenerSets:
+          vikunja:
+            name: vikunja
+            namespace: default
+      vikunja-pre:
+        externalSecrets:
+          vikunja-oidc:
+            name: vikunja-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+        stringSecrets:
+          vikunja-generated:
+            name: vikunja-generated
+            namespace: default
+    resources:
+      externalSecrets:
+        vikunja-oidc:
+          data:
+            client-id:
+              remoteRef:
+                key: authelia-oidc-vikunja
+                property: client-id
+              secretKey: client-id
+            secret:
+              remoteRef:
+                key: authelia-oidc-vikunja
+                property: secret
+              secretKey: secret
+          refreshInterval: 1h
+          secretStoreRef: ref:authelia
+      secretStores:
+        authelia:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:authelia-reader
+              remoteNamespace: authelia
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+      serviceAccounts:
+        authelia-reader:
+          automountServiceAccountToken: false
+      stringSecrets:
+        vikunja-generated:
+          fields:
+            secret: {}
