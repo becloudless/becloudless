@@ -28,6 +28,11 @@ resources:
             prowlarr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
           toPorts: [7878]
+        seerr: # connects Radarr (requests, scan of the library)
+          fromEndpoints:
+            seerr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": seerr, "k8s:app.kubernetes.io/instance": seerr, "k8s:app.kubernetes.io/component": seerr}
+          toPorts: [7878]
       egress:
         postgresql:
           toEndpoints:
@@ -81,9 +86,17 @@ resources:
                   encoding: hex
                   length: "32"
 
-          # lets Prowlarr (its SecretStore) read the API key, and only this secret
+          # lets Prowlarr and Seerr (their SecretStores) read the API key, and only this secret
           roles:
             prowlarr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ radarr-api ]
+                  verbs: [ get ]
+
+            seerr-secrets-reader:
               rules:
                 secrets:
                   apiGroups: [ "" ]
@@ -99,6 +112,13 @@ resources:
                   kind: ServiceAccount
                   name: radarr-reader
                   namespace: prowlarr
+            seerr-secrets-reader:
+              roleRef: ref:seerr-secrets-reader
+              subjects:
+                radarr-reader:
+                  kind: ServiceAccount
+                  name: radarr-reader
+                  namespace: seerr
 
     radarr:
       dependsOn:

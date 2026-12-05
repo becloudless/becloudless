@@ -64,6 +64,12 @@ func (r Report) WriteText(w io.Writer, fix bool) {
 			if finding.Cause != "" {
 				fmt.Fprintf(w, "      cause: %s\n", finding.Cause)
 			}
+			if len(finding.Logs) > 0 {
+				fmt.Fprintln(w, "      last logs:")
+				for _, line := range finding.Logs {
+					fmt.Fprintf(w, "        | %s\n", line)
+				}
+			}
 			if len(finding.Blocks) > 0 {
 				fmt.Fprintf(w, "      blocks %d: %s\n", len(finding.Blocks), strings.Join(finding.Blocks, ", "))
 			}

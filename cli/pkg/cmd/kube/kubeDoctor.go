@@ -33,6 +33,9 @@ Checks: api-latency, helmrelease-failed (immutable field, field manager conflict
 action), immutable-drift (all the immutable fields that differ from the failed revision), helmrelease-stuck,
 dependency-graph (the releases that block the others), chart-behind, flux-controllers, stale-pods and stale-jobs.
 
+For a container in CrashLoopBackOff (or that restarts often), the exit, how long it lived, the failing probe and the
+last log lines are shown (see --log-lines).
+
 The suggested commands are shown with --fix and are never run.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -99,6 +102,7 @@ The suggested commands are shown with --fix and are never run.`,
 	flags.StringSliceVar(&skip, "skip", nil, "Do not run these checks")
 	flags.IntVar(&options.RestartThreshold, "restart-threshold", options.RestartThreshold, "Restarts of a pod from which it is reported")
 	flags.DurationVar(&options.PendingAfter, "pending-after", options.PendingAfter, "How long a pod can be pending or not ready")
+	flags.IntVar(&options.LogLines, "log-lines", options.LogLines, "Log lines shown for a container that fails (0 does not read the logs)")
 	flags.DurationVar(&options.LatencyWarn, "latency-warn", options.LatencyWarn, "API latency from which a warning is reported")
 	flags.DurationVar(&options.LatencyError, "latency-error", options.LatencyError, "API latency from which an error is reported")
 

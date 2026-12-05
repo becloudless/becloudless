@@ -24,6 +24,19 @@ type fakeCluster struct {
 	raw       []time.Duration
 	rawErr    error
 	rawCalls  int
+	// logs is served by "namespace/pod/container" (previous run) and "namespace/pod/container/current".
+	logs map[string]string
+}
+
+func (f *fakeCluster) Logs(namespace, pod, container string, previous bool, tail int) (string, error) {
+	key := namespace + "/" + pod + "/" + container
+	if !previous {
+		key += "/current"
+	}
+	if text, ok := f.logs[key]; ok {
+		return text, nil
+	}
+	return "", fmt.Errorf("%w: logs %s", ErrNotFound, key)
 }
 
 func (f *fakeCluster) List(resource, namespace, selector string) ([]Object, error) {
@@ -381,6 +394,86 @@ func TestFluxControllersAndStalePodsShareTheKey(t *testing.T) {
 	require.Len(t, report.Findings, 1)
 	assert.Equal(t, "flux-controllers", report.Findings[0].Check)
 	assert.Contains(t, report.Findings[0].Message, "CrashLoopBackOff after 214 restarts (last exit: OOMKilled, exit code 137)")
+}
+
+func TestCrashLoopExplainsTheContainer(t *testing.T) {
+	crashing := object(t, fmt.Sprintf(`{"metadata":{"namespace":"app","name":"web-1","creationTimestamp":%q},
+		"spec":{"containers":[{"name":"sidecar"},{"name":"web","resources":{"limits":{"memory":"256Mi"}}}]},
+		"status":{"phase":"Running","containerStatuses":[
+			{"name":"sidecar","restartCount":0,"state":{"running":{}}},
+			{"name":"web","restartCount":7,"state":{"waiting":{"reason":"CrashLoopBackOff"}},
+			 "lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"startedAt":%q,"finishedAt":%q}}}]}}`,
+		ago(time.Hour), ago(2*time.Minute+20*time.Second), ago(2*time.Minute)))
+	events := objects(t, fmt.Sprintf(`[
+		{"metadata":{"namespace":"app","name":"e1"},"involvedObject":{"name":"web-1"},"reason":"Unhealthy","message":"Readiness probe failed: old","lastTimestamp":%q},
+		{"metadata":{"namespace":"app","name":"e2"},"involvedObject":{"name":"web-1"},"reason":"Unhealthy","message":"Liveness probe failed: HTTP probe failed with statuscode: 500","lastTimestamp":%q},
+		{"metadata":{"namespace":"app","name":"e3"},"involvedObject":{"name":"other"},"reason":"Unhealthy","message":"Liveness probe failed: other pod","lastTimestamp":%q}]`,
+		ago(time.Minute), ago(3*time.Minute), ago(time.Second)))
+	cluster := &fakeCluster{
+		lists: map[string][]Object{"pods": {crashing}, "events": events},
+		logs:  map[string]string{"app/web-1/web": "starting\n\npanic: cannot connect to the database\n"},
+	}
+
+	findings, err := stalePods{}.Run(newTestEnv(cluster))
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	f := findings[0]
+	assert.Equal(t, SeverityError, f.Severity)
+	assert.Equal(t, "container web is in CrashLoopBackOff after 7 restarts (last exit: OOMKilled, exit code 137)", f.Message)
+	assert.Contains(t, f.Cause, "memory limit (256Mi)")
+	assert.Contains(t, f.Cause, "lives only 20s")
+	assert.Contains(t, f.Cause, "Liveness probe failed: HTTP probe failed with statuscode: 500")
+	assert.NotContains(t, f.Cause, "other pod")
+	assert.Equal(t, []string{"starting", "panic: cannot connect to the database"}, f.Logs)
+	assert.Equal(t, "kubectl -n app logs web-1 -c web --previous", f.Fix[0])
+	assert.Contains(t, f.Fix, "raise resources.limits.memory of container web in the chart values")
+}
+
+func TestCrashLoopOfSeveralContainersAndInitContainer(t *testing.T) {
+	crashing := pod(t, "app", "multi", "Pending", `,"initContainerStatuses":[{"name":"migrate","restartCount":4,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"Error","exitCode":127,"finishedAt":"`+ago(time.Minute)+`"}}}]`)
+	cluster := &fakeCluster{
+		lists: map[string][]Object{"pods": {crashing}},
+		// no previous run: the current logs are used
+		logs: map[string]string{"app/multi/migrate/current": "sh: migrate: not found"},
+	}
+
+	findings, err := stalePods{}.Run(newTestEnv(cluster))
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Contains(t, findings[0].Message, "init container migrate is in CrashLoopBackOff after 4 restarts (last exit: Error, exit code 127)")
+	assert.Contains(t, findings[0].Cause, "command is not found in the image")
+	assert.Equal(t, []string{"sh: migrate: not found"}, findings[0].Logs)
+}
+
+func TestCrashLoopLogsCanBeDisabledAndAreCapped(t *testing.T) {
+	crash := func(name string) Object {
+		return pod(t, "a", name, "Running", `,"containerStatuses":[{"name":"c","restartCount":5,"state":{"waiting":{"reason":"CrashLoopBackOff"}},"lastState":{"terminated":{"reason":"Error","exitCode":1}}}]`)
+	}
+	logs := map[string]string{"a/one/c": "boom", "a/two/c": "boom"}
+	cluster := &fakeCluster{lists: map[string][]Object{"pods": {crash("one"), crash("two")}}, logs: logs}
+
+	env := newTestEnv(cluster)
+	env.Options.MaxLogFetches = 1
+	findings, err := stalePods{}.Run(env)
+	require.NoError(t, err)
+	require.Len(t, findings, 2)
+	assert.Equal(t, []string{"boom"}, findings[0].Logs)
+	assert.Empty(t, findings[1].Logs, "only one log read is allowed")
+
+	env = newTestEnv(cluster)
+	env.Options.LogLines = 0
+	findings, err = stalePods{}.Run(env)
+	require.NoError(t, err)
+	require.Len(t, findings, 2)
+	assert.Empty(t, findings[0].Logs)
+	assert.Contains(t, findings[0].Cause, "exits with code 1")
+}
+
+func TestWriteTextShowsLogs(t *testing.T) {
+	report := Report{Findings: []Finding{{Check: "stale-pods", Severity: SeverityError, Namespace: "a", Object: "a/p", Message: "m", Logs: []string{"line one", "line two"}}}}
+	var out bytes.Buffer
+	report.WriteText(&out, false)
+	assert.Contains(t, out.String(), "      last logs:\n        | line one\n        | line two\n")
 }
 
 func TestStalePods(t *testing.T) {

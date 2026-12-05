@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -94,6 +95,15 @@ func (k Kubectl) Raw(path string) (time.Duration, error) {
 	start := time.Now()
 	_, err := k.run("get", "--raw", path)
 	return time.Since(start), err
+}
+
+func (k Kubectl) Logs(namespace, pod, container string, previous bool, tail int) (string, error) {
+	args := []string{"logs", pod, "-n", namespace, "-c", container, "--tail=" + strconv.Itoa(tail)}
+	if previous {
+		args = append(args, "--previous")
+	}
+	output, err := k.run(args...)
+	return string(output), err
 }
 
 func isMissingResourceType(err error) bool {

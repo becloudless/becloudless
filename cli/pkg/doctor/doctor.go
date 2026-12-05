@@ -59,6 +59,8 @@ type Finding struct {
 	Object    string   `json:"object"`
 	Message   string   `json:"message"`
 	Cause     string   `json:"cause,omitempty"`
+	// Logs are the last log lines of a container that fails.
+	Logs []string `json:"logs,omitempty"`
 	// Blocks lists the objects that wait for this one.
 	Blocks []string `json:"blocks,omitempty"`
 	// Fix lists suggested commands or actions. They are never run by the doctor.
@@ -76,6 +78,8 @@ type Cluster interface {
 	Get(resource, namespace, name string) (Object, error)
 	// Raw requests an API path and returns how long it took.
 	Raw(path string) (time.Duration, error)
+	// Logs returns the last lines of the logs of a container, of its previous run when previous is set.
+	Logs(namespace, pod, container string, previous bool, tail int) (string, error)
 }
 
 type Options struct {
@@ -90,6 +94,10 @@ type Options struct {
 	PendingAfter time.Duration
 	// FailedPodAfter is how long a Failed pod (evicted, ...) can stay before it is reported.
 	FailedPodAfter time.Duration
+	// LogLines is the number of log lines shown for a container that fails, 0 does not read the logs.
+	LogLines int
+	// MaxLogFetches caps the containers whose logs are read, each one costs a kubectl call.
+	MaxLogFetches int
 	// StuckGrace is added to the timeout of a Helm action before it is considered lost.
 	StuckGrace time.Duration
 	// BehindAfter is how long a new chart revision can wait before it is reported as not applied.
@@ -108,6 +116,8 @@ func DefaultOptions() Options {
 		RestartWindow:    24 * time.Hour,
 		PendingAfter:     15 * time.Minute,
 		FailedPodAfter:   time.Hour,
+		LogLines:         8,
+		MaxLogFetches:    30,
 		StuckGrace:       2 * time.Minute,
 		BehindAfter:      30 * time.Minute,
 		LatencySamples:   5,
@@ -131,6 +141,8 @@ type Env struct {
 	Cluster Cluster
 	Options Options
 	cache   map[string]cacheEntry
+	// logFetches counts the log reads, see Options.MaxLogFetches.
+	logFetches int
 }
 
 func NewEnv(cluster Cluster, options Options) *Env {
