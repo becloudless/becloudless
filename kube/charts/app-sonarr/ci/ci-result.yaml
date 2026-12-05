@@ -1,0 +1,598 @@
+---
+# Source: app-sonarr/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sonarr
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+      - port: "80"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: sonarr-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: prowlarr
+        k8s:app.kubernetes.io/instance: prowlarr
+        k8s:io.kubernetes.pod.namespace: prowlarr
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: sonarr
+      app.kubernetes.io/instance: sonarr
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8989"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: prowlarr
+        k8s:app.kubernetes.io/instance: prowlarr
+        k8s:io.kubernetes.pod.namespace: prowlarr
+    toPorts:
+    - ports:
+      - port: "8989"
+        protocol: TCP
+---
+# Source: app-sonarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sonarr
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: sonarr-pre
+  - name: sonarr-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      sonarr:
+        deployments:
+          sonarr:
+            labels:
+              app.kubernetes.io/component: sonarr
+              app.kubernetes.io/instance: sonarr
+            name: sonarr
+            namespace: default
+        persistentVolumeClaims:
+          sonarr-config:
+            name: sonarr-config
+            namespace: default
+        services:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-integration:
+        certManagerCertificates:
+          sonarr-gateway:
+            name: sonarr-gateway
+            namespace: default
+            secretName: tls-sonarr-gateway
+        httpRoutes:
+          sonarr:
+            name: sonarr
+            namespace: default
+        listenerSets:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-postgresql:
+        cnpgClusters:
+          main:
+            name: sonarr-postgresql
+            namespace: default
+      sonarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          sonarr-api:
+            name: sonarr-api
+            namespace: default
+    resources:
+      deployments:
+        sonarr:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                sonarr:
+                  env:
+                    SONARR__APP__INSTANCENAME: Sonarr
+                    SONARR__AUTH__APIKEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:sonarr-api
+                    SONARR__AUTH__METHOD: External
+                    SONARR__AUTH__REQUIRED: Enabled
+                    SONARR__LOG__ANALYTICSENABLED: "false"
+                    SONARR__POSTGRES__HOST: sonarr-postgresql-rw
+                    SONARR__POSTGRES__LOGDB: log
+                    SONARR__POSTGRES__MAINDB: app
+                    SONARR__POSTGRES__PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: sonarr-postgresql-app
+                    SONARR__POSTGRES__PORT: "5432"
+                    SONARR__POSTGRES__USER: app
+                    SONARR__SERVER__PORT: "8989"
+                    SONARR__UPDATE__MECHANISM: Docker
+                    TZ: Europe/Paris
+                  image: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8
+                  name: sonarr
+                  ports:
+                    http:
+                      containerPort: 8989
+                  probe:
+                    httpGet:
+                      path: /ping
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    run:
+                      mountPath: /run
+                      name: run
+              securityContext:
+                fsGroup: 1000
+                fsGroupChangePolicy: OnRootMismatch
+              volumes:
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:sonarr-config
+                run:
+                  emptyDir: {}
+                  name: run
+      persistentVolumeClaims:
+        sonarr-config:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-files
+      services:
+        sonarr:
+          ports:
+            http:
+              port: 8989
+---
+# Source: app-sonarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sonarr-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: sonarr
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      sonarr:
+        deployments:
+          sonarr:
+            labels:
+              app.kubernetes.io/component: sonarr
+              app.kubernetes.io/instance: sonarr
+            name: sonarr
+            namespace: default
+        persistentVolumeClaims:
+          sonarr-config:
+            name: sonarr-config
+            namespace: default
+        services:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-integration:
+        certManagerCertificates:
+          sonarr-gateway:
+            name: sonarr-gateway
+            namespace: default
+            secretName: tls-sonarr-gateway
+        httpRoutes:
+          sonarr:
+            name: sonarr
+            namespace: default
+        listenerSets:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-postgresql:
+        cnpgClusters:
+          main:
+            name: sonarr-postgresql
+            namespace: default
+      sonarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          sonarr-api:
+            name: sonarr-api
+            namespace: default
+    resources:
+      certManagerCertificates:
+        sonarr-gateway:
+          dnsNames:
+            sonarr: sonarr.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-sonarr-gateway
+      httpRoutes:
+        sonarr:
+          hostnames:
+            sonarr: sonarr.test.com
+          parentRefs:
+            sonarr:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: sonarr
+              sectionName: sonarr
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:sonarr
+                  port: 8989
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+      listenerSets:
+        sonarr:
+          listeners:
+            sonarr:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: sonarr.test.com
+              name: sonarr
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:sonarr-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-sonarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sonarr-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      sonarr:
+        matchLabels:
+          app.kubernetes.io/component: sonarr
+          app.kubernetes.io/instance: sonarr
+    instances: 2
+    refs:
+      sonarr:
+        deployments:
+          sonarr:
+            labels:
+              app.kubernetes.io/component: sonarr
+              app.kubernetes.io/instance: sonarr
+            name: sonarr
+            namespace: default
+        persistentVolumeClaims:
+          sonarr-config:
+            name: sonarr-config
+            namespace: default
+        services:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-integration:
+        certManagerCertificates:
+          sonarr-gateway:
+            name: sonarr-gateway
+            namespace: default
+            secretName: tls-sonarr-gateway
+        httpRoutes:
+          sonarr:
+            name: sonarr
+            namespace: default
+        listenerSets:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-postgresql:
+        cnpgClusters:
+          main:
+            name: sonarr-postgresql
+            namespace: default
+      sonarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          sonarr-api:
+            name: sonarr-api
+            namespace: default
+    resources:
+      cnpgClusters:
+        main:
+          bootstrap:
+            initdb:
+              postInitSQL:
+              - CREATE DATABASE "log" OWNER "app";
+---
+# Source: app-sonarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: sonarr-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      sonarr:
+        deployments:
+          sonarr:
+            labels:
+              app.kubernetes.io/component: sonarr
+              app.kubernetes.io/instance: sonarr
+            name: sonarr
+            namespace: default
+        persistentVolumeClaims:
+          sonarr-config:
+            name: sonarr-config
+            namespace: default
+        services:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-integration:
+        certManagerCertificates:
+          sonarr-gateway:
+            name: sonarr-gateway
+            namespace: default
+            secretName: tls-sonarr-gateway
+        httpRoutes:
+          sonarr:
+            name: sonarr
+            namespace: default
+        listenerSets:
+          sonarr:
+            name: sonarr
+            namespace: default
+      sonarr-postgresql:
+        cnpgClusters:
+          main:
+            name: sonarr-postgresql
+            namespace: default
+      sonarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          sonarr-api:
+            name: sonarr-api
+            namespace: default
+    resources:
+      roleBindings:
+        prowlarr-secrets-reader:
+          roleRef: ref:prowlarr-secrets-reader
+          subjects:
+            sonarr-reader:
+              kind: ServiceAccount
+              name: sonarr-reader
+              namespace: prowlarr
+      roles:
+        prowlarr-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - sonarr-api
+              resources:
+              - secrets
+              verbs:
+              - get
+      stringSecrets:
+        sonarr-api:
+          fields:
+            api-key:
+              encoding: hex
+              length: "32"

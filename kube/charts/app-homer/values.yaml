@@ -205,7 +205,7 @@ resources:
                     # keeps a font `icon`, like whoami).
                     {{- $a := .Values.app.enabledApps | default list }}
                     services:
-                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) }}
+                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) }}
                       - name: "Media"
                         icon: "fas fa-photo-video"
                         items:
@@ -222,6 +222,34 @@ resources:
                             logo: assets/logos/seerr.svg
                             url: https://seerr.{{ .Values.app.domain }}
                             class: access-seerr
+                          {{- end }}
+                          {{- if has "sonarr" $a }}
+                          - name: Sonarr
+                            subtitle: Series
+                            logo: assets/logos/sonarr.svg
+                            url: https://sonarr.{{ .Values.app.domain }}
+                            class: access-sonarr
+                          {{- end }}
+                          {{- if has "radarr" $a }}
+                          - name: Radarr
+                            subtitle: Movies
+                            logo: assets/logos/radarr.svg
+                            url: https://radarr.{{ .Values.app.domain }}
+                            class: access-radarr
+                          {{- end }}
+                          {{- if has "lidarr" $a }}
+                          - name: Lidarr
+                            subtitle: Music
+                            logo: assets/logos/lidarr.svg
+                            url: https://lidarr.{{ .Values.app.domain }}
+                            class: access-lidarr
+                          {{- end }}
+                          {{- if has "prowlarr" $a }}
+                          - name: Prowlarr
+                            subtitle: Indexers
+                            logo: assets/logos/prowlarr.svg
+                            url: https://prowlarr.{{ .Values.app.domain }}
+                            class: access-prowlarr
                           {{- end }}
                           {{- if has "immich" $a }}
                           - name: Immich
@@ -376,13 +404,17 @@ resources:
                         "grafana" "app_grafana"
                         "immich" "app_immich|app_immich_one_factor"
                         "jellyfin" "app_jellyfin"
+                        "lidarr" "app_lidarr"
                         "lldap" "app_lldap"
                         "longhorn" "app_longhorn"
                         "mailu" "app_mailu"
                         "paperless" "app_paperless"
                         "prometheus" "app_prometheus"
+                        "prowlarr" "app_prowlarr"
+                        "radarr" "app_radarr"
                         "seafile" "app_seafile"
                         "seerr" "app_seerr"
+                        "sonarr" "app_sonarr"
                         "syncthing" "app_syncthing"
                         "vaultwarden" "app_vaultwarden"
                         "vikunja" "app_vikunja" }}

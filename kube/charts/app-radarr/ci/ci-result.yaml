@@ -1,0 +1,598 @@
+---
+# Source: app-radarr/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: radarr
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+      - port: "80"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: radarr-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: prowlarr
+        k8s:app.kubernetes.io/instance: prowlarr
+        k8s:io.kubernetes.pod.namespace: prowlarr
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: radarr
+      app.kubernetes.io/instance: radarr
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "7878"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: prowlarr
+        k8s:app.kubernetes.io/instance: prowlarr
+        k8s:io.kubernetes.pod.namespace: prowlarr
+    toPorts:
+    - ports:
+      - port: "7878"
+        protocol: TCP
+---
+# Source: app-radarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: radarr
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: radarr-pre
+  - name: radarr-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      radarr:
+        deployments:
+          radarr:
+            labels:
+              app.kubernetes.io/component: radarr
+              app.kubernetes.io/instance: radarr
+            name: radarr
+            namespace: default
+        persistentVolumeClaims:
+          radarr-config:
+            name: radarr-config
+            namespace: default
+        services:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-integration:
+        certManagerCertificates:
+          radarr-gateway:
+            name: radarr-gateway
+            namespace: default
+            secretName: tls-radarr-gateway
+        httpRoutes:
+          radarr:
+            name: radarr
+            namespace: default
+        listenerSets:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-postgresql:
+        cnpgClusters:
+          main:
+            name: radarr-postgresql
+            namespace: default
+      radarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          radarr-api:
+            name: radarr-api
+            namespace: default
+    resources:
+      deployments:
+        radarr:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                radarr:
+                  env:
+                    RADARR__APP__INSTANCENAME: Radarr
+                    RADARR__AUTH__APIKEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:radarr-api
+                    RADARR__AUTH__METHOD: External
+                    RADARR__AUTH__REQUIRED: Enabled
+                    RADARR__LOG__ANALYTICSENABLED: "false"
+                    RADARR__POSTGRES__HOST: radarr-postgresql-rw
+                    RADARR__POSTGRES__LOGDB: log
+                    RADARR__POSTGRES__MAINDB: app
+                    RADARR__POSTGRES__PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: radarr-postgresql-app
+                    RADARR__POSTGRES__PORT: "5432"
+                    RADARR__POSTGRES__USER: app
+                    RADARR__SERVER__PORT: "7878"
+                    RADARR__UPDATE__MECHANISM: Docker
+                    TZ: Europe/Paris
+                  image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329
+                  name: radarr
+                  ports:
+                    http:
+                      containerPort: 7878
+                  probe:
+                    httpGet:
+                      path: /ping
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    run:
+                      mountPath: /run
+                      name: run
+              securityContext:
+                fsGroup: 1000
+                fsGroupChangePolicy: OnRootMismatch
+              volumes:
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:radarr-config
+                run:
+                  emptyDir: {}
+                  name: run
+      persistentVolumeClaims:
+        radarr-config:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-files
+      services:
+        radarr:
+          ports:
+            http:
+              port: 7878
+---
+# Source: app-radarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: radarr-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: radarr
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      radarr:
+        deployments:
+          radarr:
+            labels:
+              app.kubernetes.io/component: radarr
+              app.kubernetes.io/instance: radarr
+            name: radarr
+            namespace: default
+        persistentVolumeClaims:
+          radarr-config:
+            name: radarr-config
+            namespace: default
+        services:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-integration:
+        certManagerCertificates:
+          radarr-gateway:
+            name: radarr-gateway
+            namespace: default
+            secretName: tls-radarr-gateway
+        httpRoutes:
+          radarr:
+            name: radarr
+            namespace: default
+        listenerSets:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-postgresql:
+        cnpgClusters:
+          main:
+            name: radarr-postgresql
+            namespace: default
+      radarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          radarr-api:
+            name: radarr-api
+            namespace: default
+    resources:
+      certManagerCertificates:
+        radarr-gateway:
+          dnsNames:
+            radarr: radarr.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-radarr-gateway
+      httpRoutes:
+        radarr:
+          hostnames:
+            radarr: radarr.test.com
+          parentRefs:
+            radarr:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: radarr
+              sectionName: radarr
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:radarr
+                  port: 7878
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+      listenerSets:
+        radarr:
+          listeners:
+            radarr:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: radarr.test.com
+              name: radarr
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:radarr-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-radarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: radarr-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      radarr:
+        matchLabels:
+          app.kubernetes.io/component: radarr
+          app.kubernetes.io/instance: radarr
+    instances: 2
+    refs:
+      radarr:
+        deployments:
+          radarr:
+            labels:
+              app.kubernetes.io/component: radarr
+              app.kubernetes.io/instance: radarr
+            name: radarr
+            namespace: default
+        persistentVolumeClaims:
+          radarr-config:
+            name: radarr-config
+            namespace: default
+        services:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-integration:
+        certManagerCertificates:
+          radarr-gateway:
+            name: radarr-gateway
+            namespace: default
+            secretName: tls-radarr-gateway
+        httpRoutes:
+          radarr:
+            name: radarr
+            namespace: default
+        listenerSets:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-postgresql:
+        cnpgClusters:
+          main:
+            name: radarr-postgresql
+            namespace: default
+      radarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          radarr-api:
+            name: radarr-api
+            namespace: default
+    resources:
+      cnpgClusters:
+        main:
+          bootstrap:
+            initdb:
+              postInitSQL:
+              - CREATE DATABASE "log" OWNER "app";
+---
+# Source: app-radarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: radarr-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      radarr:
+        deployments:
+          radarr:
+            labels:
+              app.kubernetes.io/component: radarr
+              app.kubernetes.io/instance: radarr
+            name: radarr
+            namespace: default
+        persistentVolumeClaims:
+          radarr-config:
+            name: radarr-config
+            namespace: default
+        services:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-integration:
+        certManagerCertificates:
+          radarr-gateway:
+            name: radarr-gateway
+            namespace: default
+            secretName: tls-radarr-gateway
+        httpRoutes:
+          radarr:
+            name: radarr
+            namespace: default
+        listenerSets:
+          radarr:
+            name: radarr
+            namespace: default
+      radarr-postgresql:
+        cnpgClusters:
+          main:
+            name: radarr-postgresql
+            namespace: default
+      radarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          radarr-api:
+            name: radarr-api
+            namespace: default
+    resources:
+      roleBindings:
+        prowlarr-secrets-reader:
+          roleRef: ref:prowlarr-secrets-reader
+          subjects:
+            radarr-reader:
+              kind: ServiceAccount
+              name: radarr-reader
+              namespace: prowlarr
+      roles:
+        prowlarr-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - radarr-api
+              resources:
+              - secrets
+              verbs:
+              - get
+      stringSecrets:
+        radarr-api:
+          fields:
+            api-key:
+              encoding: hex
+              length: "32"

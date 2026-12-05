@@ -51,6 +51,10 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `seafile` | Productivity | Self-hosted file sync and share (Dropbox alternative), SSO with Authelia |
 | `secret-generator` | Security | Generates random secrets and stores them as Kubernetes Secrets |
 | `seerr` | Media | Overseerr/Jellyseerr media request management |
+| `sonarr` | Media | Series manager (follows the series, searches the new episodes, PostgreSQL, behind Authelia with the group `app_sonarr`) |
+| `radarr` | Media | Movies manager (same as `sonarr`, group `app_radarr`) |
+| `lidarr` | Media | Music manager (same as `sonarr`, group `app_lidarr`) |
+| `prowlarr` | Media | Indexers of `sonarr`, `radarr` and `lidarr`, which it registers and syncs (deploy the four together, group `app_prowlarr`) |
 | `sftp` | Productivity | SFTP server over TLS on the Gateway (one chrooted directory for each lldap user of `app_sftp`, login with an SSH key and the approval of Authelia, with its second factor) |
 | `stalwart` | Email | **NOT READY, do not use** (use `mailu`): all-in-one mail server (SMTP, IMAP, JMAP, web UI) with an embedded database, mail ports public on the Gateway |
 | `syncthing` | Productivity | Continuous file synchronization (one instance for each user, web UI behind Authelia, and a public relay on TCP 22067 of the Gateway) |

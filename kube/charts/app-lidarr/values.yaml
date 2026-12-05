@@ -1,0 +1,188 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Lidarr (https://lidarr.audio): follows the artists, searches the releases of the new albums on the indexers and sends them to a download client.
+#
+# There is no official image: the one of LinuxServer.io (`linuxserver/lidarr`) is the only one that runs with a non root user and a read only root
+# filesystem (the s6 services of the image use `/run`, an emptyDir). It prints a warning about it at its start, it works.
+# The configuration is given by the environment (`LIDARR__<SECTION>__<KEY>`, https://wiki.servarr.com/lidarr/environment-variables), the
+# `config.xml` of the volume only keeps what the environment does not give:
+#  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Lidarr needs the two, it does not create them: the
+#    second is created at the bootstrap of the cluster);
+#  - the API key is generated in `lidarr-api` (secret-generator), Prowlarr reads it (its SecretStore) to register Lidarr and sync its indexers;
+#  - the authentication is the one of Authelia (forward auth, group `app_lidarr`): Lidarr has no login (`AUTH__METHOD: External`), only its API
+#    asks for the API key.
+# The volume `lidarr-config` has the images of the artists and the albums (`MediaCover`, they are downloaded again when lost) and the data protection keys.
+# Not configured here: the download clients, the root folders and the quality profiles (the UI), there is no download client in the cluster.
+
+resources:
+
+  ciliumNetworkPolicies:
+    lidarr:
+      endpointSelector: ref:lidarr
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8686]
+        prowlarr: # registers Lidarr and syncs its indexers
+          fromEndpoints:
+            prowlarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
+          toPorts: [8686]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: lidarr-postgresql}
+          toPorts: [5432]
+        prowlarr: # the indexers are the ones of Prowlarr
+          toEndpoints:
+            prowlarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
+          toPorts: [9696]
+        internet: # the metadata of the music (api.lidarr.audio, MusicBrainz), the images, the downloads of the releases
+          toEntities: [world]
+          toPorts: [80, 443]
+
+  fluxHelmReleases:
+    lidarr-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          lidarr:
+            matchLabels: {app.kubernetes.io/instance: lidarr, app.kubernetes.io/component: lidarr}
+        resources:
+          cnpgClusters:
+            main:
+              bootstrap:
+                initdb:
+                  postInitSQL:
+                    - CREATE DATABASE "log" OWNER "app"; # the database of the logs (`app` is the main one)
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    lidarr-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          stringSecrets:
+            lidarr-api:
+              fields:
+                api-key:
+                  encoding: hex
+                  length: "32"
+
+          # lets Prowlarr (its SecretStore) read the API key, and only this secret
+          roles:
+            prowlarr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ lidarr-api ]
+                  verbs: [ get ]
+
+          roleBindings:
+            prowlarr-secrets-reader:
+              roleRef: ref:prowlarr-secrets-reader
+              subjects:
+                lidarr-reader:
+                  kind: ServiceAccount
+                  name: lidarr-reader
+                  namespace: prowlarr
+
+    lidarr:
+      dependsOn:
+        - ref:lidarr-pre
+        - ref:lidarr-postgresql
+      values:
+        resources:
+          persistentVolumeClaims:
+            lidarr-config:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 5Gi
+
+          deployments:
+            lidarr:
+              replicas: 1 # Lidarr is not HA ready
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    fsGroup: 1000
+                    fsGroupChangePolicy: OnRootMismatch
+                  containers:
+                    lidarr:
+                      name: lidarr
+                      image: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls51 # renovate: datasource=docker packageName=linuxserver/lidarr versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8686
+                      env:
+                        TZ: Europe/Paris
+                        LIDARR__SERVER__PORT: "8686"
+                        LIDARR__APP__INSTANCENAME: Lidarr
+                        LIDARR__UPDATE__MECHANISM: Docker # the updates are the new images
+                        LIDARR__LOG__ANALYTICSENABLED: "false"
+                        LIDARR__AUTH__METHOD: External # the login is the forward auth of Authelia
+                        LIDARR__AUTH__REQUIRED: Enabled # the API asks for the key
+                        LIDARR__AUTH__APIKEY:
+                          secretKeyRef:
+                            name: ref:lidarr-api
+                            key: api-key
+                        LIDARR__POSTGRES__HOST: lidarr-postgresql-rw
+                        LIDARR__POSTGRES__PORT: "5432"
+                        LIDARR__POSTGRES__USER: app
+                        LIDARR__POSTGRES__PASSWORD:
+                          secretKeyRef:
+                            name: lidarr-postgresql-app
+                            key: password
+                        LIDARR__POSTGRES__MAINDB: app
+                        LIDARR__POSTGRES__LOGDB: log
+                      probe:
+                        httpGet:
+                          path: /ping
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        run: # the s6 services of the image
+                          name: run
+                          mountPath: /run
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:lidarr-config
+                    run:
+                      name: run
+                      emptyDir: {}
+
+          services:
+            lidarr:
+              ports:
+                http:
+                  port: 8686
+
+expose:
+  lidarr:
+    port: 8686
+    auth: authelia
