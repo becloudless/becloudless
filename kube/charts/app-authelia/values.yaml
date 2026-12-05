@@ -503,6 +503,10 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: prometheus
+                pushprox:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: pushprox
                 seerr:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
@@ -612,6 +616,12 @@ oidcClients:
     pkce: true
     redirectUris:
       - https://vaultwarden.{{ .Values.app.domain }}/identity/connect/oidc-signin
+
+  # vikunja: the user is created from the preferred_username and the email (read in the userinfo). Vikunja does not use PKCE, it sends
+  # the secret with the HTTP basic scheme. The callback is the one of its web app, with the key of the provider (`authelia`)
+  vikunja:
+    redirectUris:
+      - https://vikunja.{{ .Values.app.domain }}/auth/openid/authelia
 
   # tuwunel (Matrix homeserver): the user is created from the preferred_username, the claims are read in the id token. The callback of
   # tuwunel ends with the client id, and the answer can be a form post.

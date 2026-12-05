@@ -12,35 +12,6 @@
 
 resources:
 
-  # https://github.com/prometheus-community/PushProx: scrapes the targets that cannot be reached (behind a nat)
-  deployments:
-    pushprox:
-      replicas: 1 # multiple pushprox pods makes connection lost in proxy
-      template:
-        spec:
-          securityContext:
-            runAsUser: 65534
-            runAsGroup: 65534
-          containers:
-            pushprox:
-              name: pushprox
-              image: quay.io/prometheuscommunity/pushprox:v0.2.0 # renovate: versioning=loose
-              ports:
-                http:
-                  containerPort: 8080
-              probe:
-                tcpSocket: {}
-              securityContext:
-                capabilities:
-                  drop:
-                    all: ALL
-
-  services:
-    pushprox:
-      ports:
-        http:
-          port: 8080
-
   fluxHelmRepositories:
     prometheus-community:
       url: https://prometheus-community.github.io/helm-charts
@@ -148,14 +119,6 @@ resources:
       egress:
         kube-apiserver:
           toEntities: [kube-apiserver]
-
-    pushprox: # relays the scrapes of the control plane, that is host networked
-      endpointSelector:
-        matchLabels: {app.kubernetes.io/instance: app-prometheus, app.kubernetes.io/component: pushprox}
-      ingress:
-        gateway:
-          fromEntities: [ingress, host, remote-node]
-          toPorts: [8080]
 
   # Prometheus scrapes any port of any pod (the targets are discovered from the ServiceMonitors).
   ciliumClusterwideNetworkPolicies:
@@ -489,11 +452,6 @@ expose:
     release: prometheus
     service: prometheus-grafana
     port: 80
-  pushprox:
-    release: prometheus
-    service: pushprox
-    port: 8080
-    auth: authelia
 
 oidc:
   grafana:

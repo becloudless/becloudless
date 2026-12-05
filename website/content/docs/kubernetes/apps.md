@@ -45,6 +45,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `paperless` | Productivity | Document management with OCR and full text search (Paperless-ngx), SSO with Authelia |
 | `edge` | Networking | Entry point of the cluster through the edge nodes (WireGuard tunnels the cluster dials, the address of the clients kept with the PROXY protocol), and of the LAN |
 | `prometheus` | Observability | Prometheus + Grafana monitoring stack |
+| `pushprox` | Observability | Proxy that lets Prometheus scrape the targets it cannot reach (nodes behind a nat), behind Authelia with the group `app_pushprox` |
 | `renovate` | DevOps | Automated dependency update PRs |
 | `seafile` | Productivity | Self-hosted file sync and share (Dropbox alternative), SSO with Authelia |
 | `secret-generator` | Security | Generates random secrets and stores them as Kubernetes Secrets |
@@ -57,6 +58,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `traefik-config` | Networking | Traefik middlewares and IngressRoute defaults |
 | `tuwunel` | Productivity | Private Matrix homeserver (chat and video calls with LiveKit, no federation), SSO with Authelia |
 | `vaultwarden` | Productivity | Password manager (Bitwarden compatible server), SSO with Authelia |
+| `vikunja` | Productivity | To-do lists and projects (kanban, gantt, reminders, CalDAV), SSO with Authelia |
 | `whoami` | Networking | Request echo server to check the Gateway, TLS and the Authelia forward auth headers |
 
 ## App Directory Layout
