@@ -163,18 +163,21 @@ spec:
               # Only the apps enabled in the cluster are listed (`app.enabledApps`, from the `apps` of app-bcl), a group with none of them is not
               # either. The `access-<app>` class of a tile is greyed out by `assets/access.css` (the nginx of this pod, see `homer-nginx`) when
               # the user does not have the lldap group that gives the login of the app.
+              # The logos are files of the image (`assets/logos/<app>.svg`, docker/misc/homer): the favicon of an app is behind its login, a user
+              # that cannot log in to the app would not see it. A new tile needs its logo in the Dockerfile of the image (an app with none
+              # keeps a font `icon`, like whoami).
               services:
                 - name: "Media"
                   icon: "fas fa-photo-video"
                   items:
                     - name: Jellyfin
                       subtitle: Media player
-                      logo: https://jellyfin.org/images/favicon.ico # assets on the service are hashed, so we cannot use them directly
+                      logo: assets/logos/jellyfin.svg
                       url: https://jellyfin.test.com
                       class: access-jellyfin
                     - name: Immich
                       subtitle: Photos management
-                      logo: https://immich.test.com/favicon.ico
+                      logo: assets/logos/immich.svg
                       url: https://immich.test.com
                       class: access-immich
                 - name: "Personal"
@@ -182,7 +185,7 @@ spec:
                   items:
                     - name: Syncthing
                       subtitle: Files synchronization
-                      logo: https://raw.githubusercontent.com/syncthing/syncthing/main/assets/logo-128.png # the assets of the instances are behind the login
+                      logo: assets/logos/syncthing.svg
                       url: https://syncthing.test.com
                       class: access-syncthing
                 - name: "System"
@@ -190,11 +193,11 @@ spec:
                   items:
                     - name: Authelia
                       subtitle: Login portal
-                      logo: https://authelia.test.com/favicon.ico
+                      logo: assets/logos/authelia.svg
                       url: https://authelia.test.com
                     - name: Lldap
                       subtitle: Accounts management
-                      icon: "fas fa-users"
+                      logo: assets/logos/lldap.svg
                       url: https://lldap.test.com
                       class: access-lldap
                     - name: WhoAmI
@@ -206,19 +209,24 @@ spec:
                   items:
                     - name: Grafana
                       subtitle: Graph dashboards
-                      logo: https://grafana.test.com/public/build/img/fav32.png
+                      logo: assets/logos/grafana.svg
                       url: https://grafana.test.com
                       class: access-grafana
                     - name: Prometheus
                       subtitle: Metrics monitoring
-                      logo: https://prometheus.test.com/favicon.svg
+                      logo: assets/logos/prometheus.svg
                       url: https://prometheus.test.com
                       class: access-prometheus
                     - name: AlertManager
                       subtitle: Alerting
-                      logo: https://alertmanager.test.com/favicon.ico
+                      logo: assets/logos/alertmanager.svg
                       url: https://alertmanager.test.com
                       class: access-alertmanager
+                    - name: Loki
+                      subtitle: Logs
+                      logo: assets/logos/loki.svg
+                      url: https://grafana.test.com/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%7D%5D%7D%7D # Loki has no UI: the Explore of Grafana on its datasource
+                      class: access-grafana
             custom.css: |-
               @charset "UTF-8";
               /* raleway-regular - latin */
@@ -423,7 +431,7 @@ spec:
                   env:
                     INIT_ASSETS: "0"
                     PORT: "8081"
-                  image: b4bz/homer:v26.11.4
+                  image: ghcr.io/becloudless/homer:latest
                   name: homer
                   ports:
                     http:
