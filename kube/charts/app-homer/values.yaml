@@ -386,9 +386,10 @@ resources:
                         "syncthing" "app_syncthing"
                         "vaultwarden" "app_vaultwarden"
                         "vikunja" "app_vikunja" }}
+                  {{- /* the hover of Homer (`.card-wrapper:hover`: the card lifts, the text takes the colour of the link on hover) is cancelled: the wrapper, which has the class, is still hovered */}}
                   {{- range $id := keys $access | sortAlpha }}
                   map $http_remote_groups $css_{{ $id }} {
-                    default ".access-{{ $id }} { cursor: not-allowed; } .access-{{ $id }} .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; }";
+                    default ".access-{{ $id }} { cursor: not-allowed; } .access-{{ $id }} .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-{{ $id }}:hover .card { transform: none !important; } body #main-section .access-{{ $id }}:hover .card-content { color: var(--link) !important; }";
                     "~(^|,)({{ get $access $id }})(,|$)" "";
                   }
                   {{- end }}
