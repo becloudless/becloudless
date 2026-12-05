@@ -1,1 +1,5 @@
+{{- /* the scripts of the containers are files of the chart (`files/`), put in the ConfigMaps of their release */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "longhorn-attachment-repair" "configMap" "attachment-repair" "files" (list "attachment-repair.sh")) }}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "longhorn-volume-replicas" "configMap" "volume-replicas" "files" (list "volume-replicas.sh")) }}
+
 {{- include "app.loader.all" $ }}

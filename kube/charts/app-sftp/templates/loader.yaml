@@ -1,1 +1,4 @@
+{{- /* the start script of the container `sftp` is a file of the chart (`files/start.sh`), put in the ConfigMap `sftp-users` of the release `sftp` (mounted in `/config`) */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "sftp" "configMap" "sftp-users" "files" (list "start.sh")) }}
+
 {{- include "app.loader.all" $ }}

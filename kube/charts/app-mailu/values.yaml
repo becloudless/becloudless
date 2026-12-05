@@ -602,6 +602,9 @@ resources:
                     name: mailu-dovecot
                   spec:
                     template:
+                      metadata:
+                        annotations:
+                          checksum/fts-heal: '{{ index .Values.resources.fluxHelmReleases "mailu-pre" "values" "resources" "configMaps" "mailu-fts-heal" "data" "fts-heal.sh" | sha256sum | trunc 16 }}' # restarts dovecot when the script changes
                       spec:
                         containers:
                         - name: fts-heal
@@ -620,44 +623,18 @@ resources:
                             limits:
                               cpu: 500m
                               memory: 512Mi
-                          command: [ sh, -c ]
-                          args:
-                          - |
-                            interval=3600
-                            log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
-                            # fails only for a corrupt index: xapian-check exits with 1 and does not report "No errors found"
-                            # (any other exit code, killed by the memory limit for instance, is not a verdict)
-                            check() {
-                              out=$(nice -n 19 xapian-check "$1" 2>&1); rc=$?
-                              [ "$rc" -ne 1 ] && return 0
-                              echo "$out" | grep -q "No errors found"
-                            }
-                            log "checking the indexes every $interval seconds"
-                            while true; do
-                              checked=0; removed=0
-                              for d in /mail/*/fts-flatcurve /mail/*/.[!.]*/fts-flatcurve; do
-                                [ -d "$d" ] || continue
-                                for s in "$d"/*; do
-                                  [ -d "$s" ] || continue
-                                  checked=$((checked + 1))
-                                  check "$s" && continue
-                                  # a shard that is written during the check can look corrupt: it has to fail twice
-                                  log "$s: check failed ($(echo "$out" | tail -1)), checking again in 60s"
-                                  sleep 60
-                                  check "$s" && continue
-                                  log "$s: corrupt, removing the index $d"
-                                  rm -rf "$d"
-                                  removed=$((removed + 1))
-                                  break
-                                done
-                              done
-                              log "$checked shards checked, $removed indexes removed"
-                              sleep $interval
-                            done
+                          command: [ sh, /scripts/fts-heal.sh ]
                           volumeMounts:
                           - mountPath: /mail
                             name: data
                             subPath: dovecotmail
+                          - mountPath: /scripts
+                            name: fts-heal-scripts
+                            readOnly: true
+                        volumes:
+                        - name: fts-heal-scripts
+                          configMap:
+                            name: mailu-fts-heal
       values:
         domain: "{{ .Values.app.domain }}"
         subnet: 10.42.0.0/16 # the pods of the cluster
@@ -930,7 +907,7 @@ resources:
         resources:
           jobs:
             mailu-accounts:
-              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) (.Values.forwards | default dict) | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) (.Values.forwards | default dict) (index .Values.resources.fluxHelmReleases "mailu-post" "values" "resources" "configMaps" "mailu-accounts" "data" "accounts.sh") | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0
               activeDeadlineSeconds: 1200
               template:
@@ -949,59 +926,12 @@ resources:
                         capabilities:
                           drop:
                             all: ALL
-                      command: [ sh, -ec ]
-                      args:
-                        - |
-                          api=http://mailu-admin:8080/api/v1
-                          auth="Authorization: Bearer $API_TOKEN"
-                          # the domain is created by the admin of mailu at its start (`initialAccount`)
-                          until curl -fsS -H "$auth" "$api/domain/$DOMAIN" > /dev/null; do sleep 5; done
-                          # the DKIM key of the domain, only when it has none (the call generates a new key each time it is made, the old one is lost)
-                          if ! curl -fsS -H "$auth" "$api/domain/$DOMAIN" | grep -Eq '"dns_dkim": *"[^"]'; then
-                            curl -fsS -X POST -H "$auth" "$api/domain/$DOMAIN/dkim"
-                          fi
-                          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$AUTHELIA_EMAIL")
-                          case "$code" in
-                            200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
-                                   -d "{\"raw_password\":\"$AUTHELIA_PASSWORD\"}" "$api/user/$AUTHELIA_EMAIL" ;;
-                            404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
-                                   -d "{\"email\":\"$AUTHELIA_EMAIL\",\"raw_password\":\"$AUTHELIA_PASSWORD\",\"comment\":\"Authelia notifier\"}" "$api/user" ;;
-                            *) echo "unexpected status $code"; exit 1 ;;
-                          esac
-                          printf '%s\n' "$RELAYS" | while read -r name smtp; do
-                            case "$name" in ''|'#'*) continue ;; esac
-                            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/relay/$name")
-                            case "$code" in
-                              200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
-                                     -d "{\"smtp\":\"$smtp\"}" "$api/relay/$name" ;;
-                              404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
-                                     -d "{\"name\":\"$name\",\"smtp\":\"$smtp\",\"comment\":\"relayed domain\"}" "$api/relay" ;;
-                              *) echo "unexpected status $code for the relayed domain $name"; exit 1 ;;
-                            esac
-                          done
-                          printf '%s\n' "$ACCOUNTS" | while read -r id name; do
-                            case "$id" in ''|'#'*) continue ;; esac
-                            email="$id@$DOMAIN"
-                            name=$(printf '%s' "$name" | tr -d '"\\')
-                            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
-                            case "$code" in
-                              200) echo "$email exists" ;;
-                              404) password=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
-                                   curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
-                                     -d "{\"email\":\"$email\",\"raw_password\":\"$password\",\"displayed_name\":\"$name\",\"comment\":\"lldap user $id\"}" "$api/user" ;;
-                              *) echo "unexpected status $code for $email"; exit 1 ;;
-                            esac
-                          done
-                          printf '%s\n' "$FORWARDS" | while read -r id to; do
-                            case "$id" in ''|'#'*) continue ;; esac
-                            email="$id@$DOMAIN"
-                            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/user/$email")
-                            case "$code" in
-                              200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
-                                     -d "{\"forward_enabled\":true,\"forward_destination\":[\"$to\"],\"forward_keep\":true}" "$api/user/$email" ;;
-                              *) echo "unexpected status $code for the forward of $email (is $id a member of app_mailu?)"; exit 1 ;;
-                            esac
-                          done
+                      command: [ sh, -e, /scripts/accounts.sh ]
+                      volumeMounts:
+                        script:
+                          name: script
+                          mountPath: /scripts
+                          readOnly: true
                       env:
                         DOMAIN: "{{ .Values.app.domain }}"
                         AUTHELIA_EMAIL: authelia@{{ .Values.app.domain }}
@@ -1031,6 +961,11 @@ resources:
                           secretKeyRef:
                             name: mailu-authelia
                             key: password
+                  volumes:
+                    script:
+                      name: script
+                      configMap:
+                        name: mailu-accounts
 
     # The CronJob `mailu-adminsync` makes the accounts of the users of `adm_mailu` of lldap (the admin of the app, gained with app-su for one hour)
     # administrators of mailu (`global_admin`, through the API), and the other accounts of the users of `app_mailu` not, every minute. The account
@@ -1049,44 +984,6 @@ resources:
           namespace: lldap
       values:
         resources:
-          configMaps:
-            mailu-adminsync:
-              data:
-                adminsync.sh: |
-                  #!/usr/bin/env bash
-                  set -euo pipefail
-                  # See the comment of `mailu-adminsync` in the values of the chart app-mailu.
-                  # env: LLDAP_URL LLDAP_USERNAME LLDAP_PASSWORD ADMIN_GROUP MEMBER_GROUP API_URL API_TOKEN DOMAIN PROTECTED (separated by spaces)
-
-                  # an error of lldap, or a missing group, stops here: nothing is changed
-                  token=$(jq -n '{username: env.LLDAP_USERNAME, password: env.LLDAP_PASSWORD}' |
-                    curl -sS --fail --max-time 20 -H 'Content-Type: application/json' -d @- "$LLDAP_URL/auth/simple/login" | jq -er .token)
-                  groups=$(jq -n '{query: "query { groups { displayName users { id } } }"}' |
-                    curl -sS --fail --max-time 20 -H 'Content-Type: application/json' -H "Authorization: Bearer $token" -d @- "$LLDAP_URL/api/graphql")
-                  for g in "$ADMIN_GROUP" "$MEMBER_GROUP"; do
-                    jq -e --arg g "$g" '.data.groups | map(.displayName) | index($g) != null' <<< "$groups" > /dev/null
-                  done
-                  admins=$(jq -r --arg g "$ADMIN_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups")
-                  members=$(jq -r --arg g "$MEMBER_GROUP" '.data.groups[] | select(.displayName == $g) | .users[].id' <<< "$groups")
-
-                  api() { curl -sS --max-time 20 -H "Authorization: Bearer $API_TOKEN" "$@"; }
-                  user=$(mktemp)
-                  protected=" $PROTECTED "
-                  for u in $members; do
-                    [[ "$protected" == *" $u "* ]] && continue
-                    email="$u@$DOMAIN"
-                    code=$(api -o "$user" -w '%{http_code}' "$API_URL/user/$email")
-                    case "$code" in
-                      200) ;;
-                      400|404) echo "$email: no account ($code)"; continue ;;
-                      *) echo "unexpected status $code for $email"; exit 1 ;;
-                    esac
-                    if grep -qxF "$u" <<< "$admins"; then want=true; else want=false; fi
-                    [ "$(jq -r '.global_admin' "$user")" = "$want" ] && continue
-                    api --fail -X PATCH -H 'Content-Type: application/json' -d "{\"global_admin\":$want}" "$API_URL/user/$email" > /dev/null
-                    echo "$email: global_admin=$want"
-                  done
-
           cronJobs:
             mailu-adminsync:
               schedule: "* * * * *"

@@ -1,1 +1,4 @@
+{{- /* the scripts of the containers are the files of the chart (`files/`), the ConfigMap `seerr-scripts` of the release `seerr` */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "seerr" "configMap" "seerr-scripts" "files" (list "configure.js" "admin.js" "arr.js")) }}
+
 {{- include "app.loader.all" $ }}

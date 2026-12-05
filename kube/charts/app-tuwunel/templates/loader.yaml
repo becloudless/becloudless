@@ -1,3 +1,6 @@
+{{- /* the scripts of the containers are files of the chart (`files/`), put in the ConfigMap `tuwunel-adminsync` of the release `tuwunel-adminsync` */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "tuwunel-adminsync" "configMap" "tuwunel-adminsync" "files" (list "adminsync.sh")) }}
+
 {{- /* the servers of the federation and the push gateways generate the egress of the network policy `tuwunel`, before the loader of the library reads it */}}
 {{- include "app-tuwunel.features.federation" $ }}
 {{- include "app-tuwunel.features.pushGateways" $ }}

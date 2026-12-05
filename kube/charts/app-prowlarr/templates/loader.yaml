@@ -1,1 +1,4 @@
+{{- /* `register.sh` registers the apps in Prowlarr (the API is the one of the pod, `127.0.0.1`), see the header of values.yaml */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "prowlarr" "configMap" "prowlarr-scripts" "files" (list "register.sh")) }}
+
 {{- include "app.loader.all" $ }}

@@ -1,1 +1,6 @@
+{{- /* the scripts of the containers are files of the chart (`files/`), put in a ConfigMap of the release that runs them: `mailu-adminsync` (adminsync.sh), `mailu-fts-heal` (fts-heal.sh, release `mailu-pre`, mounted by the post renderer of `mailu`), `mailu-accounts` (accounts.sh, release `mailu-post`) */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "mailu-adminsync" "configMap" "mailu-adminsync" "files" (list "adminsync.sh")) }}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "mailu-pre" "configMap" "mailu-fts-heal" "files" (list "fts-heal.sh")) }}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "mailu-post" "configMap" "mailu-accounts" "files" (list "accounts.sh")) }}
+
 {{- include "app.loader.all" $ }}

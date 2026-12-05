@@ -185,23 +185,6 @@ resources:
                   {{- end }}
                   {{- end }}
 
-                # the interface of the tunnel (the key is mounted from the secret), a peer for each edge node. Run again by a container
-                # restart in the same network namespace: the interface may exist already
-                up.sh: |
-                  set -eu
-                  ip link show wg0 > /dev/null 2>&1 || ip link add wg0 type wireguard
-                  ip address replace {{ .Values.tunnel.address }}/{{ .Values.tunnel.prefixLength }} dev wg0
-                  wg set wg0 private-key /wireguard/privatekey
-                  {{- $listenPort := .Values.tunnel.listenPort }}
-                  {{- $root := . }}
-                  {{- range $name, $node := .Values.nodes }}
-                  {{- if $node.publicKey }}
-                  wg set wg0 peer {{ $node.publicKey }} endpoint {{ $node.address }}:{{ $listenPort }} allowed-ips {{ $node.tunnelAddress | default (include "app-edge.tunnelAddress" (dict "root" $root "name" $name)) }}/32 persistent-keepalive 25
-                  {{- end }}
-                  {{- end }}
-                  ip link set wg0 mtu 1380 up
-                  exec sleep infinity
-
                 # The `udp` services (nginx, a stream proxy keeps a session for each client): the edge nodes send to the tunnel address of this pod.
                 # The resolver is the one of the pod (nginx does not read `resolv.conf`), the names of the backends are resolved when a client comes.
                 udp.sh: |
