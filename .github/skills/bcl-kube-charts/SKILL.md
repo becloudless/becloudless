@@ -12,7 +12,7 @@ Reference docs: `website/content/docs/kubernetes/` (`app-charts.md` is the main 
 
 - `kube/charts/base`: library chart that renders typed `resources` (deployments, services, certificates, HTTPRoutes, CNPs, ...). `resources.yaml` describes the kinds, `build/` generates `templates/resources/_renderResources.tpl` and the JSON schemas, mutations live in `templates/resources/mutations/*`.
 - `kube/charts/base-loader`: renders the `resources` given in its values (used by sub-HRs). `kube/charts/app`: library for app charts (cluster values `app.domain`, ...).
-- `kube/charts/app-<name>`: one chart per app, installed by `app-bcl` (registry in its `apps` values, groups `minimal`/`cluster`/`extra`, `clusterAdmin`, `restore: true`).
+- `kube/charts/app-<name>`: one chart per app, installed by `app-bcl` (registry in its `apps` values, groups `minimal`/`cluster`/`all`, `clusterAdmin`, `restore: true`).
 - Standalone reusable charts: `postgresql` (CloudNativePG), `valkey` (wraps the public chart through an OCI dependency), `syncthing`, `restore-app`.
 - Per chart: `Chart.yaml`, `values.yaml`, `templates/`, `ci/ci-values.yaml` + `ci/ci-result.yaml` (golden render), `schema/` (editor schema), `tests/` (helm-unittest).
 

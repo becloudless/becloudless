@@ -24,7 +24,7 @@ Yes, open source is so powerful that you can be your own Google.
 
 Every app is a Helm chart in [kube/charts](kube/charts) (`app-<name>`), deployed by Flux, behind the same Gateway, with single sign-on (Authelia + lldap)
 and default-deny network policies. Each one replaces a service that is not free, not open source, cloud based or a closed environment.
-The groups of apps (`minimal`, `cluster`, `extra`, ...) and the status of each one are in the [apps documentation](website/content/docs/kubernetes/apps.md).
+The groups of apps (`minimal`, `cluster`, `all`, ...) and the status of each one are in the [apps documentation](website/content/docs/kubernetes/apps.md).
 
 ## For the users
 

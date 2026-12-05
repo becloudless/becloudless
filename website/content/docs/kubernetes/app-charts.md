@@ -11,7 +11,7 @@ created in the right order.
 ## Installation
 
 The `app-bcl` chart (`kube/charts/app-bcl`) has a registry of apps in its `apps` values, each in one or more groups
-(`minimal`, `cluster`, `extra`). For each enabled app it creates:
+(`minimal`, `cluster`, `all`). For each enabled app it creates:
 
 - the namespace of the app, `<name>` by default (`namespace:` to change it)
 - the service account `flux-<name>`, cluster-admin on the namespace of the app only
