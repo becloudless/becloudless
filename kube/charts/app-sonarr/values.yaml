@@ -3,7 +3,7 @@
 # Sonarr (https://sonarr.tv): follows the series, searches the releases of the new episodes on the indexers and sends them to a download client.
 #
 # There is no official image: the one of LinuxServer.io (`linuxserver/sonarr`) is the only one that runs with a non root user and a read only root
-# filesystem (the s6 services of the image use `/run`, an emptyDir). It prints a warning about it at its start, it works.
+# filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
 # The configuration is given by the environment (`SONARR__<SECTION>__<KEY>`, https://wiki.servarr.com/sonarr/environment-variables), the
 # `config.xml` of the volume only keeps what the environment does not give:
 #  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Sonarr needs the two, it does not create them: the
@@ -127,11 +127,14 @@ resources:
                     sonarr:
                       name: sonarr
                       image: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8 # renovate: datasource=docker packageName=linuxserver/sonarr versioning=loose
+                      command: [ /app/sonarr/bin/Sonarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
                           containerPort: 8989
                       env:
                         TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
                         SONARR__SERVER__PORT: "8989"
                         SONARR__APP__INSTANCENAME: Sonarr
                         SONARR__UPDATE__MECHANISM: Docker # the updates are the new images
@@ -164,17 +167,11 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        run: # the s6 services of the image
-                          name: run
-                          mountPath: /run
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:sonarr-config
-                    run:
-                      name: run
-                      emptyDir: {}
 
           services:
             sonarr:

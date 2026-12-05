@@ -257,7 +257,12 @@ spec:
             spec:
               containers:
                 prowlarr:
+                  command:
+                  - /app/prowlarr/bin/Prowlarr
+                  - -nobrowser
+                  - -data=/config
                   env:
+                    HOME: /config
                     PROWLARR__APP__INSTANCENAME: Prowlarr
                     PROWLARR__AUTH__APIKEY:
                       secretKeyRef:
@@ -277,6 +282,7 @@ spec:
                     PROWLARR__POSTGRES__USER: app
                     PROWLARR__SERVER__PORT: "9696"
                     PROWLARR__UPDATE__MECHANISM: Docker
+                    TMPDIR: /tmp
                     TZ: Europe/Paris
                   image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171
                   name: prowlarr
@@ -296,9 +302,6 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    run:
-                      mountPath: /run
-                      name: run
                 register:
                   command:
                   - bash
@@ -344,9 +347,6 @@ spec:
                   name: config
                   persistentVolumeClaim:
                     claimName: ref:prowlarr-config
-                run:
-                  emptyDir: {}
-                  name: run
                 scripts:
                   configMap:
                     name: ref:prowlarr-scripts

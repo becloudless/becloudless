@@ -3,7 +3,7 @@
 # Prowlarr (https://prowlarr.com): the indexers (trackers, usenet) of Sonarr, Radarr and Lidarr, kept in one place and synced to them.
 #
 # There is no official image: the one of LinuxServer.io (`linuxserver/prowlarr`) is the only one that runs with a non root user and a read only
-# root filesystem (the s6 services of the image use `/run`, an emptyDir). It prints a warning about it at its start, it works.
+# root filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
 # The configuration is given by the environment (`PROWLARR__<SECTION>__<KEY>`, https://wiki.servarr.com/prowlarr/environment-variables):
 #  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Prowlarr needs the two, it does not create them: the
 #    second is created at the bootstrap of the cluster);
@@ -261,11 +261,14 @@ resources:
                     prowlarr:
                       name: prowlarr
                       image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      command: [ /app/prowlarr/bin/Prowlarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
                           containerPort: 9696
                       env:
                         TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
                         PROWLARR__SERVER__PORT: "9696"
                         PROWLARR__APP__INSTANCENAME: Prowlarr
                         PROWLARR__UPDATE__MECHANISM: Docker # the updates are the new images
@@ -298,9 +301,6 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        run: # the s6 services of the image
-                          name: run
-                          mountPath: /run
                     # registers the apps in Prowlarr, once it answers (the image has bash, curl and jq)
                     register:
                       name: register
@@ -341,9 +341,6 @@ resources:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:prowlarr-config
-                    run:
-                      name: run
-                      emptyDir: {}
                     scripts:
                       name: scripts
                       configMap:

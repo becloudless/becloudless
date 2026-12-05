@@ -3,7 +3,7 @@
 # Radarr (https://radarr.video): follows the movies, searches the releases of the new ones on the indexers and sends them to a download client.
 #
 # There is no official image: the one of LinuxServer.io (`linuxserver/radarr`) is the only one that runs with a non root user and a read only root
-# filesystem (the s6 services of the image use `/run`, an emptyDir). It prints a warning about it at its start, it works.
+# filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
 # The configuration is given by the environment (`RADARR__<SECTION>__<KEY>`, https://wiki.servarr.com/radarr/environment-variables), the
 # `config.xml` of the volume only keeps what the environment does not give:
 #  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Radarr needs the two, it does not create them: the
@@ -127,11 +127,14 @@ resources:
                     radarr:
                       name: radarr
                       image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329 # renovate: datasource=docker packageName=linuxserver/radarr versioning=loose
+                      command: [ /app/radarr/bin/Radarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
                           containerPort: 7878
                       env:
                         TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
                         RADARR__SERVER__PORT: "7878"
                         RADARR__APP__INSTANCENAME: Radarr
                         RADARR__UPDATE__MECHANISM: Docker # the updates are the new images
@@ -164,17 +167,11 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        run: # the s6 services of the image
-                          name: run
-                          mountPath: /run
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:radarr-config
-                    run:
-                      name: run
-                      emptyDir: {}
 
           services:
             radarr:

@@ -3,7 +3,7 @@
 # Lidarr (https://lidarr.audio): follows the artists, searches the releases of the new albums on the indexers and sends them to a download client.
 #
 # There is no official image: the one of LinuxServer.io (`linuxserver/lidarr`) is the only one that runs with a non root user and a read only root
-# filesystem (the s6 services of the image use `/run`, an emptyDir). It prints a warning about it at its start, it works.
+# filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
 # The configuration is given by the environment (`LIDARR__<SECTION>__<KEY>`, https://wiki.servarr.com/lidarr/environment-variables), the
 # `config.xml` of the volume only keeps what the environment does not give:
 #  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Lidarr needs the two, it does not create them: the
@@ -127,11 +127,14 @@ resources:
                     lidarr:
                       name: lidarr
                       image: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls51 # renovate: datasource=docker packageName=linuxserver/lidarr versioning=loose
+                      command: [ /app/lidarr/bin/Lidarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
                           containerPort: 8686
                       env:
                         TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
                         LIDARR__SERVER__PORT: "8686"
                         LIDARR__APP__INSTANCENAME: Lidarr
                         LIDARR__UPDATE__MECHANISM: Docker # the updates are the new images
@@ -164,17 +167,11 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        run: # the s6 services of the image
-                          name: run
-                          mountPath: /run
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:lidarr-config
-                    run:
-                      name: run
-                      emptyDir: {}
 
           services:
             lidarr:
