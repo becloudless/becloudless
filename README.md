@@ -50,7 +50,7 @@ The groups of apps (`minimal`, `cluster`, `extra`, ...) and the status of each o
 | [LiveKit](https://livekit.io) | Media server of the calls of the Matrix clients | Zoom, Google Meet, Teams (video calls) |
 | [mautrix-signal](https://github.com/mautrix/signal), [mautrix-whatsapp](https://github.com/mautrix/whatsapp) | Bridges the Signal and WhatsApp chats of a user into Matrix rooms | The closed apps themselves, one inbox instead of three |
 | [Postmoogle](https://github.com/etkecc/postmoogle) | Emails received and sent from Matrix rooms | The shared mailboxes and email integrations of Slack, Teams or Gmail |
-| [Mailu](https://mailu.io) or [Stalwart](https://stalw.art) | Full mail server: SMTP, IMAP, webmail, spam filter, DKIM (Stalwart adds JMAP and CalDAV/CardDAV) | Gmail, Outlook.com, iCloud Mail, Google Workspace, Microsoft 365 |
+| [Mailu](https://mailu.io) | Full mail server: SMTP, IMAP, webmail, spam filter, DKIM | Gmail, Outlook.com, iCloud Mail, Google Workspace, Microsoft 365 |
 | [ntfy](https://ntfy.sh) | Push notifications on the phone, UnifiedPush for Element X, no Google or Apple server | Firebase Cloud Messaging, Pushover, PagerDuty (phone alerts) |
 
 ## Development
