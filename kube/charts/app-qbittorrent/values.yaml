@@ -9,8 +9,10 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
 #    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
 #    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
-#  - the downloads go in the volume `qbittorrent-downloads` (`/downloads`, temporary files in `/downloads/temp`), the volume is
-#    not shared with another app yet;
+#  - the downloads go in the media of the NAS (claim `qbittorrent-media` of the StorageClass `nfs-media`, app-csi-nfs), at `/data`: the
+#    downloads in `/data/downloads` (temporary files in `/data/downloads/temp`), the library (radarr, sonarr, jellyfin) in `/data/library`.
+#    It is the same folder for the apps and the same mount in each pod, so radarr and sonarr import the downloads by hardlinks (no copy,
+#    the torrent keeps seeding). They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
 #  - the pod can not be reached from the internet: the peers that connect to it are not possible, the connections are made by the
 #    client only (the egress to the internet is open on every port for the peers, the trackers and DHT).
 
@@ -23,12 +25,22 @@ resources:
         gateway:
           fromEntities: [ingress, host, remote-node]
           toPorts: [8080]
+        radarr: # the download client of Radarr and Sonarr (API)
+          fromEndpoints:
+            radarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": radarr, "k8s:app.kubernetes.io/instance": radarr, "k8s:app.kubernetes.io/component": radarr}
+            sonarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": sonarr, "k8s:app.kubernetes.io/instance": sonarr, "k8s:app.kubernetes.io/component": sonarr}
+          toPorts: [8080]
       egress:
         internet: # the peers, the trackers, the DHT (any port, TCP and UDP)
           toEntities: [world]
 
   fluxHelmReleases:
     qbittorrent:
+      dependsOn:
+        - name: app-csi-nfs # the StorageClass of the media
+          namespace: csi-nfs
       values:
         resources:
           configMaps:
@@ -36,9 +48,9 @@ resources:
               data:
                 qBittorrent.conf: |
                   [BitTorrent]
-                  Session\DefaultSavePath=/downloads
+                  Session\DefaultSavePath=/data/downloads
                   Session\Port=6881
-                  Session\TempPath=/downloads/temp
+                  Session\TempPath=/data/downloads/temp
                   Session\TempPathEnabled=true
 
                   [LegalNotice]
@@ -59,11 +71,13 @@ resources:
                 requests:
                   storage: 1Gi
 
-            qbittorrent-downloads:
-              storageClassName: longhorn-files
+            # the media of the NAS, shared with radarr, sonarr and jellyfin: the size is not used
+            qbittorrent-media:
+              storageClassName: nfs-media
+              accessModes: [ReadWriteMany]
               resources:
                 requests:
-                  storage: 50Gi
+                  storage: 1Gi
 
           deployments:
             qbittorrent:
@@ -71,9 +85,12 @@ resources:
               strategy:
                 type: Recreate
               template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
                 spec:
                   securityContext:
-                    fsGroup: 1000
+                    fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
                     fsGroupChangePolicy: OnRootMismatch
                   initContainers:
                     config:
@@ -116,18 +133,18 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        downloads:
-                          name: downloads
-                          mountPath: /downloads
+                        media:
+                          name: media
+                          mountPath: /data
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:qbittorrent-config
-                    downloads:
-                      name: downloads
+                    media:
+                      name: media
                       persistentVolumeClaim:
-                        claimName: ref:qbittorrent-downloads
+                        claimName: ref:qbittorrent-media
                     template:
                       name: template
                       configMap:

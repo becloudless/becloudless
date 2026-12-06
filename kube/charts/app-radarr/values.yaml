@@ -12,7 +12,11 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_radarr`): Radarr has no login (`AUTH__METHOD: External`), only its API
 #    asks for the API key.
 # The volume `radarr-config` has the images of the movies (`MediaCover`, they are downloaded again when lost) and the data protection keys.
-# Not configured here: the download clients, the root folders and the quality profiles (the UI), there is no download client in the cluster.
+#  - the media of the NAS (claim `radarr-media` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
+#    (`/data/downloads`): the imports are hardlinks. The library of the movies is `/data/library/movies` (also the one of jellyfin);
+#  - the `connect` container sets the root folder `/data/library/movies` and the download client (qBittorrent, the category `radarr`), once Radarr
+#    answers (see `files/connect.sh`).
+# Not configured here: the quality profiles (the UI).
 
 resources:
 
@@ -44,6 +48,11 @@ resources:
             prowlarr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
           toPorts: [9696]
+        qbittorrent: # the download client
+          toEndpoints:
+            qbittorrent:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": qbittorrent, "k8s:app.kubernetes.io/instance": qbittorrent, "k8s:app.kubernetes.io/component": qbittorrent}
+          toPorts: [8080]
         internet: # the metadata of the movies (api.radarr.video, TMDB), the images, the downloads of the releases
           toEntities: [world]
           toPorts: [80, 443]
@@ -124,6 +133,8 @@ resources:
       dependsOn:
         - ref:radarr-pre
         - ref:radarr-postgresql
+        - name: app-csi-nfs # the StorageClass of the media
+          namespace: csi-nfs
       values:
         resources:
           persistentVolumeClaims:
@@ -133,15 +144,26 @@ resources:
                 requests:
                   storage: 5Gi
 
+            # the media of the NAS, shared with qbittorrent, sonarr and jellyfin: the size is not used
+            radarr-media:
+              storageClassName: nfs-media
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
           deployments:
             radarr:
               replicas: 1 # Radarr is not HA ready
               strategy:
                 type: Recreate
               template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
                 spec:
                   securityContext:
-                    fsGroup: 1000
+                    fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
                     fsGroupChangePolicy: OnRootMismatch
                   containers:
                     radarr:
@@ -187,11 +209,48 @@ resources:
                         config:
                           name: config
                           mountPath: /config
+                        media:
+                          name: media
+                          mountPath: /data
+                    # sets the root folder and the download client, once Radarr answers (the image has bash, curl and jq)
+                    connect:
+                      name: connect
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      command: [ bash, /scripts/connect.sh ]
+                      env:
+                        PORT: "7878"
+                        API_KEY:
+                          secretKeyRef:
+                            name: ref:radarr-api
+                            key: api-key
+                        ROOT_FOLDER: /data/library/movies
+                        QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
+                        CATEGORY: radarr
+                        CATEGORY_FIELD: movieCategory
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:radarr-config
+                    media:
+                      name: media
+                      persistentVolumeClaim:
+                        claimName: ref:radarr-media
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:radarr-scripts
 
           services:
             radarr:

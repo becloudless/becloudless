@@ -1,5 +1,34 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 {
+  options.bcl.role.nas.nfs = {
+    enable = lib.mkEnableOption ''
+      the NFS export of `path`, NFSv4.2 only, over TLS with the certificate of the client required (RFC 9289, `xprtsec=mtls`: the kernel asks
+      `tlshd` for the handshake). The clients are authenticated by their certificate (signed by the CA of `ca_crt`), not by their address: `allowedClients`
+      is only a second barrier. Every request is mapped (`all_squash`) to the user `media`: a client can not be root of the export nor claim another
+      identity. The secrets of the group file (`bcl.role.secretFile`) are `nfs_ca_crt`, `nfs_tls_crt` and `nfs_tls_key` (the certificate of the
+      server, its name is the one the clients mount)
+    '';
+    path = lib.mkOption {
+      type = lib.types.str;
+      default = "/data";
+      description = ''
+        The exported folder. It holds the `media` folder (owned by the user `media`) mounted by the apps of the clusters (app-csi-nfs, StorageClass
+        `nfs-media`): `downloads` (qbittorrent) and `library` (radarr, sonarr). They are in the same folder, so the imports are hardlinks.
+      '';
+    };
+    allowedClients = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "192.168.50.0/24" ];
+      description = "The networks (or hosts) that may mount the export.";
+    };
+    uid = lib.mkOption {
+      type = lib.types.int;
+      default = 10000;
+      description = "The uid of the user `media`, which every request is mapped to (and its gid).";
+    };
+  };
+
   options.bcl.role.nas.sftpUsers = lib.mkOption {
     default = { };
     description = ''
@@ -59,5 +88,85 @@
       );
 
     }))
+
+    (lib.mkIf (config.bcl.role.name == "nas" && config.bcl.role.nas.nfs.enable) (
+      let
+        cfg = config.bcl.role.nas.nfs;
+        credentials = "/run/credentials/tlshd.service";
+        tlshdConf = pkgs.writeText "tlshd.conf" (lib.generators.toINI { } {
+          "authenticate.server" = {
+            "x509.truststore" = "${credentials}/ca.crt";
+            "x509.certificate" = "${credentials}/tls.crt";
+            "x509.private_key" = "${credentials}/tls.key";
+          };
+        });
+      in {
+        assertions = [ {
+          assertion = cfg.allowedClients != [ ];
+          message = "bcl.role.nas.nfs.allowedClients is empty: nothing could mount the export";
+        } ];
+
+        users.groups.media.gid = cfg.uid;
+        users.users.media = {
+          isSystemUser = true;
+          uid = cfg.uid;
+          group = "media";
+        };
+
+        # NFSv4.2 only: one port (2049), no NFSv3 (rpcbind, statd and lockd are not used)
+        services.nfs.server = {
+          enable = true;
+          exports = lib.concatMapStringsSep "\n" (client:
+            "${cfg.path} ${client}(rw,sync,no_subtree_check,all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+          ) cfg.allowedClients;
+        };
+        services.nfs.settings.nfsd = {
+          vers2 = "n";
+          vers3 = "n";
+          vers4 = "y";
+          "vers4.0" = "n";
+          "vers4.1" = "n";
+          "vers4.2" = "y";
+          udp = "n";
+          tcp = "y";
+        };
+
+        # The handshake of the TLS connections of the kernel (nfsd), with the certificate of the server, and the one of the client required.
+        # The keys are given by the service manager as credentials (the service is a dynamic user).
+        systemd.services.tlshd = {
+          description = "Handshake service for the kernel TLS consumers (nfsd)";
+          documentation = [ "man:tlshd(8)" ];
+          before = [ "nfs-server.service" ];
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            ExecStart = "${pkgs.ktls-utils}/bin/tlshd --config ${tlshdConf}";
+            Restart = "on-failure";
+            DynamicUser = true;
+            AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+            CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+            LoadCredential = [
+              "ca.crt:${config.sops.secrets.nfs_ca_crt.path}"
+              "tls.crt:${config.sops.secrets.nfs_tls_crt.path}"
+              "tls.key:${config.sops.secrets.nfs_tls_key.path}"
+            ];
+          };
+        };
+        systemd.services.nfs-server.after = [ "tlshd.service" ];
+        systemd.services.nfs-server.requires = [ "tlshd.service" ];
+
+        sops.secrets.nfs_ca_crt.sopsFile = config.bcl.role.secretFile;
+        sops.secrets.nfs_tls_crt.sopsFile = config.bcl.role.secretFile;
+        sops.secrets.nfs_tls_key.sopsFile = config.bcl.role.secretFile;
+
+        systemd.tmpfiles.rules = [
+          "d ${cfg.path} 0755 root root -"
+          "d ${cfg.path}/media 0775 media media -"
+          "d ${cfg.path}/media/downloads 0775 media media -"
+          "d ${cfg.path}/media/library 0775 media media -"
+          "d ${cfg.path}/media/library/movies 0775 media media -"
+          "d ${cfg.path}/media/library/tv 0775 media media -"
+        ];
+      }
+    ))
   ];
 }

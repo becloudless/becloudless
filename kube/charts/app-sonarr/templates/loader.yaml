@@ -1,1 +1,4 @@
+{{- /* `connect.sh` sets the root folder and the download client of sonarr (the API is the one of the pod, `127.0.0.1`), see the header of values.yaml */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "sonarr" "configMap" "sonarr-scripts" "files" (list "connect.sh")) }}
+
 {{- include "app.loader.all" $ }}

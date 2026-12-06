@@ -22,6 +22,19 @@ spec:
     - ports:
       - port: "8080"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: radarr
+        k8s:app.kubernetes.io/instance: radarr
+        k8s:io.kubernetes.pod.namespace: radarr
+    - matchLabels:
+        k8s:app.kubernetes.io/component: sonarr
+        k8s:app.kubernetes.io/instance: sonarr
+        k8s:io.kubernetes.pod.namespace: sonarr
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
 ---
 # Source: app-qbittorrent/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -38,6 +51,9 @@ spec:
         kind: GitRepository
         name: bcl
         namespace: bcl
+  dependsOn:
+  - name: app-csi-nfs
+    namespace: csi-nfs
   driftDetection:
     mode: enabled
   healthCheckExprs:
@@ -75,8 +91,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-downloads:
-            name: qbittorrent-downloads
+          qbittorrent-media:
+            name: qbittorrent-media
             namespace: default
         services:
           qbittorrent:
@@ -102,9 +118,9 @@ spec:
           data:
             qBittorrent.conf: |-
               [BitTorrent]
-              Session\DefaultSavePath=/downloads
+              Session\DefaultSavePath=/data/downloads
               Session\Port=6881
-              Session\TempPath=/downloads/temp
+              Session\TempPath=/data/downloads/temp
               Session\TempPathEnabled=true
 
               [LegalNotice]
@@ -123,6 +139,9 @@ spec:
           strategy:
             type: Recreate
           template:
+            metadata:
+              annotations:
+                policy.bcl.tf/skipPodSetHostUsers: "true"
             spec:
               containers:
                 qbittorrent:
@@ -146,9 +165,9 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    downloads:
-                      mountPath: /downloads
-                      name: downloads
+                    media:
+                      mountPath: /data
+                      name: media
               initContainers:
                 config:
                   command:
@@ -180,10 +199,10 @@ spec:
                   name: config
                   persistentVolumeClaim:
                     claimName: ref:qbittorrent-config
-                downloads:
-                  name: downloads
+                media:
+                  name: media
                   persistentVolumeClaim:
-                    claimName: ref:qbittorrent-downloads
+                    claimName: ref:qbittorrent-media
                 template:
                   configMap:
                     name: ref:qbittorrent-template
@@ -194,11 +213,13 @@ spec:
             requests:
               storage: 1Gi
           storageClassName: longhorn-db
-        qbittorrent-downloads:
+        qbittorrent-media:
+          accessModes:
+          - ReadWriteMany
           resources:
             requests:
-              storage: 50Gi
-          storageClassName: longhorn-files
+              storage: 1Gi
+          storageClassName: nfs-media
       services:
         qbittorrent:
           ports:
@@ -265,8 +286,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-downloads:
-            name: qbittorrent-downloads
+          qbittorrent-media:
+            name: qbittorrent-media
             namespace: default
         services:
           qbittorrent:
