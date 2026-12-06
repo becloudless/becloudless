@@ -412,6 +412,32 @@ resources:
                 subject:
                   - [ 'group:app_seerr' ]
                 policy: two_factor
+              # the *arr apps: forward auth (they have no login, only their API asks for the API key)
+              - domain:
+                  - sonarr.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_sonarr' ]
+                policy: two_factor
+              - domain:
+                  - radarr.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_radarr' ]
+                policy: two_factor
+              - domain:
+                  - lidarr.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_lidarr' ]
+                policy: two_factor
+              - domain:
+                  - prowlarr.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_prowlarr' ]
+                policy: two_factor
+              - domain:
+                  - qbittorrent.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_qbittorrent' ]
+                policy: two_factor
               - domain:
                   - jellyfin.{{ .Values.app.domain }}
                 subject:
@@ -528,6 +554,26 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: mailu
+                sonarr:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: sonarr
+                radarr:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: radarr
+                lidarr:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: lidarr
+                prowlarr:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: prowlarr
+                qbittorrent:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: qbittorrent
               to:
                 authelia:
                   group: ""

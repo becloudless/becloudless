@@ -1,0 +1,312 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Prowlarr (https://prowlarr.com): the indexers (trackers, usenet) of Sonarr, Radarr and Lidarr, kept in one place and synced to them.
+#
+# There is no official image: the one of LinuxServer.io (`linuxserver/prowlarr`) is the only one that runs with a non root user and a read only
+# root filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
+# The configuration is given by the environment (`PROWLARR__<SECTION>__<KEY>`, https://wiki.servarr.com/prowlarr/environment-variables):
+#  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Prowlarr needs the two, it does not create them: the
+#    second is created at the bootstrap of the cluster);
+#  - the API key is generated in `prowlarr-api` (secret-generator);
+#  - the authentication is the one of Authelia (forward auth, group `app_prowlarr`): Prowlarr has no login (`AUTH__METHOD: External`), only its
+#    API asks for the API key.
+# The `register` container adds Sonarr, Radarr and Lidarr (app-sonarr, app-radarr and app-lidarr have to be deployed with it) to Prowlarr, with their
+# API keys (copied by external-secrets from the secret `<app>-api` of each app, which only lets Prowlarr read this one), and keeps them as they
+# are (every 10 minutes): Prowlarr then syncs its indexers to them ("full sync"). The indexers themselves are added in the UI.
+# Not configured here: the indexers, the download clients (there is none in the cluster).
+
+resources:
+
+  ciliumNetworkPolicies:
+    prowlarr:
+      endpointSelector: ref:prowlarr
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [9696]
+        sonarr: # asks the indexers
+          fromEndpoints:
+            sonarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": sonarr, "k8s:app.kubernetes.io/instance": sonarr, "k8s:app.kubernetes.io/component": sonarr}
+          toPorts: [9696]
+        radarr: # asks the indexers
+          fromEndpoints:
+            radarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": radarr, "k8s:app.kubernetes.io/instance": radarr, "k8s:app.kubernetes.io/component": radarr}
+          toPorts: [9696]
+        lidarr: # asks the indexers
+          fromEndpoints:
+            lidarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": lidarr, "k8s:app.kubernetes.io/instance": lidarr, "k8s:app.kubernetes.io/component": lidarr}
+          toPorts: [9696]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: prowlarr-postgresql}
+          toPorts: [5432]
+        sonarr: # registers the app and syncs the indexers
+          toEndpoints:
+            sonarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": sonarr, "k8s:app.kubernetes.io/instance": sonarr, "k8s:app.kubernetes.io/component": sonarr}
+          toPorts: [8989]
+        radarr: # registers the app and syncs the indexers
+          toEndpoints:
+            radarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": radarr, "k8s:app.kubernetes.io/instance": radarr, "k8s:app.kubernetes.io/component": radarr}
+          toPorts: [7878]
+        lidarr: # registers the app and syncs the indexers
+          toEndpoints:
+            lidarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": lidarr, "k8s:app.kubernetes.io/instance": lidarr, "k8s:app.kubernetes.io/component": lidarr}
+          toPorts: [8686]
+        internet: # the indexers, the definitions of the indexers (indexers.prowlarr.com)
+          toEntities: [world]
+          toPorts: [80, 443]
+
+  fluxHelmReleases:
+    prowlarr-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          prowlarr:
+            matchLabels: {app.kubernetes.io/instance: prowlarr, app.kubernetes.io/component: prowlarr}
+        resources:
+          cnpgClusters:
+            main:
+              bootstrap:
+                initdb:
+                  postInitSQL:
+                    - CREATE DATABASE "log" OWNER "app"; # the database of the logs (`app` is the main one)
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    prowlarr-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+        - name: app-external-secrets
+          namespace: external-secrets
+        - name: sonarr-pre # the API key and the right to read it
+          namespace: sonarr
+        - name: radarr-pre # the API key and the right to read it
+          namespace: radarr
+        - name: lidarr-pre # the API key and the right to read it
+          namespace: lidarr
+      values:
+        resources:
+          stringSecrets:
+            prowlarr-api:
+              fields:
+                api-key:
+                  encoding: hex
+                  length: "32"
+
+          serviceAccounts:
+            sonarr-reader:
+              automountServiceAccountToken: false
+            radarr-reader:
+              automountServiceAccountToken: false
+            lidarr-reader:
+              automountServiceAccountToken: false
+
+          secretStores:
+            sonarr:
+              provider:
+                kubernetes:
+                  remoteNamespace: sonarr
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:sonarr-reader
+            radarr:
+              provider:
+                kubernetes:
+                  remoteNamespace: radarr
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:radarr-reader
+            lidarr:
+              provider:
+                kubernetes:
+                  remoteNamespace: lidarr
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:lidarr-reader
+
+          externalSecrets:
+            # the API key of Sonarr, generated by its chart
+            prowlarr-sonarr:
+              refreshInterval: 1h
+              secretStoreRef: ref:sonarr
+              data:
+                api-key:
+                  secretKey: api-key
+                  remoteRef:
+                    key: sonarr-api
+                    property: api-key
+            # the API key of Radarr, generated by its chart
+            prowlarr-radarr:
+              refreshInterval: 1h
+              secretStoreRef: ref:radarr
+              data:
+                api-key:
+                  secretKey: api-key
+                  remoteRef:
+                    key: radarr-api
+                    property: api-key
+            # the API key of Lidarr, generated by its chart
+            prowlarr-lidarr:
+              refreshInterval: 1h
+              secretStoreRef: ref:lidarr
+              data:
+                api-key:
+                  secretKey: api-key
+                  remoteRef:
+                    key: lidarr-api
+                    property: api-key
+
+    prowlarr:
+      dependsOn:
+        - ref:prowlarr-pre
+        - ref:prowlarr-postgresql
+      values:
+        resources:
+          persistentVolumeClaims:
+            prowlarr-config:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 1Gi
+
+          deployments:
+            prowlarr:
+              replicas: 1 # Prowlarr is not HA ready
+              strategy:
+                type: Recreate
+              template:
+                spec:
+                  securityContext:
+                    fsGroup: 1000
+                    fsGroupChangePolicy: OnRootMismatch
+                  containers:
+                    prowlarr:
+                      name: prowlarr
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      command: [ /app/prowlarr/bin/Prowlarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
+                      ports:
+                        http:
+                          containerPort: 9696
+                      env:
+                        TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
+                        PROWLARR__SERVER__PORT: "9696"
+                        PROWLARR__APP__INSTANCENAME: Prowlarr
+                        PROWLARR__UPDATE__MECHANISM: Docker # the updates are the new images
+                        PROWLARR__LOG__ANALYTICSENABLED: "false"
+                        PROWLARR__AUTH__METHOD: External # the login is the forward auth of Authelia
+                        PROWLARR__AUTH__REQUIRED: Enabled # the API asks for the key
+                        PROWLARR__AUTH__APIKEY:
+                          secretKeyRef:
+                            name: ref:prowlarr-api
+                            key: api-key
+                        PROWLARR__POSTGRES__HOST: prowlarr-postgresql-rw
+                        PROWLARR__POSTGRES__PORT: "5432"
+                        PROWLARR__POSTGRES__USER: app
+                        PROWLARR__POSTGRES__PASSWORD:
+                          secretKeyRef:
+                            name: prowlarr-postgresql-app
+                            key: password
+                        PROWLARR__POSTGRES__MAINDB: app
+                        PROWLARR__POSTGRES__LOGDB: log
+                      probe:
+                        httpGet:
+                          path: /ping
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                    # registers the apps in Prowlarr, once it answers (the image has bash, curl and jq)
+                    register:
+                      name: register
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      command: [ bash, /scripts/register.sh ]
+                      env:
+                        PROWLARR_URL: http://prowlarr.prowlarr:9696 # the address Sonarr, Radarr and Lidarr call
+                        PROWLARR_API_KEY:
+                          secretKeyRef:
+                            name: ref:prowlarr-api
+                            key: api-key
+                        APPS: "Sonarr=http://sonarr.sonarr:8989 Radarr=http://radarr.radarr:7878 Lidarr=http://lidarr.lidarr:8686"
+                        SONARR_API_KEY:
+                          secretKeyRef:
+                            name: ref:prowlarr-sonarr
+                            key: api-key
+                        RADARR_API_KEY:
+                          secretKeyRef:
+                            name: ref:prowlarr-radarr
+                            key: api-key
+                        LIDARR_API_KEY:
+                          secretKeyRef:
+                            name: ref:prowlarr-lidarr
+                            key: api-key
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:prowlarr-config
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:prowlarr-scripts
+
+          services:
+            prowlarr:
+              ports:
+                http:
+                  port: 9696
+
+expose:
+  prowlarr:
+    port: 9696
+    auth: authelia

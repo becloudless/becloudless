@@ -12,7 +12,7 @@ Reference docs: `website/content/docs/kubernetes/` (`app-charts.md` is the main 
 
 - `kube/charts/base`: library chart that renders typed `resources` (deployments, services, certificates, HTTPRoutes, CNPs, ...). `resources.yaml` describes the kinds, `build/` generates `templates/resources/_renderResources.tpl` and the JSON schemas, mutations live in `templates/resources/mutations/*`.
 - `kube/charts/base-loader`: renders the `resources` given in its values (used by sub-HRs). `kube/charts/app`: library for app charts (cluster values `app.domain`, ...).
-- `kube/charts/app-<name>`: one chart per app, installed by `app-bcl` (registry in its `apps` values, groups `minimal`/`cluster`/`extra`, `clusterAdmin`, `restore: true`).
+- `kube/charts/app-<name>`: one chart per app, installed by `app-bcl` (registry in its `apps` values, groups `minimal`/`cluster`/`all`, `clusterAdmin`, `restore: true`).
 - Standalone reusable charts: `postgresql` (CloudNativePG), `valkey` (wraps the public chart through an OCI dependency), `syncthing`, `restore-app`.
 - Per chart: `Chart.yaml`, `values.yaml`, `templates/`, `ci/ci-values.yaml` + `ci/ci-result.yaml` (golden render), `schema/` (editor schema), `tests/` (helm-unittest).
 
@@ -25,7 +25,7 @@ Reference docs: `website/content/docs/kubernetes/` (`app-charts.md` is the main 
 5. Check `git status --short` in the chart: a stray untracked `.tpl` that re-`define`s a name of a tracked file, or an old pre-rename directory, silently shadows or breaks the build.
 6. Public chart dependency: OCI `dependencies` work and Flux resolves them; `helm dependency update` in a copy, never keep a stale `charts/*.tgz` (see gotchas).
 
-Do not edit generated files (`_renderResources.tpl`, schemas, goldens). Scripts embedded in `values.yaml` that are also copied in goldens (CronJob scripts) must stay identical in both. A script that grows should move to a `files/*.sh` rendered into a ConfigMap, with its hash in the Job name.
+Do not edit generated files (`_renderResources.tpl`, schemas, goldens). Scripts embedded in `values.yaml` that are also copied in goldens (CronJob scripts) must stay identical in both. A script of more than 10 lines goes in `files/<name>.sh` of the chart (never inline in `values.yaml`), put in a ConfigMap of the release that runs it by `{{- include "app.files.configMap" (dict "rootContext" $ "release" "<release id>" "configMap" "<ConfigMap id>" "files" (list "<name>.sh")) }}` in `templates/loader.yaml` (before `app.loader.all`; the ids are the keys of the release and of the ConfigMap in `values.yaml`, derive them, do not guess; the file is templated like a value, and a ConfigMap already set in `values.yaml` keeps its keys, the helper only adds the missing ones). The container runs `command: [ sh, /scripts/<name>.sh ]` from a mounted ConfigMap; a Job puts the hash of the script in its name (`index .Values.resources.fluxHelmReleases "<release>" "values" "resources" "configMaps" "<cm>" "data" "<name>.sh"`), a Deployment patched by a post renderer a `checksum/...` annotation. The golden does not change except for what moved.
 
 ## Rules of the base chart
 

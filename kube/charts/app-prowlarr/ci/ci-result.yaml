@@ -1,0 +1,883 @@
+---
+# Source: app-prowlarr/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prowlarr
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+      - port: "80"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: lidarr
+        k8s:app.kubernetes.io/instance: lidarr
+        k8s:io.kubernetes.pod.namespace: lidarr
+    toPorts:
+    - ports:
+      - port: "8686"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: prowlarr-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: radarr
+        k8s:app.kubernetes.io/instance: radarr
+        k8s:io.kubernetes.pod.namespace: radarr
+    toPorts:
+    - ports:
+      - port: "7878"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: sonarr
+        k8s:app.kubernetes.io/instance: sonarr
+        k8s:io.kubernetes.pod.namespace: sonarr
+    toPorts:
+    - ports:
+      - port: "8989"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: prowlarr
+      app.kubernetes.io/instance: prowlarr
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: lidarr
+        k8s:app.kubernetes.io/instance: lidarr
+        k8s:io.kubernetes.pod.namespace: lidarr
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: radarr
+        k8s:app.kubernetes.io/instance: radarr
+        k8s:io.kubernetes.pod.namespace: radarr
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: sonarr
+        k8s:app.kubernetes.io/instance: sonarr
+        k8s:io.kubernetes.pod.namespace: sonarr
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+---
+# Source: app-prowlarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: prowlarr
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: prowlarr-pre
+  - name: prowlarr-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      prowlarr:
+        configMaps:
+          prowlarr-scripts:
+            name: prowlarr-scripts
+            namespace: default
+        deployments:
+          prowlarr:
+            labels:
+              app.kubernetes.io/component: prowlarr
+              app.kubernetes.io/instance: prowlarr
+            name: prowlarr
+            namespace: default
+        persistentVolumeClaims:
+          prowlarr-config:
+            name: prowlarr-config
+            namespace: default
+        services:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-integration:
+        certManagerCertificates:
+          prowlarr-gateway:
+            name: prowlarr-gateway
+            namespace: default
+            secretName: tls-prowlarr-gateway
+        httpRoutes:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+        listenerSets:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-postgresql:
+        cnpgClusters:
+          main:
+            name: prowlarr-postgresql
+            namespace: default
+      prowlarr-pre:
+        externalSecrets:
+          prowlarr-lidarr:
+            name: prowlarr-lidarr
+            namespace: default
+          prowlarr-radarr:
+            name: prowlarr-radarr
+            namespace: default
+          prowlarr-sonarr:
+            name: prowlarr-sonarr
+            namespace: default
+        secretStores:
+          lidarr:
+            name: lidarr
+            namespace: default
+          radarr:
+            name: radarr
+            namespace: default
+          sonarr:
+            name: sonarr
+            namespace: default
+        serviceAccounts:
+          lidarr-reader:
+            name: lidarr-reader
+            namespace: default
+          radarr-reader:
+            name: radarr-reader
+            namespace: default
+          sonarr-reader:
+            name: sonarr-reader
+            namespace: default
+        stringSecrets:
+          prowlarr-api:
+            name: prowlarr-api
+            namespace: default
+    resources:
+      configMaps:
+        prowlarr-scripts:
+          data:
+            register.sh: |-
+              #!/bin/bash
+              set -u
+
+              api=http://127.0.0.1:9696/api/v1
+              key=$PROWLARR_API_KEY
+
+              call() { # method path [body]
+                curl -fsS -m 30 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data "$3"} "$api$2"
+              }
+
+              register() { # implementation url
+                local impl=$1 url=$2 var="${1^^}_API_KEY" existing body
+                local apikey=${!var}
+                existing=$(call GET /applications | jq -c --arg n "$impl" '[.[] | select(.implementation == $n)][0] // empty') || return 1
+                if [ -n "$existing" ]; then
+                  body=$existing
+                else
+                  body=$(call GET /applications/schema | jq -c --arg n "$impl" '[.[] | select(.implementation == $n)][0] | .name = $n | .syncLevel = "fullSync" | .tags = []') || return 1
+                fi
+                body=$(jq -c --arg p "$PROWLARR_URL" --arg u "$url" --arg k "$apikey" '.fields |= map(
+                  if .name == "prowlarrUrl" then .value = $p elif .name == "baseUrl" then .value = $u elif .name == "apiKey" then .value = $k else . end)' <<< "$body")
+                if [ -n "$existing" ]; then
+                  # only changed when the address or the API key is not the expected one
+                  if [ "$(jq -c '.fields' <<< "$existing")" = "$(jq -c '.fields' <<< "$body")" ]; then
+                    echo "$impl is registered"
+                    return 0
+                  fi
+                  call PUT "/applications/$(jq -r '.id' <<< "$existing")" "$body" > /dev/null && echo "$impl is updated"
+                else
+                  call POST /applications "$body" > /dev/null && echo "$impl is registered"
+                fi
+              }
+
+              while true; do
+                failed=0
+                for app in $APPS; do
+                  register "${app%%=*}" "${app#*=}" || { echo "$app: not registered"; failed=1; }
+                done
+                if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
+              done
+      deployments:
+        prowlarr:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                prowlarr:
+                  command:
+                  - /app/prowlarr/bin/Prowlarr
+                  - -nobrowser
+                  - -data=/config
+                  env:
+                    HOME: /config
+                    PROWLARR__APP__INSTANCENAME: Prowlarr
+                    PROWLARR__AUTH__APIKEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:prowlarr-api
+                    PROWLARR__AUTH__METHOD: External
+                    PROWLARR__AUTH__REQUIRED: Enabled
+                    PROWLARR__LOG__ANALYTICSENABLED: "false"
+                    PROWLARR__POSTGRES__HOST: prowlarr-postgresql-rw
+                    PROWLARR__POSTGRES__LOGDB: log
+                    PROWLARR__POSTGRES__MAINDB: app
+                    PROWLARR__POSTGRES__PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: prowlarr-postgresql-app
+                    PROWLARR__POSTGRES__PORT: "5432"
+                    PROWLARR__POSTGRES__USER: app
+                    PROWLARR__SERVER__PORT: "9696"
+                    PROWLARR__UPDATE__MECHANISM: Docker
+                    TMPDIR: /tmp
+                    TZ: Europe/Paris
+                  image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171
+                  name: prowlarr
+                  ports:
+                    http:
+                      containerPort: 9696
+                  probe:
+                    httpGet:
+                      path: /ping
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                register:
+                  command:
+                  - bash
+                  - /scripts/register.sh
+                  env:
+                    APPS: Sonarr=http://sonarr.sonarr:8989 Radarr=http://radarr.radarr:7878
+                      Lidarr=http://lidarr.lidarr:8686
+                    LIDARR_API_KEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:prowlarr-lidarr
+                    PROWLARR_API_KEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:prowlarr-api
+                    PROWLARR_URL: http://prowlarr.prowlarr:9696
+                    RADARR_API_KEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:prowlarr-radarr
+                    SONARR_API_KEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:prowlarr-sonarr
+                  image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171
+                  name: register
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
+              securityContext:
+                fsGroup: 1000
+                fsGroupChangePolicy: OnRootMismatch
+              volumes:
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:prowlarr-config
+                scripts:
+                  configMap:
+                    name: ref:prowlarr-scripts
+                  name: scripts
+      persistentVolumeClaims:
+        prowlarr-config:
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: longhorn-files
+      services:
+        prowlarr:
+          ports:
+            http:
+              port: 9696
+---
+# Source: app-prowlarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: prowlarr-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: prowlarr
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      prowlarr:
+        configMaps:
+          prowlarr-scripts:
+            name: prowlarr-scripts
+            namespace: default
+        deployments:
+          prowlarr:
+            labels:
+              app.kubernetes.io/component: prowlarr
+              app.kubernetes.io/instance: prowlarr
+            name: prowlarr
+            namespace: default
+        persistentVolumeClaims:
+          prowlarr-config:
+            name: prowlarr-config
+            namespace: default
+        services:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-integration:
+        certManagerCertificates:
+          prowlarr-gateway:
+            name: prowlarr-gateway
+            namespace: default
+            secretName: tls-prowlarr-gateway
+        httpRoutes:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+        listenerSets:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-postgresql:
+        cnpgClusters:
+          main:
+            name: prowlarr-postgresql
+            namespace: default
+      prowlarr-pre:
+        externalSecrets:
+          prowlarr-lidarr:
+            name: prowlarr-lidarr
+            namespace: default
+          prowlarr-radarr:
+            name: prowlarr-radarr
+            namespace: default
+          prowlarr-sonarr:
+            name: prowlarr-sonarr
+            namespace: default
+        secretStores:
+          lidarr:
+            name: lidarr
+            namespace: default
+          radarr:
+            name: radarr
+            namespace: default
+          sonarr:
+            name: sonarr
+            namespace: default
+        serviceAccounts:
+          lidarr-reader:
+            name: lidarr-reader
+            namespace: default
+          radarr-reader:
+            name: radarr-reader
+            namespace: default
+          sonarr-reader:
+            name: sonarr-reader
+            namespace: default
+        stringSecrets:
+          prowlarr-api:
+            name: prowlarr-api
+            namespace: default
+    resources:
+      certManagerCertificates:
+        prowlarr-gateway:
+          dnsNames:
+            prowlarr: prowlarr.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-prowlarr-gateway
+      httpRoutes:
+        prowlarr:
+          hostnames:
+            prowlarr: prowlarr.test.com
+          parentRefs:
+            prowlarr:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: prowlarr
+              sectionName: prowlarr
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:prowlarr
+                  port: 9696
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+      listenerSets:
+        prowlarr:
+          listeners:
+            prowlarr:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: prowlarr.test.com
+              name: prowlarr
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:prowlarr-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-prowlarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: prowlarr-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      prowlarr:
+        matchLabels:
+          app.kubernetes.io/component: prowlarr
+          app.kubernetes.io/instance: prowlarr
+    instances: 2
+    refs:
+      prowlarr:
+        configMaps:
+          prowlarr-scripts:
+            name: prowlarr-scripts
+            namespace: default
+        deployments:
+          prowlarr:
+            labels:
+              app.kubernetes.io/component: prowlarr
+              app.kubernetes.io/instance: prowlarr
+            name: prowlarr
+            namespace: default
+        persistentVolumeClaims:
+          prowlarr-config:
+            name: prowlarr-config
+            namespace: default
+        services:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-integration:
+        certManagerCertificates:
+          prowlarr-gateway:
+            name: prowlarr-gateway
+            namespace: default
+            secretName: tls-prowlarr-gateway
+        httpRoutes:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+        listenerSets:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-postgresql:
+        cnpgClusters:
+          main:
+            name: prowlarr-postgresql
+            namespace: default
+      prowlarr-pre:
+        externalSecrets:
+          prowlarr-lidarr:
+            name: prowlarr-lidarr
+            namespace: default
+          prowlarr-radarr:
+            name: prowlarr-radarr
+            namespace: default
+          prowlarr-sonarr:
+            name: prowlarr-sonarr
+            namespace: default
+        secretStores:
+          lidarr:
+            name: lidarr
+            namespace: default
+          radarr:
+            name: radarr
+            namespace: default
+          sonarr:
+            name: sonarr
+            namespace: default
+        serviceAccounts:
+          lidarr-reader:
+            name: lidarr-reader
+            namespace: default
+          radarr-reader:
+            name: radarr-reader
+            namespace: default
+          sonarr-reader:
+            name: sonarr-reader
+            namespace: default
+        stringSecrets:
+          prowlarr-api:
+            name: prowlarr-api
+            namespace: default
+    resources:
+      cnpgClusters:
+        main:
+          bootstrap:
+            initdb:
+              postInitSQL:
+              - CREATE DATABASE "log" OWNER "app";
+---
+# Source: app-prowlarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: prowlarr-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
+  - name: app-external-secrets
+    namespace: external-secrets
+  - name: sonarr-pre
+    namespace: sonarr
+  - name: radarr-pre
+    namespace: radarr
+  - name: lidarr-pre
+    namespace: lidarr
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      prowlarr:
+        configMaps:
+          prowlarr-scripts:
+            name: prowlarr-scripts
+            namespace: default
+        deployments:
+          prowlarr:
+            labels:
+              app.kubernetes.io/component: prowlarr
+              app.kubernetes.io/instance: prowlarr
+            name: prowlarr
+            namespace: default
+        persistentVolumeClaims:
+          prowlarr-config:
+            name: prowlarr-config
+            namespace: default
+        services:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-integration:
+        certManagerCertificates:
+          prowlarr-gateway:
+            name: prowlarr-gateway
+            namespace: default
+            secretName: tls-prowlarr-gateway
+        httpRoutes:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+        listenerSets:
+          prowlarr:
+            name: prowlarr
+            namespace: default
+      prowlarr-postgresql:
+        cnpgClusters:
+          main:
+            name: prowlarr-postgresql
+            namespace: default
+      prowlarr-pre:
+        externalSecrets:
+          prowlarr-lidarr:
+            name: prowlarr-lidarr
+            namespace: default
+          prowlarr-radarr:
+            name: prowlarr-radarr
+            namespace: default
+          prowlarr-sonarr:
+            name: prowlarr-sonarr
+            namespace: default
+        secretStores:
+          lidarr:
+            name: lidarr
+            namespace: default
+          radarr:
+            name: radarr
+            namespace: default
+          sonarr:
+            name: sonarr
+            namespace: default
+        serviceAccounts:
+          lidarr-reader:
+            name: lidarr-reader
+            namespace: default
+          radarr-reader:
+            name: radarr-reader
+            namespace: default
+          sonarr-reader:
+            name: sonarr-reader
+            namespace: default
+        stringSecrets:
+          prowlarr-api:
+            name: prowlarr-api
+            namespace: default
+    resources:
+      externalSecrets:
+        prowlarr-lidarr:
+          data:
+            api-key:
+              remoteRef:
+                key: lidarr-api
+                property: api-key
+              secretKey: api-key
+          refreshInterval: 1h
+          secretStoreRef: ref:lidarr
+        prowlarr-radarr:
+          data:
+            api-key:
+              remoteRef:
+                key: radarr-api
+                property: api-key
+              secretKey: api-key
+          refreshInterval: 1h
+          secretStoreRef: ref:radarr
+        prowlarr-sonarr:
+          data:
+            api-key:
+              remoteRef:
+                key: sonarr-api
+                property: api-key
+              secretKey: api-key
+          refreshInterval: 1h
+          secretStoreRef: ref:sonarr
+      secretStores:
+        lidarr:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:lidarr-reader
+              remoteNamespace: lidarr
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+        radarr:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:radarr-reader
+              remoteNamespace: radarr
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+        sonarr:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:sonarr-reader
+              remoteNamespace: sonarr
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+      serviceAccounts:
+        lidarr-reader:
+          automountServiceAccountToken: false
+        radarr-reader:
+          automountServiceAccountToken: false
+        sonarr-reader:
+          automountServiceAccountToken: false
+      stringSecrets:
+        prowlarr-api:
+          fields:
+            api-key:
+              encoding: hex
+              length: "32"

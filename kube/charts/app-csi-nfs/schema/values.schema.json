@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "nfs": {
+      "additionalProperties": false,
+      "description": "The NFS server (NFSv4.2 over TLS with the certificate of the client required, see the header of the values).",
+      "properties": {
+        "server": {
+          "description": "The address of the server, the name (or the IP address) of its certificate.",
+          "type": "string"
+        },
+        "share": {
+          "description": "The exported folder.",
+          "type": "string"
+        },
+        "subDir": {
+          "description": "The folder of the export that every claim of the StorageClass `nfs-media` is: the media shared by the apps.",
+          "type": "string"
+        }
+      },
+      "required": ["server", "share", "subDir"],
+      "type": "object"
+    },
+    "image": {
+      "additionalProperties": false,
+      "description": "The image of the driver with the tools of NFS over TLS (docker/misc/csi-driver-nfs), also run as the handshake daemon `tlshd`.",
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": ["repository", "tag"],
+      "type": "object"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../base/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../base/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "defaults": {
+      "$ref": "../../base/schema/values.schema.json#/properties/defaults"
+    },
+    "resources": {
+      "$ref": "../../base/schema/values.schema.json#/properties/resources"
+    },
+    "expose": {
+      "$ref": "../../app/schema/values.schema.json#/properties/expose"
+    }
+  },
+  "type": "object"
+}

@@ -1,0 +1,264 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Sonarr (https://sonarr.tv): follows the series, searches the releases of the new episodes on the indexers and sends them to a download client.
+#
+# There is no official image: the one of LinuxServer.io (`linuxserver/sonarr`) is the only one that runs with a non root user and a read only root
+# filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
+# The configuration is given by the environment (`SONARR__<SECTION>__<KEY>`, https://wiki.servarr.com/sonarr/environment-variables), the
+# `config.xml` of the volume only keeps what the environment does not give:
+#  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Sonarr needs the two, it does not create them: the
+#    second is created at the bootstrap of the cluster);
+#  - the API key is generated in `sonarr-api` (secret-generator), Prowlarr reads it (its SecretStore) to register Sonarr and sync its indexers;
+#  - the authentication is the one of Authelia (forward auth, group `app_sonarr`): Sonarr has no login (`AUTH__METHOD: External`), only its API
+#    asks for the API key.
+# The volume `sonarr-config` has the images of the series (`MediaCover`, they are downloaded again when lost) and the data protection keys.
+#  - the media of the NAS (claim `sonarr-media` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
+#    (`/data/downloads`): the imports are hardlinks. The library of the series is `/data/library/tv` (also the one of jellyfin);
+#  - the `connect` container sets the root folder `/data/library/tv` and the download client (qBittorrent, the category `sonarr`), once Sonarr
+#    answers (see `files/connect.sh`).
+# Not configured here: the quality profiles (the UI).
+
+resources:
+
+  ciliumNetworkPolicies:
+    sonarr:
+      endpointSelector: ref:sonarr
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8989]
+        prowlarr: # registers Sonarr and syncs its indexers
+          fromEndpoints:
+            prowlarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
+          toPorts: [8989]
+        seerr: # connects Sonarr (requests, scan of the library)
+          fromEndpoints:
+            seerr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": seerr, "k8s:app.kubernetes.io/instance": seerr, "k8s:app.kubernetes.io/component": seerr}
+          toPorts: [8989]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: sonarr-postgresql}
+          toPorts: [5432]
+        prowlarr: # the indexers are the ones of Prowlarr
+          toEndpoints:
+            prowlarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
+          toPorts: [9696]
+        qbittorrent: # the download client
+          toEndpoints:
+            qbittorrent:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": qbittorrent, "k8s:app.kubernetes.io/instance": qbittorrent, "k8s:app.kubernetes.io/component": qbittorrent}
+          toPorts: [8080]
+        internet: # the metadata of the series (skyhook.sonarr.tv, TheTVDB), the images, the downloads of the releases
+          toEntities: [world]
+          toPorts: [80, 443]
+
+  fluxHelmReleases:
+    sonarr-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          sonarr:
+            matchLabels: {app.kubernetes.io/instance: sonarr, app.kubernetes.io/component: sonarr}
+        resources:
+          cnpgClusters:
+            main:
+              bootstrap:
+                initdb:
+                  postInitSQL:
+                    - CREATE DATABASE "log" OWNER "app"; # the database of the logs (`app` is the main one)
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    sonarr-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          stringSecrets:
+            sonarr-api:
+              fields:
+                api-key:
+                  encoding: hex
+                  length: "32"
+
+          # lets Prowlarr and Seerr (their SecretStores) read the API key, and only this secret
+          roles:
+            prowlarr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ sonarr-api ]
+                  verbs: [ get ]
+
+            seerr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ sonarr-api ]
+                  verbs: [ get ]
+
+          roleBindings:
+            prowlarr-secrets-reader:
+              roleRef: ref:prowlarr-secrets-reader
+              subjects:
+                sonarr-reader:
+                  kind: ServiceAccount
+                  name: sonarr-reader
+                  namespace: prowlarr
+            seerr-secrets-reader:
+              roleRef: ref:seerr-secrets-reader
+              subjects:
+                sonarr-reader:
+                  kind: ServiceAccount
+                  name: sonarr-reader
+                  namespace: seerr
+
+    sonarr:
+      dependsOn:
+        - ref:sonarr-pre
+        - ref:sonarr-postgresql
+        - name: app-csi-nfs # the StorageClass of the media
+          namespace: csi-nfs
+      values:
+        resources:
+          persistentVolumeClaims:
+            sonarr-config:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 5Gi
+
+            # the media of the NAS, shared with qbittorrent, radarr and jellyfin: the size is not used
+            sonarr-media:
+              storageClassName: nfs-media
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
+          deployments:
+            sonarr:
+              replicas: 1 # Sonarr is not HA ready
+              strategy:
+                type: Recreate
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
+                spec:
+                  securityContext:
+                    fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
+                    fsGroupChangePolicy: OnRootMismatch
+                  containers:
+                    sonarr:
+                      name: sonarr
+                      image: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8 # renovate: datasource=docker packageName=linuxserver/sonarr versioning=loose
+                      command: [ /app/sonarr/bin/Sonarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
+                      ports:
+                        http:
+                          containerPort: 8989
+                      env:
+                        TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
+                        SONARR__SERVER__PORT: "8989"
+                        SONARR__APP__INSTANCENAME: Sonarr
+                        SONARR__UPDATE__MECHANISM: Docker # the updates are the new images
+                        SONARR__LOG__ANALYTICSENABLED: "false"
+                        SONARR__AUTH__METHOD: External # the login is the forward auth of Authelia
+                        SONARR__AUTH__REQUIRED: Enabled # the API asks for the key
+                        SONARR__AUTH__APIKEY:
+                          secretKeyRef:
+                            name: ref:sonarr-api
+                            key: api-key
+                        SONARR__POSTGRES__HOST: sonarr-postgresql-rw
+                        SONARR__POSTGRES__PORT: "5432"
+                        SONARR__POSTGRES__USER: app
+                        SONARR__POSTGRES__PASSWORD:
+                          secretKeyRef:
+                            name: sonarr-postgresql-app
+                            key: password
+                        SONARR__POSTGRES__MAINDB: app
+                        SONARR__POSTGRES__LOGDB: log
+                      probe:
+                        httpGet:
+                          path: /ping
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        media:
+                          name: media
+                          mountPath: /data
+                    # sets the root folder and the download client, once Sonarr answers (the image has bash, curl and jq)
+                    connect:
+                      name: connect
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      command: [ bash, /scripts/connect.sh ]
+                      env:
+                        PORT: "8989"
+                        API_KEY:
+                          secretKeyRef:
+                            name: ref:sonarr-api
+                            key: api-key
+                        ROOT_FOLDER: /data/library/tv
+                        QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
+                        CATEGORY: sonarr
+                        CATEGORY_FIELD: tvCategory
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:sonarr-config
+                    media:
+                      name: media
+                      persistentVolumeClaim:
+                        claimName: ref:sonarr-media
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:sonarr-scripts
+
+          services:
+            sonarr:
+              ports:
+                http:
+                  port: 8989
+
+expose:
+  sonarr:
+    port: 8989
+    auth: authelia

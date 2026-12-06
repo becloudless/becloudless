@@ -180,6 +180,34 @@ spec:
                       logo: assets/logos/immich.svg
                       url: https://immich.test.com
                       class: access-immich
+                - name: "Download"
+                  icon: "fas fa-download"
+                  items:
+                    - name: Sonarr
+                      subtitle: Series
+                      logo: assets/logos/sonarr.svg
+                      url: https://sonarr.test.com
+                      class: access-sonarr
+                    - name: Radarr
+                      subtitle: Movies
+                      logo: assets/logos/radarr.svg
+                      url: https://radarr.test.com
+                      class: access-radarr
+                    - name: Lidarr
+                      subtitle: Music
+                      logo: assets/logos/lidarr.svg
+                      url: https://lidarr.test.com
+                      class: access-lidarr
+                    - name: Prowlarr
+                      subtitle: Indexers
+                      logo: assets/logos/prowlarr.svg
+                      url: https://prowlarr.test.com
+                      class: access-prowlarr
+                    - name: qBittorrent
+                      subtitle: Torrents
+                      logo: assets/logos/qbittorrent.svg
+                      url: https://qbittorrent.test.com
+                      class: access-qbittorrent
                 - name: "Personal"
                   icon: "fas fa-user"
                   items:
@@ -191,6 +219,10 @@ spec:
                 - name: "System"
                   icon: "fas fa-cogs"
                   items:
+                    - name: WhoAmI
+                      subtitle: Info about current connection
+                      icon: "fas fa-id-card"
+                      url: https://whoami.test.com
                     - name: Authelia
                       subtitle: Login portal
                       logo: assets/logos/authelia.svg
@@ -200,10 +232,6 @@ spec:
                       logo: assets/logos/lldap.svg
                       url: https://lldap.test.com
                       class: access-lldap
-                    - name: WhoAmI
-                      subtitle: Info about current connection
-                      icon: "fas fa-id-card"
-                      url: https://whoami.test.com
                 - name: "Observability"
                   icon: "fas fa-chart-line"
                   items:
@@ -364,6 +392,10 @@ spec:
                 default ".access-jellyfin { cursor: not-allowed; } .access-jellyfin .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-jellyfin:hover .card { transform: none !important; } body #main-section .access-jellyfin:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_jellyfin)(,|$)" "";
               }
+              map $http_remote_groups $css_lidarr {
+                default ".access-lidarr { cursor: not-allowed; } .access-lidarr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-lidarr:hover .card { transform: none !important; } body #main-section .access-lidarr:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_lidarr)(,|$)" "";
+              }
               map $http_remote_groups $css_lldap {
                 default ".access-lldap { cursor: not-allowed; } .access-lldap .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-lldap:hover .card { transform: none !important; } body #main-section .access-lldap:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_lldap)(,|$)" "";
@@ -384,6 +416,18 @@ spec:
                 default ".access-prometheus { cursor: not-allowed; } .access-prometheus .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-prometheus:hover .card { transform: none !important; } body #main-section .access-prometheus:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_prometheus)(,|$)" "";
               }
+              map $http_remote_groups $css_prowlarr {
+                default ".access-prowlarr { cursor: not-allowed; } .access-prowlarr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-prowlarr:hover .card { transform: none !important; } body #main-section .access-prowlarr:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_prowlarr)(,|$)" "";
+              }
+              map $http_remote_groups $css_qbittorrent {
+                default ".access-qbittorrent { cursor: not-allowed; } .access-qbittorrent .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-qbittorrent:hover .card { transform: none !important; } body #main-section .access-qbittorrent:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_qbittorrent)(,|$)" "";
+              }
+              map $http_remote_groups $css_radarr {
+                default ".access-radarr { cursor: not-allowed; } .access-radarr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-radarr:hover .card { transform: none !important; } body #main-section .access-radarr:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_radarr)(,|$)" "";
+              }
               map $http_remote_groups $css_seafile {
                 default ".access-seafile { cursor: not-allowed; } .access-seafile .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-seafile:hover .card { transform: none !important; } body #main-section .access-seafile:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_seafile)(,|$)" "";
@@ -391,6 +435,10 @@ spec:
               map $http_remote_groups $css_seerr {
                 default ".access-seerr { cursor: not-allowed; } .access-seerr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-seerr:hover .card { transform: none !important; } body #main-section .access-seerr:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_seerr)(,|$)" "";
+              }
+              map $http_remote_groups $css_sonarr {
+                default ".access-sonarr { cursor: not-allowed; } .access-sonarr .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-sonarr:hover .card { transform: none !important; } body #main-section .access-sonarr:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_sonarr)(,|$)" "";
               }
               map $http_remote_groups $css_syncthing {
                 default ".access-syncthing { cursor: not-allowed; } .access-syncthing .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-syncthing:hover .card { transform: none !important; } body #main-section .access-syncthing:hover .card-content { color: var(--link) !important; }";
@@ -414,7 +462,7 @@ spec:
                 location = /assets/access.css {
                   default_type text/css;
                   add_header Cache-Control "no-store" always;
-                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lldap$css_longhorn$css_mailu$css_paperless$css_prometheus$css_seafile$css_seerr$css_syncthing$css_vaultwarden$css_vikunja";
+                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lidarr$css_lldap$css_longhorn$css_mailu$css_paperless$css_prometheus$css_prowlarr$css_qbittorrent$css_radarr$css_seafile$css_seerr$css_sonarr$css_syncthing$css_vaultwarden$css_vikunja";
                 }
                 location / {
                   proxy_pass http://127.0.0.1:8081;
@@ -431,7 +479,7 @@ spec:
                   env:
                     INIT_ASSETS: "0"
                     PORT: "8081"
-                  image: ghcr.io/becloudless/homer:latest
+                  image: ghcr.io/becloudless/homer:1.261205.1901
                   name: homer
                   ports:
                     http:

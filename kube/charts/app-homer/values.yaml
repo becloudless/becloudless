@@ -231,6 +231,46 @@ resources:
                             class: access-immich
                           {{- end }}
                       {{- end }}
+                      {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) (has "qbittorrent" $a) }}
+                      - name: "Download"
+                        icon: "fas fa-download"
+                        items:
+                          {{- if has "sonarr" $a }}
+                          - name: Sonarr
+                            subtitle: Series
+                            logo: assets/logos/sonarr.svg
+                            url: https://sonarr.{{ .Values.app.domain }}
+                            class: access-sonarr
+                          {{- end }}
+                          {{- if has "radarr" $a }}
+                          - name: Radarr
+                            subtitle: Movies
+                            logo: assets/logos/radarr.svg
+                            url: https://radarr.{{ .Values.app.domain }}
+                            class: access-radarr
+                          {{- end }}
+                          {{- if has "lidarr" $a }}
+                          - name: Lidarr
+                            subtitle: Music
+                            logo: assets/logos/lidarr.svg
+                            url: https://lidarr.{{ .Values.app.domain }}
+                            class: access-lidarr
+                          {{- end }}
+                          {{- if has "prowlarr" $a }}
+                          - name: Prowlarr
+                            subtitle: Indexers
+                            logo: assets/logos/prowlarr.svg
+                            url: https://prowlarr.{{ .Values.app.domain }}
+                            class: access-prowlarr
+                          {{- end }}
+                          {{- if has "qbittorrent" $a }}
+                          - name: qBittorrent
+                            subtitle: Torrents
+                            logo: assets/logos/qbittorrent.svg
+                            url: https://qbittorrent.{{ .Values.app.domain }}
+                            class: access-qbittorrent
+                          {{- end }}
+                      {{- end }}
                       {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) }}
                       - name: "Personal"
                         icon: "fas fa-user"
@@ -299,6 +339,12 @@ resources:
                       - name: "System"
                         icon: "fas fa-cogs"
                         items:
+                          {{- if has "whoami" $a }}
+                          - name: WhoAmI
+                            subtitle: Info about current connection
+                            icon: "fas fa-id-card"
+                            url: https://whoami.{{ .Values.app.domain }}
+                          {{- end }}
                           {{- if has "authelia" $a }}
                           - name: Authelia
                             subtitle: Login portal
@@ -324,12 +370,6 @@ resources:
                             logo: assets/logos/longhorn.svg
                             url: https://longhorn.{{ .Values.app.domain }}
                             class: access-longhorn
-                          {{- end }}
-                          {{- if has "whoami" $a }}
-                          - name: WhoAmI
-                            subtitle: Info about current connection
-                            icon: "fas fa-id-card"
-                            url: https://whoami.{{ .Values.app.domain }}
                           {{- end }}
                       {{- end }}
                       {{- if has "prometheus" $a }}
@@ -376,13 +416,18 @@ resources:
                         "grafana" "app_grafana"
                         "immich" "app_immich|app_immich_one_factor"
                         "jellyfin" "app_jellyfin"
+                        "lidarr" "app_lidarr"
                         "lldap" "app_lldap"
                         "longhorn" "app_longhorn"
                         "mailu" "app_mailu"
                         "paperless" "app_paperless"
                         "prometheus" "app_prometheus"
+                        "prowlarr" "app_prowlarr"
+                        "qbittorrent" "app_qbittorrent"
+                        "radarr" "app_radarr"
                         "seafile" "app_seafile"
                         "seerr" "app_seerr"
+                        "sonarr" "app_sonarr"
                         "syncthing" "app_syncthing"
                         "vaultwarden" "app_vaultwarden"
                         "vikunja" "app_vikunja" }}
@@ -422,7 +467,7 @@ resources:
                   containers:
                     homer:
                       name: homer
-                      image: ghcr.io/becloudless/homer:latest # b4bz/homer with the logos of the apps (docker/misc/homer); no tag exists until CI builds it
+                      image: ghcr.io/becloudless/homer:1.261205.1901 # b4bz/homer with the logos of the apps (docker/misc/homer); no tag exists until CI builds it
                       env:
                         INIT_ASSETS: "0" # the entrypoint would copy the default assets in /www/assets, read only
                         PORT: "8081" # the port of the pod is the one of the nginx in front of it

@@ -24,7 +24,7 @@ Yes, open source is so powerful that you can be your own Google.
 
 Every app is a Helm chart in [kube/charts](kube/charts) (`app-<name>`), deployed by Flux, behind the same Gateway, with single sign-on (Authelia + lldap)
 and default-deny network policies. Each one replaces a service that is not free, not open source, cloud based or a closed environment.
-The groups of apps (`minimal`, `cluster`, `extra`, ...) and the status of each one are in the [apps documentation](website/content/docs/kubernetes/apps.md).
+The groups of apps (`minimal`, `cluster`, `all`, ...) and the status of each one are in the [apps documentation](website/content/docs/kubernetes/apps.md).
 
 ## For the users
 
@@ -33,6 +33,9 @@ The groups of apps (`minimal`, `cluster`, `extra`, ...) and the status of each o
 | [Immich](https://immich.app) | Photos and videos backup, albums, face and object search | Google Photos, iCloud Photos, Amazon Photos |
 | [Jellyfin](https://jellyfin.org) | Media server for movies, series and music | Netflix, Spotify, Plex (closed, with an account), Disney+ |
 | [Seerr](https://github.com/seerr-team/seerr) | Requests of movies and series by the users, wired to Jellyfin | The discover and request features of Plex and of the streaming catalogs |
+| [Sonarr](https://sonarr.tv), [Radarr](https://radarr.video), [Lidarr](https://lidarr.audio) | Follow the series, movies and artists you want, find their new releases and hand them to a download client | Manual searches on trackers, the watchlists and the automations of the streaming services |
+| [Prowlarr](https://prowlarr.com) | The indexers (trackers, usenet) of Sonarr, Radarr and Lidarr, kept in one place and synced to them | Adding and fixing the same indexers by hand in each app |
+| [qBittorrent](https://www.qbittorrent.org) | The BitTorrent download client, with a web UI behind your login | A torrent client installed on each computer, seedboxes |
 | [Seafile](https://www.seafile.com) | File hosting, sync and sharing | Dropbox, Google Drive, OneDrive, iCloud Drive |
 | [Syncthing](https://syncthing.net) | Continuous file synchronization between the devices of a user (one instance each, with a private relay) | Dropbox, Google Drive and Resilio Sync (closed) for the sync of the devices |
 | [Paperless-ngx](https://docs.paperless-ngx.com) | Scanned documents with OCR, full text search, tags | Evernote, Google Drive search, Adobe Acrobat OCR, paid document scanners |

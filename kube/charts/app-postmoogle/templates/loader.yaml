@@ -1,1 +1,4 @@
+{{- /* the scripts of the containers are files of the chart (`files/`), put in the ConfigMap `postmoogle-login` of the release `postmoogle` */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "postmoogle" "configMap" "postmoogle-login" "files" (list "login.sh")) }}
+
 {{- include "app.loader.all" $ }}

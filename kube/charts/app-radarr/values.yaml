@@ -1,0 +1,264 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Radarr (https://radarr.video): follows the movies, searches the releases of the new ones on the indexers and sends them to a download client.
+#
+# There is no official image: the one of LinuxServer.io (`linuxserver/radarr`) is the only one that runs with a non root user and a read only root
+# filesystem, but its `/init` (s6-overlay) fails on an emptyDir `/run` (owned by root): the container runs the binary directly, as the image does itself for a non root user.
+# The configuration is given by the environment (`RADARR__<SECTION>__<KEY>`, https://wiki.servarr.com/radarr/environment-variables), the
+# `config.xml` of the volume only keeps what the environment does not give:
+#  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Radarr needs the two, it does not create them: the
+#    second is created at the bootstrap of the cluster);
+#  - the API key is generated in `radarr-api` (secret-generator), Prowlarr reads it (its SecretStore) to register Radarr and sync its indexers;
+#  - the authentication is the one of Authelia (forward auth, group `app_radarr`): Radarr has no login (`AUTH__METHOD: External`), only its API
+#    asks for the API key.
+# The volume `radarr-config` has the images of the movies (`MediaCover`, they are downloaded again when lost) and the data protection keys.
+#  - the media of the NAS (claim `radarr-media` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
+#    (`/data/downloads`): the imports are hardlinks. The library of the movies is `/data/library/movies` (also the one of jellyfin);
+#  - the `connect` container sets the root folder `/data/library/movies` and the download client (qBittorrent, the category `radarr`), once Radarr
+#    answers (see `files/connect.sh`).
+# Not configured here: the quality profiles (the UI).
+
+resources:
+
+  ciliumNetworkPolicies:
+    radarr:
+      endpointSelector: ref:radarr
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [7878]
+        prowlarr: # registers Radarr and syncs its indexers
+          fromEndpoints:
+            prowlarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
+          toPorts: [7878]
+        seerr: # connects Radarr (requests, scan of the library)
+          fromEndpoints:
+            seerr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": seerr, "k8s:app.kubernetes.io/instance": seerr, "k8s:app.kubernetes.io/component": seerr}
+          toPorts: [7878]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: radarr-postgresql}
+          toPorts: [5432]
+        prowlarr: # the indexers are the ones of Prowlarr
+          toEndpoints:
+            prowlarr:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": prowlarr, "k8s:app.kubernetes.io/instance": prowlarr, "k8s:app.kubernetes.io/component": prowlarr}
+          toPorts: [9696]
+        qbittorrent: # the download client
+          toEndpoints:
+            qbittorrent:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": qbittorrent, "k8s:app.kubernetes.io/instance": qbittorrent, "k8s:app.kubernetes.io/component": qbittorrent}
+          toPorts: [8080]
+        internet: # the metadata of the movies (api.radarr.video, TMDB), the images, the downloads of the releases
+          toEntities: [world]
+          toPorts: [80, 443]
+
+  fluxHelmReleases:
+    radarr-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          radarr:
+            matchLabels: {app.kubernetes.io/instance: radarr, app.kubernetes.io/component: radarr}
+        resources:
+          cnpgClusters:
+            main:
+              bootstrap:
+                initdb:
+                  postInitSQL:
+                    - CREATE DATABASE "log" OWNER "app"; # the database of the logs (`app` is the main one)
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    radarr-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          stringSecrets:
+            radarr-api:
+              fields:
+                api-key:
+                  encoding: hex
+                  length: "32"
+
+          # lets Prowlarr and Seerr (their SecretStores) read the API key, and only this secret
+          roles:
+            prowlarr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ radarr-api ]
+                  verbs: [ get ]
+
+            seerr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ radarr-api ]
+                  verbs: [ get ]
+
+          roleBindings:
+            prowlarr-secrets-reader:
+              roleRef: ref:prowlarr-secrets-reader
+              subjects:
+                radarr-reader:
+                  kind: ServiceAccount
+                  name: radarr-reader
+                  namespace: prowlarr
+            seerr-secrets-reader:
+              roleRef: ref:seerr-secrets-reader
+              subjects:
+                radarr-reader:
+                  kind: ServiceAccount
+                  name: radarr-reader
+                  namespace: seerr
+
+    radarr:
+      dependsOn:
+        - ref:radarr-pre
+        - ref:radarr-postgresql
+        - name: app-csi-nfs # the StorageClass of the media
+          namespace: csi-nfs
+      values:
+        resources:
+          persistentVolumeClaims:
+            radarr-config:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 5Gi
+
+            # the media of the NAS, shared with qbittorrent, sonarr and jellyfin: the size is not used
+            radarr-media:
+              storageClassName: nfs-media
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
+          deployments:
+            radarr:
+              replicas: 1 # Radarr is not HA ready
+              strategy:
+                type: Recreate
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
+                spec:
+                  securityContext:
+                    fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
+                    fsGroupChangePolicy: OnRootMismatch
+                  containers:
+                    radarr:
+                      name: radarr
+                      image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329 # renovate: datasource=docker packageName=linuxserver/radarr versioning=loose
+                      command: [ /app/radarr/bin/Radarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
+                      ports:
+                        http:
+                          containerPort: 7878
+                      env:
+                        TZ: Europe/Paris
+                        TMPDIR: /tmp # the image sets /run, which is not writable (read only root filesystem)
+                        HOME: /config
+                        RADARR__SERVER__PORT: "7878"
+                        RADARR__APP__INSTANCENAME: Radarr
+                        RADARR__UPDATE__MECHANISM: Docker # the updates are the new images
+                        RADARR__LOG__ANALYTICSENABLED: "false"
+                        RADARR__AUTH__METHOD: External # the login is the forward auth of Authelia
+                        RADARR__AUTH__REQUIRED: Enabled # the API asks for the key
+                        RADARR__AUTH__APIKEY:
+                          secretKeyRef:
+                            name: ref:radarr-api
+                            key: api-key
+                        RADARR__POSTGRES__HOST: radarr-postgresql-rw
+                        RADARR__POSTGRES__PORT: "5432"
+                        RADARR__POSTGRES__USER: app
+                        RADARR__POSTGRES__PASSWORD:
+                          secretKeyRef:
+                            name: radarr-postgresql-app
+                            key: password
+                        RADARR__POSTGRES__MAINDB: app
+                        RADARR__POSTGRES__LOGDB: log
+                      probe:
+                        httpGet:
+                          path: /ping
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        media:
+                          name: media
+                          mountPath: /data
+                    # sets the root folder and the download client, once Radarr answers (the image has bash, curl and jq)
+                    connect:
+                      name: connect
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      command: [ bash, /scripts/connect.sh ]
+                      env:
+                        PORT: "7878"
+                        API_KEY:
+                          secretKeyRef:
+                            name: ref:radarr-api
+                            key: api-key
+                        ROOT_FOLDER: /data/library/movies
+                        QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
+                        CATEGORY: radarr
+                        CATEGORY_FIELD: movieCategory
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:radarr-config
+                    media:
+                      name: media
+                      persistentVolumeClaim:
+                        claimName: ref:radarr-media
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:radarr-scripts
+
+          services:
+            radarr:
+              ports:
+                http:
+                  port: 7878
+
+expose:
+  radarr:
+    port: 7878
+    auth: authelia

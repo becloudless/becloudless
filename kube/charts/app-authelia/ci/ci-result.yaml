@@ -165,6 +165,31 @@ spec:
           subject:
           - - group:app_seerr
         - domain:
+          - sonarr.test.com
+          policy: two_factor
+          subject:
+          - - group:app_sonarr
+        - domain:
+          - radarr.test.com
+          policy: two_factor
+          subject:
+          - - group:app_radarr
+        - domain:
+          - lidarr.test.com
+          policy: two_factor
+          subject:
+          - - group:app_lidarr
+        - domain:
+          - prowlarr.test.com
+          policy: two_factor
+          subject:
+          - - group:app_prowlarr
+        - domain:
+          - qbittorrent.test.com
+          policy: two_factor
+          subject:
+          - - group:app_qbittorrent
+        - domain:
           - jellyfin.test.com
           policy: two_factor
           subject:
@@ -1097,6 +1122,10 @@ spec:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: homer
+            lidarr:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: lidarr
             lldap:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
@@ -1113,14 +1142,30 @@ spec:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: prometheus
+            prowlarr:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: prowlarr
             pushprox:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: pushprox
+            qbittorrent:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: qbittorrent
+            radarr:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: radarr
             seerr:
               group: gateway.networking.k8s.io
               kind: HTTPRoute
               namespace: seerr
+            sonarr:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: sonarr
             syncthing:
               group: gateway.networking.k8s.io
               kind: HTTPRoute

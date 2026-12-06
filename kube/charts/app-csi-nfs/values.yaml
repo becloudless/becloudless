@@ -1,0 +1,197 @@
+# yaml-language-server: $schema=schema/values.schema.json
+
+# Mounts a folder of an NFS server as volumes (https://github.com/kubernetes-csi/csi-driver-nfs), over TLS with the certificate of the client
+# required (RFC 9289, `xprtsec=mtls`): the server authenticates the nodes by their certificate, not by their address, and the traffic is encrypted.
+# The kubelet asks the driver to mount the volume, the mount is done by the pod of the driver running on the node (the NFS client is the kernel of
+# the node), so the nodes need nothing: the NFS client tools are in the image of the driver (docker/misc/csi-driver-nfs, `mount.nfs` of the
+# official image is too old for `xprtsec`), and the handshake of the TLS connections that the kernel asks for is done by the DaemonSet `tlshd`
+# (same image), in the network of the host like the pods of the driver. The nodes of the containerized kubelets (the ones carrying the
+# `bcl.tf/no-persistent-storage` taint) do not run them: the pods that use a volume of the class are on the other nodes.
+# The kernel of the nodes needs the NFS client with TLS (`NET_HANDSHAKE`, Linux 6.5 or later).
+#
+# A volume is a claim of the StorageClass `nfs-media`: EVERY claim of the class is the same folder of the server (`subDir`), the one `media`
+# of the export (the folders `downloads` and `library` of the role `nas`): the apps that share the files (qbittorrent downloads, radarr and
+# sonarr import by hardlinks, which only work in the same mount) mount it each at `/data`. The folder is never deleted with a claim
+# (`onDelete: retain`).
+#
+# The administrator gives the secret `nfs-tls` of the namespace `csi-nfs`, the certificate of the nodes (all of them use the same one):
+#   ca.crt: the CA that signed the certificate of the server (the one of the secret `nfs_ca_crt` of the NAS)
+#   tls.crt, tls.key: the certificate and the key of the client, signed by the same CA
+# The certificate of the server must be valid for `nfs.server` (a name or an IP address in its subject alternative names).
+# Every holder of the key can mount the export, read and write everything of it (every request is mapped to one user by the server).
+
+# The NFS server: its address (the one of the certificate) and the exported folder
+nfs:
+  server: nas.example.com
+  share: /data
+  # the folder of the export shared by the claims of the class
+  subDir: media
+
+# The image of the driver with the tools of NFS over TLS (docker/misc/csi-driver-nfs), and its handshake daemon `tlshd`
+image:
+  repository: ghcr.io/becloudless/csi-driver-nfs
+  tag: 0.0.0 # renovate: versioning=loose
+
+resources:
+
+  fluxHelmRepositories:
+    csi-driver-nfs:
+      url: https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts
+
+  fluxHelmReleases:
+    # created before the pods of the driver: the handshake daemon, the class and the policy of the host access
+    csi-nfs-pre:
+      dependsOn:
+        - name: app-kyverno
+          namespace: kyverno
+      values:
+        resources:
+          configMaps:
+            tlshd:
+              data:
+                # the client authenticates with its certificate (mtls), and checks the one of the server
+                tlshd.conf: |
+                  [authenticate.client]
+                  x509.truststore=/etc/tlshd/ca.crt
+                  x509.certificate=/etc/tlshd/tls.crt
+                  x509.private_key=/etc/tlshd/tls.key
+
+          # the handshake of the TLS connections of the kernel (the mounts of the node), in the network of the host: the kernel asks it
+          # for the sockets of the network namespace of the mount, the one of the pods of the driver (host network). It is root with the
+          # capability to reach the handshake netlink family (`CAP_NET_ADMIN`), nothing else.
+          daemonSets:
+            tlshd:
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodRestrictHostAccess: "true" # host network
+                spec:
+                  hostNetwork: true
+                  securityContext:
+                    runAsNonRoot: false
+                    runAsUser: 0
+                    runAsGroup: 0
+                  tolerations:
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: Exists
+                      effect: NoSchedule
+                  containers:
+                    tlshd:
+                      name: tlshd
+                      image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+                      command: [ tlshd, --stderr, --config, /etc/tlshd/tlshd.conf ] # in the foreground
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                          add:
+                            - NET_ADMIN
+                      resources:
+                        requests:
+                          cpu: 10m
+                          memory: 16Mi
+                        limits:
+                          memory: 64Mi
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /etc/tlshd/tlshd.conf
+                          subPath: tlshd.conf
+                          readOnly: true
+                        certificates:
+                          name: certificates
+                          mountPath: /etc/tlshd/ca.crt
+                          subPath: ca.crt
+                          readOnly: true
+                        certificate:
+                          name: certificates
+                          mountPath: /etc/tlshd/tls.crt
+                          subPath: tls.crt
+                          readOnly: true
+                        key:
+                          name: certificates
+                          mountPath: /etc/tlshd/tls.key
+                          subPath: tls.key
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:tlshd
+                    certificates:
+                      name: certificates
+                      secret:
+                        secretName: nfs-tls
+                        defaultMode: 256 # 0400
+
+          storageClasses:
+            nfs-media:
+              annotations:
+                storageclass.kubernetes.io/is-default-class: "false"
+              provisioner: nfs.csi.k8s.io
+              volumeBindingMode: Immediate
+              reclaimPolicy: Delete # the PV only: `onDelete: retain` keeps the folder
+              parameters:
+                server: "{{ .Values.nfs.server }}"
+                share: "{{ .Values.nfs.share }}"
+                subDir: "{{ .Values.nfs.subDir }}"
+                onDelete: retain
+              mountOptions:
+                - nfsvers=4.2
+                - xprtsec=mtls
+                - hard
+                - noatime
+
+          kyvernoClusterPolicies:
+            csi-nfs-restrict-host-access:
+              annotations:
+                policies.kyverno.io/title: Annotate the pods of the driver using the host
+                policies.kyverno.io/subject: Pod
+                policies.kyverno.io/category: Other
+                policies.kyverno.io/description: >-
+                  The pods of the driver use the host network, host paths, and a privileged container (the NFS mounts shared with the
+                  kubelet), and the chart has no value to annotate them.
+              failurePolicy: Ignore
+              rules:
+                - name: pod-annotate-restrict-host-access
+                  match:
+                    any:
+                      - resources:
+                          kinds:
+                            - Pod
+                          operations:
+                            - CREATE
+                          namespaces:
+                            - csi-nfs
+                  mutate:
+                    patchStrategicMerge:
+                      metadata:
+                        annotations:
+                          +(policy.bcl.tf/skipPodRestrictHostAccess): "true"
+
+    csi-nfs:
+      dependsOn:
+        - ref:csi-nfs-pre
+      chart:
+        spec:
+          chart: csi-driver-nfs
+          version: 4.13.6
+          sourceRef:
+            kind: HelmRepository
+            name: csi-driver-nfs
+      values:
+        # https://github.com/kubernetes-csi/csi-driver-nfs/blob/v4.13.6/charts/v4.13.6/csi-driver-nfs/values.yaml
+        image:
+          nfs:
+            repository: "{{ .Values.image.repository }}"
+            tag: "{{ .Values.image.tag }}"
+        feature:
+          enableFSGroupPolicy: false # the server maps every request to one user: the kubelet can not change the owner of the volume
+        controller:
+          enableSnapshotter: false
+          defaultOnDeletePolicy: retain # never delete the media with a claim
+        node:
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule

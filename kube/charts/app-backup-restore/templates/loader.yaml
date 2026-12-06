@@ -1,1 +1,4 @@
+{{- /* the scripts of the containers are files of the chart (`files/`), put in the ConfigMap `sftp-gateway-files` of the release `sftp-gateway` */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "sftp-gateway" "configMap" "sftp-gateway-files" "files" (list "gateway.sh")) }}
+
 {{- include "app.loader.all" $ }}

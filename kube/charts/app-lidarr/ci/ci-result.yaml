@@ -1,0 +1,598 @@
+---
+# Source: app-lidarr/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: lidarr
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+      - port: "80"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: lidarr-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: prowlarr
+        k8s:app.kubernetes.io/instance: prowlarr
+        k8s:io.kubernetes.pod.namespace: prowlarr
+    toPorts:
+    - ports:
+      - port: "9696"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: lidarr
+      app.kubernetes.io/instance: lidarr
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8686"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: prowlarr
+        k8s:app.kubernetes.io/instance: prowlarr
+        k8s:io.kubernetes.pod.namespace: prowlarr
+    toPorts:
+    - ports:
+      - port: "8686"
+        protocol: TCP
+---
+# Source: app-lidarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: lidarr
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: lidarr-pre
+  - name: lidarr-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      lidarr:
+        deployments:
+          lidarr:
+            labels:
+              app.kubernetes.io/component: lidarr
+              app.kubernetes.io/instance: lidarr
+            name: lidarr
+            namespace: default
+        persistentVolumeClaims:
+          lidarr-config:
+            name: lidarr-config
+            namespace: default
+        services:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-integration:
+        certManagerCertificates:
+          lidarr-gateway:
+            name: lidarr-gateway
+            namespace: default
+            secretName: tls-lidarr-gateway
+        httpRoutes:
+          lidarr:
+            name: lidarr
+            namespace: default
+        listenerSets:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-postgresql:
+        cnpgClusters:
+          main:
+            name: lidarr-postgresql
+            namespace: default
+      lidarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          lidarr-api:
+            name: lidarr-api
+            namespace: default
+    resources:
+      deployments:
+        lidarr:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            spec:
+              containers:
+                lidarr:
+                  command:
+                  - /app/lidarr/bin/Lidarr
+                  - -nobrowser
+                  - -data=/config
+                  env:
+                    HOME: /config
+                    LIDARR__APP__INSTANCENAME: Lidarr
+                    LIDARR__AUTH__APIKEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:lidarr-api
+                    LIDARR__AUTH__METHOD: External
+                    LIDARR__AUTH__REQUIRED: Enabled
+                    LIDARR__LOG__ANALYTICSENABLED: "false"
+                    LIDARR__POSTGRES__HOST: lidarr-postgresql-rw
+                    LIDARR__POSTGRES__LOGDB: log
+                    LIDARR__POSTGRES__MAINDB: app
+                    LIDARR__POSTGRES__PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: lidarr-postgresql-app
+                    LIDARR__POSTGRES__PORT: "5432"
+                    LIDARR__POSTGRES__USER: app
+                    LIDARR__SERVER__PORT: "8686"
+                    LIDARR__UPDATE__MECHANISM: Docker
+                    TMPDIR: /tmp
+                    TZ: Europe/Paris
+                  image: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls51
+                  name: lidarr
+                  ports:
+                    http:
+                      containerPort: 8686
+                  probe:
+                    httpGet:
+                      path: /ping
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+              securityContext:
+                fsGroup: 1000
+                fsGroupChangePolicy: OnRootMismatch
+              volumes:
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:lidarr-config
+      persistentVolumeClaims:
+        lidarr-config:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-files
+      services:
+        lidarr:
+          ports:
+            http:
+              port: 8686
+---
+# Source: app-lidarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: lidarr-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: lidarr
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      lidarr:
+        deployments:
+          lidarr:
+            labels:
+              app.kubernetes.io/component: lidarr
+              app.kubernetes.io/instance: lidarr
+            name: lidarr
+            namespace: default
+        persistentVolumeClaims:
+          lidarr-config:
+            name: lidarr-config
+            namespace: default
+        services:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-integration:
+        certManagerCertificates:
+          lidarr-gateway:
+            name: lidarr-gateway
+            namespace: default
+            secretName: tls-lidarr-gateway
+        httpRoutes:
+          lidarr:
+            name: lidarr
+            namespace: default
+        listenerSets:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-postgresql:
+        cnpgClusters:
+          main:
+            name: lidarr-postgresql
+            namespace: default
+      lidarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          lidarr-api:
+            name: lidarr-api
+            namespace: default
+    resources:
+      certManagerCertificates:
+        lidarr-gateway:
+          dnsNames:
+            lidarr: lidarr.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-lidarr-gateway
+      httpRoutes:
+        lidarr:
+          hostnames:
+            lidarr: lidarr.test.com
+          parentRefs:
+            lidarr:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: lidarr
+              sectionName: lidarr
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:lidarr
+                  port: 8686
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+      listenerSets:
+        lidarr:
+          listeners:
+            lidarr:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: lidarr.test.com
+              name: lidarr
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:lidarr-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-lidarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: lidarr-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      lidarr:
+        matchLabels:
+          app.kubernetes.io/component: lidarr
+          app.kubernetes.io/instance: lidarr
+    instances: 2
+    refs:
+      lidarr:
+        deployments:
+          lidarr:
+            labels:
+              app.kubernetes.io/component: lidarr
+              app.kubernetes.io/instance: lidarr
+            name: lidarr
+            namespace: default
+        persistentVolumeClaims:
+          lidarr-config:
+            name: lidarr-config
+            namespace: default
+        services:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-integration:
+        certManagerCertificates:
+          lidarr-gateway:
+            name: lidarr-gateway
+            namespace: default
+            secretName: tls-lidarr-gateway
+        httpRoutes:
+          lidarr:
+            name: lidarr
+            namespace: default
+        listenerSets:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-postgresql:
+        cnpgClusters:
+          main:
+            name: lidarr-postgresql
+            namespace: default
+      lidarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          lidarr-api:
+            name: lidarr-api
+            namespace: default
+    resources:
+      cnpgClusters:
+        main:
+          bootstrap:
+            initdb:
+              postInitSQL:
+              - CREATE DATABASE "log" OWNER "app";
+---
+# Source: app-lidarr/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: lidarr-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      lidarr:
+        deployments:
+          lidarr:
+            labels:
+              app.kubernetes.io/component: lidarr
+              app.kubernetes.io/instance: lidarr
+            name: lidarr
+            namespace: default
+        persistentVolumeClaims:
+          lidarr-config:
+            name: lidarr-config
+            namespace: default
+        services:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-integration:
+        certManagerCertificates:
+          lidarr-gateway:
+            name: lidarr-gateway
+            namespace: default
+            secretName: tls-lidarr-gateway
+        httpRoutes:
+          lidarr:
+            name: lidarr
+            namespace: default
+        listenerSets:
+          lidarr:
+            name: lidarr
+            namespace: default
+      lidarr-postgresql:
+        cnpgClusters:
+          main:
+            name: lidarr-postgresql
+            namespace: default
+      lidarr-pre:
+        roleBindings:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        roles:
+          prowlarr-secrets-reader:
+            name: prowlarr-secrets-reader
+            namespace: default
+        stringSecrets:
+          lidarr-api:
+            name: lidarr-api
+            namespace: default
+    resources:
+      roleBindings:
+        prowlarr-secrets-reader:
+          roleRef: ref:prowlarr-secrets-reader
+          subjects:
+            lidarr-reader:
+              kind: ServiceAccount
+              name: lidarr-reader
+              namespace: prowlarr
+      roles:
+        prowlarr-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - lidarr-api
+              resources:
+              - secrets
+              verbs:
+              - get
+      stringSecrets:
+        lidarr-api:
+          fields:
+            api-key:
+              encoding: hex
+              length: "32"

@@ -261,7 +261,12 @@ resources:
               path: /spec/template/spec/containers/0/args/-
               value: --concurrent=10
 
-        # a HR waiting for its health check holds a worker, so keep enough free for the downstream HR
+        # a HR waiting for its health check holds a worker, so keep enough free for the downstream HR. Every `app-*` HR
+        # waits for the CNPG Cluster of its app, which waits for `<app>-postgresql`, which waits for a worker: with `--concurrent` below
+        # the number of `app-*` HR upgrading at once (a new git revision upgrades them all), they hold every worker and wait for each other
+        # until their timeout (10m, `context canceled` when a new revision comes), and nothing converges. So it follows the number of
+        # apps of the cluster (`app.enabledApps`): twice that number (the `-postgresql` and `-pre` HR they wait for need a worker too),
+        # 20 at least. An idle worker costs nothing, see the memory limit below.
         helmControllerConcurrent:
           target:
             kind: Deployment
@@ -270,7 +275,27 @@ resources:
           patch: |
             - op: add
               path: /spec/template/spec/containers/0/args/-
-              value: --concurrent=20
+              value: --concurrent={{ max 20 (mul 2 (len (.Values.app.enabledApps | default list))) }}
+
+        # with that many workers, the renders of the charts of a new revision run at once
+        helmControllerResources:
+          target:
+            kind: Deployment
+            name: helm-controller
+            namespace: flux-system
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: anything
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: manager
+                      resources:
+                        limits:
+                          memory: 2Gi
 
         # a resource without serviceAccountName would be reconciled as the controller itself (cluster-admin): it runs as the
         # unprivileged `default` service account of its namespace instead, so an app cannot escape its service account by omitting it

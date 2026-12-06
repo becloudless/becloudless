@@ -1,1 +1,8 @@
+{{- /*
+The script `up.sh` of the ConfigMap `config` of the release `edge` is a file of the chart (`files/up.sh`): the interface of the tunnel (the key is
+mounted from the secret), a peer for each edge node. Run again by a container restart in the same network namespace: the interface may exist
+already. It is a template like the strings of `values.yaml` (the nodes are the ones of the values).
+*/}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "edge" "configMap" "config" "files" (list "up.sh")) }}
+
 {{- include "app.loader.all" $ }}
