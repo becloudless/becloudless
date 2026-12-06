@@ -8,9 +8,8 @@
 #  - SSO with Authelia: the users are created at their first login from their email, with the default permissions (an existing user
 #    with the same email has to link its account in its profile, `Linked Accounts`).
 #  - the `admin` container creates the administrator of seerr once, from the jellyfin one (the first user of seerr is its administrator),
-#    then turns the password and jellyfin logins off: only the Authelia login is left. The administrator account can not sign in anymore,
-#    give the administrator permissions to your Authelia user (created at its first login, `Users`) with the API key of seerr
-#    (`main.apiKey` of `/app/config/settings.json`): `PUT /api/v1/user` with `{"ids": [<id>], "permissions": 2}` and the header `X-Api-Key`.
+#    then turns the password and jellyfin logins off: only the Authelia login is left. The administrator account can not sign in anymore:
+#    nobody is an administrator by default, the admin is gained on demand with app-su (see `approvers`).
 #  - the `arr` container connects Sonarr and Radarr (app-sonarr and app-radarr have to be deployed with it) to seerr by its API, with their API
 #    keys (copied by external-secrets from the secret `<app>-api` of each app, which only lets seerr read this one), and keeps them connected
 #    (every 10 minutes): the default quality profile (`HD-1080p`, else the first one) and the first root folder of the app are used when
@@ -19,8 +18,10 @@
 #  - the `approvers` container gives the right to approve the requests (`MANAGE_REQUESTS`, NOT the administrator) to the members of the lldap
 #    group `role_seerr_approver` (they need `app_seerr` to log in), and takes it from the others, every minute. It reads lldap with the user
 #    `seerr-approvers` (password copied by external-secrets from `lldap-seerr-approvers`), and matches the users by their seerr username (the
-#    lldap id, the preferred_username of Authelia): a member gets it within a minute after its first login. The administrators of seerr and
-#    the users that are not in the group are never given other permissions. Nothing changes when lldap fails or the group does not exist.
+#    lldap id, the preferred_username of Authelia): a member gets it within a minute after its first login. The same way, the members of
+#    `adm_seerr` (the admin gained for one hour with app-su, `su` of the user) are administrators of seerr (`ADMIN`), and are not anymore
+#    when the lease ends (reload the page, no new login needed). The owner (user 1) is never touched, nor the other permissions. Nothing
+#    changes when lldap fails or a group does not exist.
 # The OIDC support is not released yet: it is the preview image of the pull request https://github.com/seerr-team/seerr/pull/2715
 # (pinned by digest, the tag is moved by its authors). Go back to a release (and to the `oidc` settings of its UI) once it is released.
 # The scripts of the containers are the files `files/configure.js`, `files/admin.js`, `files/arr.js` and `files/approvers.js` (the ConfigMap `seerr-scripts`, see `templates/loader.yaml`).
@@ -383,6 +384,7 @@ resources:
                             name: ref:seerr-lldap
                             key: password
                         APPROVER_GROUP: role_seerr_approver
+                        ADMIN_GROUP: adm_seerr # the admin gained on demand with app-su
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000

@@ -19,35 +19,42 @@ async function call(method, url, headers, body) {
   return text ? JSON.parse(text) : undefined;
 }
 
-// the ids of the members of the group, it fails when lldap does not answer or when the group does not exist (nothing is changed then)
-async function members() {
+// the ids of the members of the groups, by name. It fails when lldap does not answer or when a group does not exist (nothing is changed then)
+async function members(names) {
   const login = await call('POST', env.LLDAP_URL + '/auth/simple/login', {}, { username: env.LLDAP_USERNAME, password: env.LLDAP_PASSWORD });
   const res = await call('POST', env.LLDAP_URL + '/api/graphql', { Authorization: 'Bearer ' + login.token }, {
     query: 'query { groups { displayName users { id } } }',
   });
   if (!res || !res.data || !res.data.groups) throw new Error('lldap: no groups in the answer');
-  const group = res.data.groups.find((g) => g.displayName === env.APPROVER_GROUP);
-  if (!group) throw new Error('lldap: the group ' + env.APPROVER_GROUP + ' does not exist');
-  return new Set(group.users.map((u) => u.id.toLowerCase()));
+  const sets = {};
+  for (const name of names) {
+    const group = res.data.groups.find((g) => g.displayName === name);
+    if (!group) throw new Error('lldap: the group ' + name + ' does not exist');
+    sets[name] = new Set(group.users.map((u) => u.id.toLowerCase()));
+  }
+  return sets;
 }
 
-// gives or takes `MANAGE_REQUESTS` (only this bit) of the users, returns what it changed
+// gives or takes `MANAGE_REQUESTS` (members of APPROVER_GROUP) and `ADMIN` (members of ADMIN_GROUP: the admin gained with app-su) and
+// nothing else of the permissions of the users. Returns what it changed. The owner (id 1) is not modifiable.
 async function sync() {
   const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const key = (settings.main || {}).apiKey;
   if (!key) throw new Error('seerr has no API key yet');
-  const approvers = await members();
+  const groups = await members([env.APPROVER_GROUP, env.ADMIN_GROUP]);
   const headers = { 'X-Api-Key': key };
 
   const changes = [];
   const users = (await call('GET', seerr + '/user?take=1000&skip=0', headers)).results;
   for (const u of users) {
-    if (!u.username || (u.permissions & ADMIN) !== 0) continue; // the administrators are not touched
-    const wanted = approvers.has(u.username.toLowerCase());
-    if (wanted === ((u.permissions & MANAGE_REQUESTS) !== 0)) continue;
-    const permissions = wanted ? u.permissions | MANAGE_REQUESTS : u.permissions & ~MANAGE_REQUESTS;
+    if (u.id === 1 || !u.username) continue;
+    const name = u.username.toLowerCase();
+    let permissions = u.permissions;
+    permissions = groups[env.APPROVER_GROUP].has(name) ? permissions | MANAGE_REQUESTS : permissions & ~MANAGE_REQUESTS;
+    permissions = groups[env.ADMIN_GROUP].has(name) ? permissions | ADMIN : permissions & ~ADMIN;
+    if (permissions === u.permissions) continue;
     await call('POST', seerr + '/user/' + u.id + '/settings/permissions', headers, { permissions: permissions });
-    changes.push((wanted ? '+' : '-') + u.username);
+    changes.push(u.username + ' ' + u.permissions + '->' + permissions);
   }
   return changes;
 }
