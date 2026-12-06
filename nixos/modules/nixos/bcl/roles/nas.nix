@@ -131,6 +131,11 @@
           tcp = "y";
         };
 
+        # The port of NFS, only for the clients of the exports (the module of NFS does not open it)
+        networking.firewall.extraCommands = lib.concatMapStringsSep "\n" (client:
+          "iptables -A nixos-fw -s ${client} -p tcp --dport 2049 -j nixos-fw-accept"
+        ) cfg.allowedClients;
+
         # The handshake of the TLS connections of the kernel (nfsd), with the certificate of the server, and the one of the client required.
         # The keys are given by the service manager as credentials (the service is a dynamic user).
         systemd.services.tlshd = {
