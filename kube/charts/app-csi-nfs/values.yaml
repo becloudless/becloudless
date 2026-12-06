@@ -65,6 +65,7 @@ resources:
                 metadata:
                   annotations:
                     policy.bcl.tf/skipPodRestrictHostAccess: "true" # host network
+                    policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true" # tlshd must be root to open the handshake netlink and read the key
                 spec:
                   hostNetwork: true
                   securityContext:
