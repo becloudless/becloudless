@@ -168,7 +168,7 @@ resources:
                   containers:
                     radarr:
                       name: radarr
-                      image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329 # renovate: datasource=docker packageName=linuxserver/radarr versioning=loose
+                      image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329 # renovate: datasource=docker packageName=linuxserver/radarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ /app/radarr/bin/Radarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
@@ -215,7 +215,7 @@ resources:
                     # sets the root folder and the download client, once Radarr answers (the image has bash, curl and jq)
                     connect:
                       name: connect
-                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ bash, /scripts/connect.sh ]
                       env:
                         PORT: "7878"
