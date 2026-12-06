@@ -55,6 +55,15 @@ spec:
         protocol: TCP
   - fromEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: seerr
+        k8s:app.kubernetes.io/instance: seerr
+        k8s:io.kubernetes.pod.namespace: seerr
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
         k8s:app.kubernetes.io/component: su
         k8s:app.kubernetes.io/instance: su
         k8s:io.kubernetes.pod.namespace: su
@@ -189,6 +198,9 @@ spec:
           mailu-secrets-reader:
             name: mailu-secrets-reader
             namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -201,6 +213,9 @@ spec:
             namespace: default
           mailu-secrets-reader:
             name: mailu-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -220,6 +235,9 @@ spec:
             namespace: default
           lldap-mailu:
             name: lldap-mailu
+            namespace: default
+          lldap-seerr-approvers:
+            name: lldap-seerr-approvers
             namespace: default
           lldap-su:
             name: lldap-su
@@ -445,6 +463,9 @@ spec:
           mailu-secrets-reader:
             name: mailu-secrets-reader
             namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -457,6 +478,9 @@ spec:
             namespace: default
           mailu-secrets-reader:
             name: mailu-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -476,6 +500,9 @@ spec:
             namespace: default
           lldap-mailu:
             name: lldap-mailu
+            namespace: default
+          lldap-seerr-approvers:
+            name: lldap-seerr-approvers
             namespace: default
           lldap-su:
             name: lldap-su
@@ -702,6 +729,9 @@ spec:
           mailu-secrets-reader:
             name: mailu-secrets-reader
             namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -714,6 +744,9 @@ spec:
             namespace: default
           mailu-secrets-reader:
             name: mailu-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -733,6 +766,9 @@ spec:
             namespace: default
           lldap-mailu:
             name: lldap-mailu
+            namespace: default
+          lldap-seerr-approvers:
+            name: lldap-seerr-approvers
             namespace: default
           lldap-su:
             name: lldap-su
@@ -775,6 +811,7 @@ spec:
             groups.json: |-
               {"name":"role_user"}
               {"name":"role_editor"}
+              {"name":"role_seerr_approver"}
               {"name":"app_alertmanager"}
               {"name":"app_fluxwebhook"}
               {"name":"app_forgejo"}
@@ -827,13 +864,14 @@ spec:
               {"displayName":"su","email":"su@test.com","groups":["lldap_admin"],"id":"su","password_file":"/secrets/su/password"}
               {"displayName":"Tuwunel","email":"tuwunel@test.com","groups":["lldap_strict_readonly"],"id":"tuwunel","password_file":"/secrets/tuwunel/password"}
               {"displayName":"Mailu","email":"mailu@test.com","groups":["lldap_strict_readonly"],"id":"mailu","password_file":"/secrets/mailu/password"}
+              {"displayName":"Seerr approvers","email":"seerr-approvers@test.com","groups":["lldap_strict_readonly"],"id":"seerr-approvers","password_file":"/secrets/seerr-approvers/password"}
               {"email":"guest@test.com","groups":["app_jellyfin","su_jellyfin"],"id":"guest"}
               {"displayName":"n0rad","email":"n0rad@test.com","groups":["role_user","app_jellyfin","app_paperless","app_alertmanager","app_fluxwebhook","app_forgejo","app_grafana","app_immich","app_kube","app_lidarr","app_lldap","app_longhorn","app_mailu","app_prometheus","app_prowlarr","app_qbittorrent","app_radarr","app_rutorrent","app_seafile","app_seerr","app_sftp","app_sonarr","app_syncthing","app_tuwunel","app_vaultwarden","app_vikunja","su_all"],"id":"n0rad","immichquota":45}
       jobs:
         lldap-bootstrap:
           activeDeadlineSeconds: 600
           backoffLimit: 0
-          fullNameOverride: lldap-bootstrap-db085f4b09
+          fullNameOverride: lldap-bootstrap-ed7ad23194
           template:
             spec:
               containers:
@@ -874,6 +912,10 @@ spec:
                       mountPath: /secrets/mailu
                       name: mailu
                       readOnly: true
+                    seerr-approvers:
+                      mountPath: /secrets/seerr-approvers
+                      name: seerr-approvers
+                      readOnly: true
                     setup:
                       mountPath: /setup
                       name: setup
@@ -899,6 +941,10 @@ spec:
                   name: mailu
                   secret:
                     secretName: ref:lldap-mailu
+                seerr-approvers:
+                  name: seerr-approvers
+                  secret:
+                    secretName: ref:lldap-seerr-approvers
                 setup:
                   configMap:
                     name: ref:lldap-bootstrap
@@ -1061,6 +1107,9 @@ spec:
           mailu-secrets-reader:
             name: mailu-secrets-reader
             namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -1073,6 +1122,9 @@ spec:
             namespace: default
           mailu-secrets-reader:
             name: mailu-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -1092,6 +1144,9 @@ spec:
             namespace: default
           lldap-mailu:
             name: lldap-mailu
+            namespace: default
+          lldap-seerr-approvers:
+            name: lldap-seerr-approvers
             namespace: default
           lldap-su:
             name: lldap-su
@@ -1151,6 +1206,13 @@ spec:
               kind: ServiceAccount
               name: lldap-reader
               namespace: mailu
+        seerr-secrets-reader:
+          roleRef: ref:seerr-secrets-reader
+          subjects:
+            lldap-reader:
+              kind: ServiceAccount
+              name: lldap-reader
+              namespace: seerr
         su-secrets-reader:
           roleRef: ref:su-secrets-reader
           subjects:
@@ -1184,6 +1246,17 @@ spec:
               - ""
               resourceNames:
               - lldap-mailu
+              resources:
+              - secrets
+              verbs:
+              - get
+        seerr-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - lldap-seerr-approvers
               resources:
               - secrets
               verbs:
@@ -1227,6 +1300,9 @@ spec:
             user-pass:
               fieldName: LLDAP_LDAP_USER_PASS
         lldap-mailu:
+          fields:
+            password: {}
+        lldap-seerr-approvers:
           fields:
             password: {}
         lldap-su:
@@ -1332,6 +1408,9 @@ spec:
           mailu-secrets-reader:
             name: mailu-secrets-reader
             namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
           su-secrets-reader:
             name: su-secrets-reader
             namespace: default
@@ -1344,6 +1423,9 @@ spec:
             namespace: default
           mailu-secrets-reader:
             name: mailu-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
             namespace: default
           su-secrets-reader:
             name: su-secrets-reader
@@ -1363,6 +1445,9 @@ spec:
             namespace: default
           lldap-mailu:
             name: lldap-mailu
+            namespace: default
+          lldap-seerr-approvers:
+            name: lldap-seerr-approvers
             namespace: default
           lldap-su:
             name: lldap-su
