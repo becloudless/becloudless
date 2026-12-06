@@ -11,7 +11,7 @@ RUN apk add --no-cache curl unzip
 # renovate: datasource=github-releases depName=stalwartlabs/webui
 ARG WEBUI_VERSION=v2.1.1
 # renovate: datasource=github-releases depName=stalwartlabs/spam-filter
-ARG SPAM_FILTER_VERSION=v3.0.4
+ARG SPAM_FILTER_VERSION=v3.0.5
 # the release `latest` is replaced by its publisher with the new tables: there is no version to pin
 ARG IP_LOCATION_DB_URL=https://github.com/sapics/ip-location-db/releases/download/latest
 
