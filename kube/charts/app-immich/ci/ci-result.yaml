@@ -219,6 +219,11 @@ spec:
           accessMode: ReadWriteMany
           storageClass: longhorn-files
           type: persistentVolumeClaim
+    persistence:
+      tmp:
+        globalMounts:
+        - path: /tmp
+        type: emptyDir
 ---
 # Source: app-immich/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2

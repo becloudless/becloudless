@@ -229,6 +229,13 @@ resources:
             library:
               existingClaim: immich-data
 
+        # shared by the server and the machine learning, like `controllers`
+        persistence:
+          tmp: # the root filesystem is read only
+            type: emptyDir
+            globalMounts:
+              - path: /tmp
+
         controllers:
           main:
             pod:
