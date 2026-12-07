@@ -16,6 +16,13 @@
 #    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
 #    from here. Set a limit to the seeding (ratio or time, remove the torrent and its files): the SSD holds everything that seeds.
 #    They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
+#    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
+#    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
+#    (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let in on `127.0.0.1`), not on the disk: the torrent goes on
+#    seeding. The torrent is in the category `<category>-hashing` while it is done: radarr and sonarr do not see it complete before. They keep
+#    the name of the file when they import it as their renaming is off (see `connect` of app-radarr and app-sonarr). Not summed: the files that
+#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`);
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
 #      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
@@ -74,6 +81,10 @@ resources:
             qbittorrent-template:
               data:
                 qBittorrent.conf: |
+                  [AutoRun]
+                  enabled=true
+                  program=python3 /scripts/fim-finished.py %K
+
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
                   Session\Port=6881
@@ -98,7 +109,7 @@ resources:
                   Proxy\Type=SOCKS5
 
                   [WebUI]
-                  AuthSubnetWhitelist=10.42.0.0/16
+                  AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
                   AuthSubnetWhitelistEnabled=true
                   Port=8080
 
@@ -149,6 +160,21 @@ resources:
                           name: template
                           mountPath: /template
                           readOnly: true
+                    # the binary of fim for the hook of the finished torrents (the home of fim is in the same volume)
+                    fim:
+                      name: fim
+                      image: ghcr.io/becloudless/fim:0.0.0 # built from docker/misc/fim: replace it by the tag that CI publishes
+                      command: [ sh, -c, "mkdir -p /fim/home && cp /usr/bin/fim /fim/fim" ]
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        fim:
+                          name: fim
+                          mountPath: /fim
                   containers:
                     qbittorrent:
                       name: qbittorrent
@@ -164,6 +190,7 @@ resources:
                       env:
                         TZ: Europe/Paris
                         QBT_LEGAL_NOTICE: confirm
+                        CATEGORIES: radarr sonarr # the torrents that fim sums when they finish (the one of the hook)
                       probe:
                         tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
                       # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe fails
@@ -186,6 +213,13 @@ resources:
                         downloads:
                           name: downloads
                           mountPath: /data/downloads
+                        fim:
+                          name: fim
+                          mountPath: /fim
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
                   volumes:
                     config:
                       name: config
@@ -195,6 +229,13 @@ resources:
                       name: downloads
                       persistentVolumeClaim:
                         claimName: ref:qbittorrent-downloads
+                    fim:
+                      name: fim
+                      emptyDir: {}
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:qbittorrent-scripts
                     template:
                       name: template
                       configMap:
