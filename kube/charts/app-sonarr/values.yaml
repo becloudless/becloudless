@@ -199,6 +199,13 @@ resources:
                       probe:
                         httpGet:
                           path: /ping
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe fails when the NFS
+                      # mount is stale (`test` gets ESTALE, the server restarted with other file handles) or Sonarr does not answer
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "test -d /data/library && curl -fs -m 5 http://127.0.0.1:8989/ping" ]
+                        timeoutSeconds: 10
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -217,6 +224,17 @@ resources:
                       name: connect
                       image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ bash, /scripts/connect.sh ]
+                      # the pod fails only when all its containers ended: this one ends when Sonarr does not answer (it ends first when the mount is stale)
+                      restartPolicy: Never
+                      startupProbe:
+                        exec:
+                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8989/ping" ]
+                        timeoutSeconds: 10
+                        failureThreshold: 60
+                      livenessProbe:
+                        exec:
+                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8989/ping" ]
+                        timeoutSeconds: 10
                       env:
                         PORT: "8989"
                         API_KEY:

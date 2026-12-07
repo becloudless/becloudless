@@ -88,8 +88,8 @@ spec:
         namespace: bcl
   dependsOn:
   - name: jellyfin-pre
-  - name: app-csi-rclone
-    namespace: csi-rclone
+  - name: app-csi-nfs
+    namespace: csi-nfs
   - name: app-intel-gpu-plugin
     namespace: intel-gpu-plugin
   driftDetection:
@@ -139,8 +139,8 @@ spec:
           jellyfin-config:
             name: jellyfin-config
             namespace: default
-          jellyfin-media:
-            name: jellyfin-media
+          jellyfin-nas:
+            name: jellyfin-nas
             namespace: default
         services:
           ffmpeg-over-ip:
@@ -404,13 +404,34 @@ spec:
                     PUBLIC_URL: https://jellyfin.test.com
                     SERVER_NAME: test
                   image: docker.io/library/node:26.13.1-alpine
+                  livenessProbe:
+                    exec:
+                      command:
+                      - wget
+                      - -q
+                      - -O
+                      - /dev/null
+                      - http://127.0.0.1:8096/health
+                    timeoutSeconds: 10
                   name: configure
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
                         all: ALL
                     runAsGroup: 1000
                     runAsUser: 1000
+                  startupProbe:
+                    exec:
+                      command:
+                      - wget
+                      - -q
+                      - -O
+                      - /dev/null
+                      - http://127.0.0.1:8096/health
+                    failureThreshold: 60
+                    periodSeconds: 10
+                    timeoutSeconds: 10
                   volumeMounts:
                     scripts:
                       mountPath: /scripts
@@ -427,6 +448,13 @@ spec:
                     JELLYFIN_PublishedServerUrl: https://jellyfin.test.com
                     TZ: Europe/Paris
                   image: ghcr.io/becloudless/jellyfin:1.261111.1207
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - test -d /data/library
+                    timeoutSeconds: 10
                   name: jellyfin
                   ports:
                     http:
@@ -434,6 +462,7 @@ spec:
                   probe:
                     httpGet:
                       path: /health
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
@@ -446,7 +475,7 @@ spec:
                       mountPath: /config
                       name: config
                     media:
-                      mountPath: /media
+                      mountPath: /data
                       name: media
                       readOnly: true
                     network:
@@ -481,7 +510,7 @@ spec:
                 media:
                   name: media
                   persistentVolumeClaim:
-                    claimName: ref:jellyfin-media
+                    claimName: ref:jellyfin-nas
                     readOnly: true
                 network:
                   configMap:
@@ -497,13 +526,13 @@ spec:
             requests:
               storage: 10Gi
           storageClassName: longhorn-files
-        jellyfin-media:
+        jellyfin-nas:
           accessModes:
           - ReadOnlyMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: rclone-sftp
+          storageClassName: nfs-media
       services:
         ffmpeg-over-ip:
           clusterIP: None
@@ -585,8 +614,8 @@ spec:
           jellyfin-config:
             name: jellyfin-config
             namespace: default
-          jellyfin-media:
-            name: jellyfin-media
+          jellyfin-nas:
+            name: jellyfin-nas
             namespace: default
         services:
           ffmpeg-over-ip:
@@ -755,8 +784,8 @@ spec:
           jellyfin-config:
             name: jellyfin-config
             namespace: default
-          jellyfin-media:
-            name: jellyfin-media
+          jellyfin-nas:
+            name: jellyfin-nas
             namespace: default
         services:
           ffmpeg-over-ip:

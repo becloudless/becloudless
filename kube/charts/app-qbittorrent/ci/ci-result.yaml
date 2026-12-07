@@ -149,12 +149,20 @@ spec:
                     QBT_LEGAL_NOTICE: confirm
                     TZ: Europe/Paris
                   image: qbittorrentofficial/qbittorrent-nox:5.3.1-1
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - test -d /data/library
+                    timeoutSeconds: 10
                   name: qbittorrent
                   ports:
                     http:
                       containerPort: 8080
                   probe:
                     tcpSocket: {}
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:

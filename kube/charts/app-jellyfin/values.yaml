@@ -8,8 +8,10 @@
 #    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `adm_jellyfin` (gained on demand with app-su) are administrators.
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
-# The media library is the `/data` directory of an SFTP user of the NAS (`bcl.role.nas`), mounted read only by app-csi-rclone: the
-# administrator gives the secret `jellyfin-media` (see the header of app-csi-rclone). Add it as a library in the UI (`/media`).
+# The media of the NAS (claim `jellyfin-nas` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data`, the same folder as
+# qBittorrent, Radarr and Sonarr: add the libraries in the UI (`/data/library/movies`, `/data/library/tv`). Any node can run the pod. When the
+# mount goes stale (the NAS restarted with other file handles) the liveness probe fails, and as the container has `restartPolicy: Never` the pod fails
+# and is replaced, with a new mount.
 # The ffmpeg-over-ip server (https://github.com/steelbrain/ffmpeg-over-ip) runs on the nodes that have a GPU and does the hardware
 # transcoding. It asks for the
 # GPU as a resource (`gpu.intel.com/i915`, the `i915` driver of the GPUs of the nodes) of app-intel-gpu-plugin, which is what selects the nodes:
@@ -97,8 +99,8 @@ resources:
     jellyfin:
       dependsOn:
         - ref:jellyfin-pre
-        - name: app-csi-rclone # the StorageClass of the media
-          namespace: csi-rclone
+        - name: app-csi-nfs # the StorageClass of the media
+          namespace: csi-nfs
         - name: app-intel-gpu-plugin # the GPU resource of the ffmpeg-over-ip servers
           namespace: intel-gpu-plugin
       values:
@@ -144,9 +146,9 @@ resources:
                 requests:
                   storage: 10Gi
 
-            # the media, on the NAS: the size is not used
-            jellyfin-media:
-              storageClassName: rclone-sftp
+            # the media of the NAS, shared with qbittorrent, radarr and sonarr (mounted read only): the size is not used
+            jellyfin-nas:
+              storageClassName: nfs-media
               accessModes: [ReadOnlyMany]
               resources:
                 requests:
@@ -160,7 +162,7 @@ resources:
               template:
                 metadata:
                   annotations:
-                    policy.bcl.tf/skipPodSetHostUsers: "true" # the FUSE mount of the media can not be id-mapped into a user namespace
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
                 spec:
                   # the images of alpine and jellyfin run as root: every container runs as 1000, which owns the volume (`fsGroup`)
                   securityContext:
@@ -189,6 +191,17 @@ resources:
                     configure:
                       name: configure
                       image: docker.io/library/node:26.13.1-alpine
+                      restartPolicy: Never # ends when Jellyfin does not answer, so that the pod can fail
+                      startupProbe:
+                        exec:
+                          command: [ wget, -q, -O, /dev/null, "http://127.0.0.1:8096/health" ]
+                        timeoutSeconds: 10
+                        periodSeconds: 10
+                        failureThreshold: 60 # 10min, like jellyfin
+                      livenessProbe:
+                        exec:
+                          command: [ wget, -q, -O, /dev/null, "http://127.0.0.1:8096/health" ]
+                        timeoutSeconds: 10
                       command:
                         - sh
                         - -c
@@ -243,6 +256,14 @@ resources:
                       startupProbe:
                         periodSeconds: 10
                         failureThreshold: 60 # 10min, a huge library on low hardware can be slow to start
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount: the NFS mount of the media
+                      # is stale when the server restarted with other file handles (`test` gets ESTALE). The pod fails only when all its
+                      # containers ended, so `configure` ends too when Jellyfin does not answer (see below)
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "test -d /data/library" ]
+                        timeoutSeconds: 10
                       securityContext:
                         capabilities:
                           drop:
@@ -258,7 +279,7 @@ resources:
                           readOnly: true
                         media:
                           name: media
-                          mountPath: /media
+                          mountPath: /data
                           readOnly: true
                   volumes:
                     config:
@@ -276,7 +297,7 @@ resources:
                     media:
                       name: media
                       persistentVolumeClaim:
-                        claimName: ref:jellyfin-media
+                        claimName: ref:jellyfin-nas
                         readOnly: true
 
           # The server runs on the nodes with a GPU (the resource of the device plugin), one per node: the render node is added to the

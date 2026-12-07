@@ -123,6 +123,13 @@ resources:
                         QBT_LEGAL_NOTICE: confirm
                       probe:
                         tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe fails
+                      # when the NFS mount is stale (`test` gets ESTALE, the server restarted with other file handles)
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "test -d /data/library" ]
+                        timeoutSeconds: 10
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000

@@ -255,13 +255,33 @@ spec:
                     QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
                     ROOT_FOLDER: /data/library/movies
                   image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171
+                  livenessProbe:
+                    exec:
+                      command:
+                      - curl
+                      - -fs
+                      - -m
+                      - "5"
+                      - http://127.0.0.1:7878/ping
+                    timeoutSeconds: 10
                   name: connect
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
                         all: ALL
                     runAsGroup: 1000
                     runAsUser: 1000
+                  startupProbe:
+                    exec:
+                      command:
+                      - curl
+                      - -fs
+                      - -m
+                      - "5"
+                      - http://127.0.0.1:7878/ping
+                    failureThreshold: 60
+                    timeoutSeconds: 10
                   volumeMounts:
                     scripts:
                       mountPath: /scripts
@@ -296,6 +316,13 @@ spec:
                     TMPDIR: /tmp
                     TZ: Europe/Paris
                   image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - test -d /data/library && curl -fs -m 5 http://127.0.0.1:7878/ping
+                    timeoutSeconds: 10
                   name: radarr
                   ports:
                     http:
@@ -303,6 +330,7 @@ spec:
                   probe:
                     httpGet:
                       path: /ping
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
