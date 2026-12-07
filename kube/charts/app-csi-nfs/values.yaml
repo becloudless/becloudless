@@ -142,6 +142,10 @@ resources:
                 - xprtsec=mtls
                 - hard
                 - noatime
+                # one superblock per mount: the client shares the superblock of the mounts of the same export, so after a restart of the
+                # server (stale handles, mergerfs) a new mount of a pod that replaces a failed one joined the stale one of the node and was
+                # stale too ("Stale file handle" at the creation of the container). The options are those of the PV at its provisioning.
+                - nosharecache
 
           kyvernoClusterPolicies:
             csi-nfs-restrict-host-access:

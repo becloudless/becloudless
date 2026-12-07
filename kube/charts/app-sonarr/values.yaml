@@ -12,7 +12,7 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_sonarr`): Sonarr has no login (`AUTH__METHOD: External`), only its API
 #    asks for the API key.
 # The volume `sonarr-config` has the images of the series (`MediaCover`, they are downloaded again when lost) and the data protection keys.
-#  - the media of the NAS (claim `sonarr-media` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
+#  - the media of the NAS (claim `sonarr-nfs` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
 #    (`/data/downloads`): the imports are hardlinks. The library of the series is `/data/library/tv` (also the one of jellyfin);
 #  - the `connect` container sets the root folder `/data/library/tv` and the download client (qBittorrent, the category `sonarr`), once Sonarr
 #    answers (see `files/connect.sh`).
@@ -145,7 +145,7 @@ resources:
                   storage: 5Gi
 
             # the media of the NAS, shared with qbittorrent, radarr and jellyfin: the size is not used
-            sonarr-media:
+            sonarr-nfs:
               storageClassName: nfs-media
               accessModes: [ReadWriteMany]
               resources:
@@ -264,7 +264,7 @@ resources:
                     media:
                       name: media
                       persistentVolumeClaim:
-                        claimName: ref:sonarr-media
+                        claimName: ref:sonarr-nfs
                     scripts:
                       name: scripts
                       configMap:

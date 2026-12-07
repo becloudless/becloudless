@@ -8,7 +8,7 @@
 #    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `adm_jellyfin` (gained on demand with app-su) are administrators.
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
-# The media of the NAS (claim `jellyfin-nas` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data`, the same folder as
+# The media of the NAS (claim `jellyfin-nfs` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data`, the same folder as
 # qBittorrent, Radarr and Sonarr: add the libraries in the UI (`/data/library/movies`, `/data/library/tv`). Any node can run the pod. When the
 # mount goes stale (the NAS restarted with other file handles) the liveness probe fails, and as the container has `restartPolicy: Never` the pod fails
 # and is replaced, with a new mount.
@@ -147,7 +147,7 @@ resources:
                   storage: 10Gi
 
             # the media of the NAS, shared with qbittorrent, radarr and sonarr (mounted read only): the size is not used
-            jellyfin-nas:
+            jellyfin-nfs:
               storageClassName: nfs-media
               accessModes: [ReadOnlyMany]
               resources:
@@ -297,7 +297,7 @@ resources:
                     media:
                       name: media
                       persistentVolumeClaim:
-                        claimName: ref:jellyfin-nas
+                        claimName: ref:jellyfin-nfs
                         readOnly: true
 
           # The server runs on the nodes with a GPU (the resource of the device plugin), one per node: the render node is added to the

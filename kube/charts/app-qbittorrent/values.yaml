@@ -9,7 +9,7 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
 #    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
 #    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
-#  - the downloads go in the media of the NAS (claim `qbittorrent-media` of the StorageClass `nfs-media`, app-csi-nfs), at `/data`: the
+#  - the downloads go in the media of the NAS (claim `qbittorrent-nfs` of the StorageClass `nfs-media`, app-csi-nfs), at `/data`: the
 #    downloads in `/data/downloads` (temporary files in `/data/downloads/temp`), the library (radarr, sonarr, jellyfin) in `/data/library`.
 #    It is the same folder for the apps and the same mount in each pod, so radarr and sonarr import the downloads by hardlinks (no copy,
 #    the torrent keeps seeding). They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
@@ -72,7 +72,7 @@ resources:
                   storage: 1Gi
 
             # the media of the NAS, shared with radarr, sonarr and jellyfin: the size is not used
-            qbittorrent-media:
+            qbittorrent-nfs:
               storageClassName: nfs-media
               accessModes: [ReadWriteMany]
               resources:
@@ -151,7 +151,7 @@ resources:
                     media:
                       name: media
                       persistentVolumeClaim:
-                        claimName: ref:qbittorrent-media
+                        claimName: ref:qbittorrent-nfs
                     template:
                       name: template
                       configMap:

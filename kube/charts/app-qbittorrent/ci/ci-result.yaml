@@ -91,8 +91,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-media:
-            name: qbittorrent-media
+          qbittorrent-nfs:
+            name: qbittorrent-nfs
             namespace: default
         services:
           qbittorrent:
@@ -210,7 +210,7 @@ spec:
                 media:
                   name: media
                   persistentVolumeClaim:
-                    claimName: ref:qbittorrent-media
+                    claimName: ref:qbittorrent-nfs
                 template:
                   configMap:
                     name: ref:qbittorrent-template
@@ -221,7 +221,7 @@ spec:
             requests:
               storage: 1Gi
           storageClassName: longhorn-db
-        qbittorrent-media:
+        qbittorrent-nfs:
           accessModes:
           - ReadWriteMany
           resources:
@@ -294,8 +294,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-media:
-            name: qbittorrent-media
+          qbittorrent-nfs:
+            name: qbittorrent-nfs
             namespace: default
         services:
           qbittorrent:
