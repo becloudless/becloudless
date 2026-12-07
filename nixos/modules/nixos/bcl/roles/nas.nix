@@ -27,6 +27,11 @@
       default = 10000;
       description = "The uid of the user `media`, which every request is mapped to (and its gid).";
     };
+    fsid = lib.mkOption {
+      type = lib.types.str;
+      default = "6f3c1d52-8a0e-4b7a-9c41-2d5e7b90a1f3";
+      description = "The `fsid` of the export (the folder is a FUSE filesystem, mergerfs, that nfsd can not identify itself). It must not change: it is part of the handles of the clients.";
+    };
   };
 
   options.bcl.role.nas.sftpUsers = lib.mkOption {
@@ -119,12 +124,18 @@
         };
 
         # NFSv4.2 only: one port (2049), no NFSv3 (rpcbind, statd and lockd are not used)
+        # `fsid`: required by nfsd for a FUSE filesystem (mergerfs): without it `exportfs` refuses the export ("requires fsid= for NFS export"),
+        # which was hidden while the export was the empty folder under the mount. Any value but 0 (the root of NFSv4), fixed: it is the
+        # identity of the export in the handles of the clients.
         services.nfs.server = {
           enable = true;
           exports = lib.concatMapStringsSep "\n" (client:
-            "${cfg.path} ${client}(rw,sync,no_subtree_check,all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+            "${cfg.path} ${client}(rw,sync,no_subtree_check,fsid=${cfg.fsid},all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
           ) cfg.allowedClients;
         };
+
+        # nfsd keeps handles of files: mergerfs must keep its nodes and have stable inodes (see the mergerfs documentation, remote filesystems)
+        bcl.data.global.nfsExport = lib.mkIf (cfg.path == config.bcl.data.global.path) true;
         services.nfs.settings.nfsd = {
           vers2 = "n";
           vers3 = "n";
@@ -184,13 +195,15 @@
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
-            ExecStart = "${config.systemd.package}/bin/systemd-tmpfiles --create ${pkgs.writeText "nas-nfs-folders.conf" ''
-              d ${cfg.path}/media 0775 media media -
-              d ${cfg.path}/media/downloads 0775 media media -
-              d ${cfg.path}/media/library 0775 media media -
-              d ${cfg.path}/media/library/movies 0775 media media -
-              d ${cfg.path}/media/library/tv 0775 media media -
-            ''}";
+            # not systemd-tmpfiles: it refuses the transition from the root of the pool (owned by another user) to a folder of `media`
+            ExecStart = pkgs.writeShellScript "nas-nfs-folders" ''
+              ${pkgs.coreutils}/bin/install -d -m 0775 -o media -g media \
+                ${cfg.path}/media \
+                ${cfg.path}/media/downloads \
+                ${cfg.path}/media/library \
+                ${cfg.path}/media/library/movies \
+                ${cfg.path}/media/library/tv
+            '';
           };
         };
       }
