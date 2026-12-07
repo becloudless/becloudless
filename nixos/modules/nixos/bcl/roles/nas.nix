@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ inputs, config, lib, pkgs, ... }:
 {
   options.bcl.role.nas.nfs = {
     enable = lib.mkEnableOption ''
@@ -52,6 +52,11 @@
       in {
 
       security.sudo.wheelNeedsPassword = false;
+
+      environment.systemPackages = [
+        pkgs.mergerfs
+        inputs.fim.packages.${pkgs.stdenv.hostPlatform.system}.fim
+      ];
 
       users.groups = { sftp-only = { }; } // lib.mapAttrs (_: _: { }) sftpUsers;
 

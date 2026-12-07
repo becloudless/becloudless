@@ -1,8 +1,12 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, utils, ... }:
 let
   cfg = config.bcl.vm;
   # VMs whose running definition is kept in sync with the declared one, see `restartOnChange`.
   restartVms = lib.filterAttrs (_: vm: vm.restartOnChange && vm.active) cfg.vms;
+  # .device units of the block devices passed through to the VMs.
+  blockDeviceUnits = lib.unique (lib.concatMap
+    (vm: map (d: "${utils.escapeSystemdPath (toString d.path)}.device") vm.blockDevices)
+    (lib.attrValues cfg.vms));
   # Instantiated with the host's own native `pkgs`, not NixVirt's own
   # hardcoded x86_64-linux nixpkgs instance - see
   # ../../../packages/nixvirt/VENDORED.md for why this is vendored rather
@@ -605,6 +609,15 @@ in
       lvm-activate-data = {
         after = [ "nix.mount" ];
         requires = [ "nix.mount" ];
+      };
+
+      # The data disks are unlocked asynchronously (crypttab `nofail`, see disks.nix), and nothing orders nixvirt.service after them:
+      # on a boot where it ran before the last LUKS device was open, libvirt failed with "Cannot access storage file '/dev/mapper/hdd7'"
+      # and the VM (nas1) was never defined/started. Wait for the devices the VMs use (`wants`, not `requires`: a missing disk
+      # must not block the other VMs).
+      nixvirt = {
+        after = blockDeviceUnits;
+        wants = blockDeviceUnits;
       };
 
       # Applies the definition of the VMs (`restartOnChange`). NixVirt redefines a running domain without restarting it (`restart = false`
