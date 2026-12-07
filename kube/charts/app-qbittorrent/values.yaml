@@ -3,9 +3,10 @@
 # qBittorrent (https://www.qbittorrent.org): the BitTorrent download client (`qbittorrent-nox`, the web UI only).
 #
 # The image is the official one (`qbittorrentofficial/qbittorrent-nox`): it runs with a non root user and a read only root filesystem.
-# The configuration is the file `qBittorrent.conf`, made from a ConfigMap by the init container `config` at each start: the settings
-# changed in the web UI are lost at the next start, change them here (the torrents, their resume data and the categories are not
-# in this file and are kept in the volume `qbittorrent-config`).
+# The configuration is the file `qBittorrent.conf` of the volume `qbittorrent-config`: at each start the init container `config` merges the
+# keys of the ConfigMap below into it (`files/merge-conf.py`). The keys of the ConfigMap win (the file is what the chart says for them),
+# all the other settings (changed in the web UI, added by qBittorrent) are kept, as the torrents, their resume data and the categories.
+# A key removed from the ConfigMap stays in the file with its last value.
 #  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
 #    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
 #    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
@@ -145,7 +146,7 @@ resources:
                     config:
                       name: config
                       image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
-                      command: [ sh, -c, "mkdir -p /config/qBittorrent/config && cp /template/qBittorrent.conf /config/qBittorrent/config/qBittorrent.conf" ]
+                      command: [ python3, /scripts/merge-conf.py, /template/qBittorrent.conf, /config/qBittorrent/config/qBittorrent.conf ]
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -159,6 +160,10 @@ resources:
                         template:
                           name: template
                           mountPath: /template
+                          readOnly: true
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
                           readOnly: true
                     # the binary of fim for the hook of the finished torrents (the home of fim is in the same volume)
                     fim:
