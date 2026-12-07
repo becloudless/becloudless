@@ -7,13 +7,35 @@ metadata:
   namespace: default
 spec:
   egress:
-  - toEntities:
-    - world
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/instance: edge
+        k8s:io.kubernetes.pod.namespace: edge
+    toPorts:
+    - ports:
+      - endPort: 65535
+        port: "1024"
+        protocol: UDP
+    - ports:
+      - port: "1080"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: qbittorrent
       app.kubernetes.io/instance: qbittorrent
   ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/instance: edge
+        k8s:io.kubernetes.pod.namespace: edge
+    toPorts:
+    - ports:
+      - port: "6881"
+        protocol: TCP
+      - port: "6881"
+        protocol: UDP
   - fromEntities:
     - ingress
     - host
@@ -120,6 +142,7 @@ spec:
               [BitTorrent]
               Session\DefaultSavePath=/data/downloads
               Session\Port=6881
+              Session\ProxyPeerConnections=true
               Session\TempPath=/data/downloads/temp
               Session\TempPathEnabled=true
 
@@ -128,6 +151,16 @@ spec:
 
               [Meta]
               MigrationVersion=12
+
+              [Network]
+              PortForwardingEnabled=false
+              Proxy\HostnameLookupEnabled=true
+              Proxy\IP=edge-egress.edge.svc.cluster.local
+              Proxy\Port=1080
+              Proxy\Profiles\BitTorrent=true
+              Proxy\Profiles\Misc=true
+              Proxy\Profiles\RSS=true
+              Proxy\Type=SOCKS5
 
               [WebUI]
               AuthSubnetWhitelist=10.42.0.0/16
@@ -160,6 +193,11 @@ spec:
                   ports:
                     http:
                       containerPort: 8080
+                    peers-tcp:
+                      containerPort: 6881
+                    peers-udp:
+                      containerPort: 6881
+                      protocol: UDP
                   probe:
                     tcpSocket: {}
                   restartPolicy: Never
@@ -233,6 +271,11 @@ spec:
           ports:
             http:
               port: 8080
+            peers-tcp:
+              port: 6881
+            peers-udp:
+              port: 6881
+              protocol: UDP
 ---
 # Source: app-qbittorrent/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2

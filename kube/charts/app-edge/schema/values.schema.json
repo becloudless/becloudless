@@ -148,6 +148,28 @@
       "default": "",
       "description": "The address of the LoadBalancer Service that takes the connections of the LAN and of the cluster (the former address of the Gateway). Empty: the service takes any address.",
       "type": "string"
+    },
+    "gatewayPorts": {
+      "additionalProperties": {
+        "maximum": 65535,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "default": {},
+      "description": "The ports of the Gateway other than 80 and 443 (a TCPRoute), by name: this pod sends the connections of the LAN and of the cluster on them to the Gateway, with the PROXY header. The port of the Service and the Cilium rules are in the values of the cluster.",
+      "type": "object"
+    },
+    "egress": {
+      "additionalProperties": false,
+      "description": "The SOCKS5 proxy (Service `edge-egress`) of the apps that go out through an edge node.",
+      "properties": {
+        "node": {
+          "default": "",
+          "description": "The name of the edge node in `nodes` the connections of the proxy leave by (it needs `bcl.edge.egress.enable`). Empty: the proxy has no way out.",
+          "type": "string"
+        }
+      },
+      "type": "object"
     }
   },
   "type": "object"

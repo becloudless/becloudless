@@ -60,6 +60,19 @@ spec:
         protocol: TCP
       - port: "9443"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: qbittorrent
+        k8s:app.kubernetes.io/instance: qbittorrent
+        k8s:io.kubernetes.pod.namespace: qbittorrent
+    toPorts:
+    - ports:
+      - port: "1080"
+        protocol: TCP
+    - ports:
+      - endPort: 65535
+        port: "1024"
+        protocol: UDP
   - fromEntities:
     - cluster
     toPorts:
@@ -119,6 +132,9 @@ spec:
           edge:
             name: edge
             namespace: default
+          edge-egress:
+            name: edge-egress
+            namespace: default
           edge-relay:
             name: edge-relay
             namespace: default
@@ -158,6 +174,13 @@ spec:
 
               backend gateway-https
                 server gateway cilium-gateway-shared.cilium.svc:443 send-proxy-v2
+
+              frontend lan-relay
+                bind :22067
+                default_backend gateway-relay
+
+              backend gateway-relay
+                server gateway cilium-gateway-shared.cilium.svc:22067 send-proxy-v2
 
               # The `tcp` services: the edge nodes send the PROXY header with the address of their client, it is sent on to the server (it reads
               # it from this pod only). The name of the server is resolved when it is used: it may not exist yet when this pod starts.
@@ -219,9 +242,12 @@ spec:
               ip link show wg0 > /dev/null 2>&1 || ip link add wg0 type wireguard
               ip address replace 10.99.0.254/24 dev wg0
               wg set wg0 private-key /wireguard/privatekey
-              wg set wg0 peer Hl0aZ5Qe4kYhX1b7w0M4k1c2p0kR3q9d1m0vQy2s0Xk= endpoint edge1.example.com:51820 allowed-ips 10.99.0.1/32 persistent-keepalive 25
+              wg set wg0 peer Hl0aZ5Qe4kYhX1b7w0M4k1c2p0kR3q9d1m0vQy2s0Xk= endpoint edge1.example.com:51820 allowed-ips 10.99.0.1/32,0.0.0.0/0 persistent-keepalive 25
               wg set wg0 peer yb1oEw3r9sN8m5x1c0p7t6v4q2z0k8j9h7g6f5d4s3A= endpoint 203.0.113.20:51820 allowed-ips 10.99.0.2/32 persistent-keepalive 25
               ip link set wg0 mtu 1380 up
+              # what leaves with the address of the tunnel (the SOCKS5 proxy of `egress`) goes through the tunnel; everything else keeps the routes of the cluster
+              ip route replace default dev wg0 table 51820
+              ip rule show | grep -q "from 10.99.0.254 lookup 51820" || ip rule add from 10.99.0.254 lookup 51820
               exec sleep infinity
       deployments:
         edge:
@@ -234,6 +260,26 @@ spec:
                 policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
             spec:
               containers:
+                egress:
+                  command:
+                  - gost
+                  - -L
+                  - socks5://:1080?udp=true&udpBufferSize=65535&notls=true&interface=10.99.0.254
+                  image: docker.io/gogost/gost:3.3.3
+                  name: egress
+                  ports:
+                    socks:
+                      containerPort: 1080
+                  probe:
+                    tcpSocket:
+                      port: socks
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 65534
+                    runAsNonRoot: true
+                    runAsUser: 65534
                 haproxy:
                   command:
                   - sh
@@ -338,6 +384,13 @@ spec:
               port: 443
               targetPort: 9443
           type: LoadBalancer
+        edge-egress:
+          ports:
+            socks:
+              port: 1080
+              targetPort: 1080
+          selector:
+            app.kubernetes.io/component: edge
         edge-relay:
           ports:
             relay:

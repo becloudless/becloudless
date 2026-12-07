@@ -139,6 +139,13 @@ in
       };
     };
 
+    egress.enable = lib.mkEnableOption ''
+      the outgoing connections of the cluster through this node (the SOCKS proxy of the chart `app-edge`, see its `egress`): what comes from
+      the entry point of the cluster (`upstream.address`) towards the internet is forwarded and leaves from the public address of the node
+      (NAT), the same one the `tcpPorts` and `udpPorts` are published on. The answers come back by the tunnel. Nothing else is forwarded:
+      the other addresses of the tunnel network have no NAT
+    '';
+
     relay = {
       enable = lib.mkEnableOption ''
         the relay of the outgoing mails of the cluster: a Postfix that only listens on the tunnel address (port `relay.port`) and
@@ -196,6 +203,13 @@ in
           | openssl dgst -sha512 -binary | head -c 32 | base64 > ${wgKeyFile}
         [ "$(wc -c < ${wgKeyFile})" -eq 45 ]
       '';
+    };
+
+    # the NAT of the entry point of the cluster only (`internalIPs`, any other source is not translated), whatever the interface of the node:
+    # the address of the tunnel can not be the source of a packet that comes from elsewhere
+    networking.nat = lib.mkIf cfg.egress.enable {
+      enable = true;
+      internalIPs = [ "${cfg.upstream.address}/32" ];
     };
 
     # the queue of the relay holds the mails it accepted and did not deliver yet (the root is a tmpfs)
