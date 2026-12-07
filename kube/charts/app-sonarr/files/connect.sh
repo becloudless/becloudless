@@ -1,8 +1,9 @@
 #!/bin/bash
 # Connects the app to the media of the cluster, once it answers: its root folders are $ROOT_FOLDERS (space separated, the first one is the default
 # one: the folders of the library it manages, in the export of the library) and its download client is qBittorrent ($QBITTORRENT_URL, the
-# category $CATEGORY, its downloads are in another export, a copy of the server imports them). Its renaming ($RENAME_FIELD of the media
-# management) is off: an imported file keeps the name it has in the downloads, with the checksum that the hook of qBittorrent put in it.
+# category $CATEGORY, its downloads are in another export, a copy of the server imports them). Its naming ($NAMING, a JSON merged in the naming
+# config) is `{Original Filename}`: an imported file keeps the name it has in the downloads, with the checksum that the hook of
+# qBittorrent put in it (with the renaming off the app names it after the release, without the checksum).
 set -u
 
 api=http://127.0.0.1:$PORT/api/v3
@@ -52,20 +53,21 @@ download_client() {
   fi
 }
 
-media_management() {
-  local existing
+naming() {
+  local existing wanted
   existing=$(call GET /config/naming) || return 1
-  if [ "$(jq -r --arg f "$RENAME_FIELD" '.[$f]' <<< "$existing")" = false ]; then
-    echo "the renaming is off"
+  wanted=$(jq -c --argjson n "$NAMING" '. * $n' <<< "$existing")
+  if [ "$wanted" = "$(jq -c . <<< "$existing")" ]; then
+    echo "the naming is set"
     return 0
   fi
-  call PUT "/config/naming/$(jq -r '.id' <<< "$existing")" "$(jq -c --arg f "$RENAME_FIELD" '.[$f] = false' <<< "$existing")" > /dev/null && echo "the renaming is turned off"
+  call PUT "/config/naming/$(jq -r '.id' <<< "$existing")" "$wanted" > /dev/null && echo "the naming is updated"
 }
 
 while true; do
   failed=0
   root_folders || { echo "root folders: not all set"; failed=1; }
   download_client || { echo "download client: not set"; failed=1; }
-  media_management || { echo "media management: not set"; failed=1; }
+  naming || { echo "naming: not set"; failed=1; }
   if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
 done

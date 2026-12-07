@@ -21,7 +21,7 @@
 #    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
 #    (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let in on `127.0.0.1`), not on the disk: the torrent goes on
 #    seeding. The torrent is in the category `<category>-hashing` while it is done: radarr and sonarr do not see it complete before. They keep
-#    the name of the file when they import it as their renaming is off (see `connect` of app-radarr and app-sonarr). Not summed: the files that
+#    the name of the file when they import it (their naming is `{Original Filename}`, see `connect` of app-radarr and app-sonarr). Not summed: the files that
 #    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`);
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
