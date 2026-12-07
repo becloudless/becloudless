@@ -161,21 +161,38 @@
             ];
           };
         };
-        systemd.services.nfs-server.after = [ "tlshd.service" ];
+        systemd.services.nfs-server.after = [ "tlshd.service" "nas-nfs-folders.service" ];
         systemd.services.nfs-server.requires = [ "tlshd.service" ];
+        systemd.services.nfs-server.wants = [ "nas-nfs-folders.service" ];
 
         sops.secrets.nfs_ca_crt.sopsFile = config.bcl.role.secretFile;
         sops.secrets.nfs_tls_crt.sopsFile = config.bcl.role.secretFile;
         sops.secrets.nfs_tls_key.sopsFile = config.bcl.role.secretFile;
 
-        systemd.tmpfiles.rules = [
-          "d ${cfg.path} 0755 root root -"
-          "d ${cfg.path}/media 0775 media media -"
-          "d ${cfg.path}/media/downloads 0775 media media -"
-          "d ${cfg.path}/media/library 0775 media media -"
-          "d ${cfg.path}/media/library/movies 0775 media media -"
-          "d ${cfg.path}/media/library/tv 0775 media media -"
-        ];
+        # The export is a mount (mergerfs of the disks): nfsd must not start before it, or it exports the empty folder under the mount and
+        # every handle of the clients is stale ("Stale file handle") once the mount appears (seen when the VM restarted: the disks are slow
+        # to come up). A failed mount keeps the export down.
+        systemd.services.nfs-server.unitConfig.RequiresMountsFor = cfg.path;
+
+        # The folders are created after the mount: systemd-tmpfiles-setup runs at the start of the boot, before it, and the folders then
+        # stay hidden under the mount (the clients found no `media`). The root of the export is not touched, it is the one of the pool.
+        systemd.services.nas-nfs-folders = {
+          description = "Folders of the NFS export";
+          wantedBy = [ "multi-user.target" ];
+          before = [ "nfs-server.service" ];
+          unitConfig.RequiresMountsFor = cfg.path;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${config.systemd.package}/bin/systemd-tmpfiles --create ${pkgs.writeText "nas-nfs-folders.conf" ''
+              d ${cfg.path}/media 0775 media media -
+              d ${cfg.path}/media/downloads 0775 media media -
+              d ${cfg.path}/media/library 0775 media media -
+              d ${cfg.path}/media/library/movies 0775 media media -
+              d ${cfg.path}/media/library/tv 0775 media media -
+            ''}";
+          };
+        };
       }
     ))
   ];
