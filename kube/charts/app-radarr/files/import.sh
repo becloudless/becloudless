@@ -33,6 +33,23 @@ root=${root%/}
 profile=${QUALITY_PROFILE_ID:-$(call GET /qualityprofile | jq -r '.[0].id')}
 echo "folder $folder, library $root, quality profile $profile, mode $mode"
 
+# A move needs to write in the folder of the file: if it can not, Radarr copies the whole file, fails to delete the source, and deletes
+# the copy (hours of copy for nothing). The NFS server maps every request to the user `media`: a folder not owned by it (made by root)
+# is not writable. The test is a real write, the mode bits seen by the client say nothing.
+if [ "$mode" = move ]; then
+  failed=0
+  while read -r dir; do
+    if ! { touch "$dir/.import-test" && rm "$dir/.import-test"; } 2> /dev/null; then
+      echo "not writable (a move would fail): $dir ($(stat -c '%U:%G %a' "$dir" 2>&1))" >&2
+      failed=1
+    fi
+  done < <(list | jq -r '.[].path | rtrimstr("/") | sub("/[^/]*$"; "")' | sort -u)
+  if [ $failed = 1 ]; then
+    echo "make them owned by the user media, or MODE=copy (the sources stay)" >&2
+    exit 1
+  fi
+fi
+
 # 1. the movies of the files that match none of the library
 list | jq -c '.[] | select(.movie == null) | .path' | while read -r file; do
   file=$(jq -r . <<< "$file")
@@ -59,7 +76,7 @@ files=$(list | jq -c '[.[] | select(.movie != null and (.rejections | length == 
 echo "$(jq length <<< "$files") files to import"
 if [ "$(jq length <<< "$files")" != 0 ]; then
   id=$(call POST /command "$(jq -nc --arg m "$mode" --argjson f "$files" '{name: "ManualImport", importMode: $m, files: $f}')" | jq -r .id)
-  until [ "$(call GET "/command/$id" | jq -r .status)" = completed ]; do sleep 2; done
-  echo "imported"
+  until [[ "$(call GET "/command/$id" | jq -r .status)" =~ ^(completed|failed|aborted|cancelled|orphaned)$ ]]; do sleep 5; done
+  echo "command $id: $(call GET "/command/$id" | jq -r '"\(.status) \(.result)"')"
 fi
 list | jq -r '.[] | "left: \(.path) (\(if .movie then (.rejections | map(.reason) | join(", ")) else "no movie" end))"'
