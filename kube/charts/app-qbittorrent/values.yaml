@@ -9,12 +9,28 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
 #    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
 #    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
-#  - the downloads go in the media of the NAS (claim `qbittorrent-media` of the StorageClass `nfs-media`, app-csi-nfs), at `/data`: the
-#    downloads in `/data/downloads` (temporary files in `/data/downloads/temp`), the library (radarr, sonarr, jellyfin) in `/data/library`.
-#    It is the same folder for the apps and the same mount in each pod, so radarr and sonarr import the downloads by hardlinks (no copy,
-#    the torrent keeps seeding). They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
-#  - the pod can not be reached from the internet: the peers that connect to it are not possible, the connections are made by the
-#    client only (the egress to the internet is open on every port for the peers, the trackers and DHT).
+#  - the downloads go in the export `downloads` of the NAS (claim `qbittorrent-downloads` of the StorageClass `nfs-downloads`, app-csi-nfs), at
+#    `/data/downloads`: the completed files in it (the save path), the temporary files in `/data/downloads/temp`. It is the same
+#    folder, at the same path, as for radarr and sonarr (they read it): the paths that qBittorrent gives for a torrent are theirs. The folder is
+#    on the SSD of the NAS. The library is another export (`nfs-library`), that qBittorrent does not mount: radarr and sonarr import the
+#    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
+#    from here. Set a limit to the seeding (ratio or time, remove the torrent and its files): the SSD holds everything that seeds.
+#    They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
+#    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
+#    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
+#    (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let in on `127.0.0.1`), not on the disk: the torrent goes on
+#    seeding. The torrent is in the category `<category>-hashing` while it is done: radarr and sonarr do not see it complete before. They keep
+#    the name of the file when they import it as their renaming is off (see `connect` of app-radarr and app-sonarr). Not summed: the files that
+#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`);
+#  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
+#    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
+#      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
+#      the TCP one with `proxyProtocol: false`; `bcl.edge.upstream.tcpPorts` and `udpPorts` of the node have 6881);
+#    - out: the peers, the trackers and the DHT go by the SOCKS5 proxy of `edge` (`edge-egress.edge`, TCP and UDP, `Proxy\*` of the file below), which
+#      leaves by the tunnel and the NAT of the edge node (`bcl.edge.egress.enable`): from the same public address as the port above. The policy of
+#      the pod has no other way out (nothing leaves by the address of the cluster: if the proxy is down the client has no connection, it is not
+#      a leak); the web UI and the apps keep their own flows.
 
 resources:
 
@@ -32,14 +48,32 @@ resources:
             sonarr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": sonarr, "k8s:app.kubernetes.io/instance": sonarr, "k8s:app.kubernetes.io/component": sonarr}
           toPorts: [8080]
+        edge: # the peers, from the edge nodes: TCP (haproxy) and UDP (nginx), the address of the client is the one of `edge`
+          fromEndpoints:
+            edge:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
+          toPorts:
+            peers:
+              ports:
+                tcp: {port: "6881", protocol: TCP}
+                udp: {port: "6881", protocol: UDP}
       egress:
-        internet: # the peers, the trackers, the DHT (any port, TCP and UDP)
-          toEntities: [world]
+        edge: # all that leaves: the SOCKS5 proxy of `edge` and its UDP relay (the port is chosen by the proxy for each association)
+          toEndpoints:
+            edge:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
+          toPorts:
+            socks:
+              ports:
+                tcp: {port: "1080", protocol: TCP}
+            relay:
+              ports:
+                udp: {port: "1024", endPort: 65535, protocol: UDP}
 
   fluxHelmReleases:
     qbittorrent:
       dependsOn:
-        - name: app-csi-nfs # the StorageClass of the media
+        - name: app-csi-nfs # the StorageClass of the downloads
           namespace: csi-nfs
       values:
         resources:
@@ -47,9 +81,14 @@ resources:
             qbittorrent-template:
               data:
                 qBittorrent.conf: |
+                  [AutoRun]
+                  enabled=true
+                  program=python3 /scripts/fim-finished.py %K
+
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
                   Session\Port=6881
+                  Session\ProxyPeerConnections=true
                   Session\TempPath=/data/downloads/temp
                   Session\TempPathEnabled=true
 
@@ -59,8 +98,18 @@ resources:
                   [Meta]
                   MigrationVersion=12
 
+                  [Network]
+                  PortForwardingEnabled=false
+                  Proxy\HostnameLookupEnabled=true
+                  Proxy\IP=edge-egress.edge.svc.cluster.local
+                  Proxy\Port=1080
+                  Proxy\Profiles\BitTorrent=true
+                  Proxy\Profiles\Misc=true
+                  Proxy\Profiles\RSS=true
+                  Proxy\Type=SOCKS5
+
                   [WebUI]
-                  AuthSubnetWhitelist=10.42.0.0/16
+                  AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
                   AuthSubnetWhitelistEnabled=true
                   Port=8080
 
@@ -71,9 +120,9 @@ resources:
                 requests:
                   storage: 1Gi
 
-            # the media of the NAS, shared with radarr, sonarr and jellyfin: the size is not used
-            qbittorrent-media:
-              storageClassName: nfs-media
+            # the downloads on the NAS, shared with radarr and sonarr: the size is not used
+            qbittorrent-downloads:
+              storageClassName: nfs-downloads
               accessModes: [ReadWriteMany]
               resources:
                 requests:
@@ -111,6 +160,21 @@ resources:
                           name: template
                           mountPath: /template
                           readOnly: true
+                    # the binary of fim for the hook of the finished torrents (the home of fim is in the same volume)
+                    fim:
+                      name: fim
+                      image: ghcr.io/becloudless/fim:0.0.0 # built from docker/misc/fim: replace it by the tag that CI publishes
+                      command: [ sh, -c, "mkdir -p /fim/home && cp /usr/bin/fim /fim/fim" ]
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        fim:
+                          name: fim
+                          mountPath: /fim
                   containers:
                     qbittorrent:
                       name: qbittorrent
@@ -118,11 +182,24 @@ resources:
                       ports:
                         http:
                           containerPort: 8080
+                        peers-tcp:
+                          containerPort: 6881
+                        peers-udp:
+                          containerPort: 6881
+                          protocol: UDP
                       env:
                         TZ: Europe/Paris
                         QBT_LEGAL_NOTICE: confirm
+                        CATEGORIES: radarr sonarr # the torrents that fim sums when they finish (the one of the hook)
                       probe:
                         tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe fails
+                      # when the NFS mount is stale (`test` gets ESTALE, the server restarted with other file handles)
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "ls /data/downloads > /dev/null" ]
+                        timeoutSeconds: 10
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -133,18 +210,32 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        media:
-                          name: media
-                          mountPath: /data
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                        fim:
+                          name: fim
+                          mountPath: /fim
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:qbittorrent-config
-                    media:
-                      name: media
+                    downloads:
+                      name: downloads
                       persistentVolumeClaim:
-                        claimName: ref:qbittorrent-media
+                        claimName: ref:qbittorrent-downloads
+                    fim:
+                      name: fim
+                      emptyDir: {}
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:qbittorrent-scripts
                     template:
                       name: template
                       configMap:
@@ -155,6 +246,11 @@ resources:
               ports:
                 http:
                   port: 8080
+                peers-tcp: # published by the edge nodes
+                  port: 6881
+                peers-udp:
+                  port: 6881
+                  protocol: UDP
 
 expose:
   qbittorrent:

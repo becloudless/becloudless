@@ -8,17 +8,24 @@
 #  - SSO with Authelia: the users are created at their first login from their email, with the default permissions (an existing user
 #    with the same email has to link its account in its profile, `Linked Accounts`).
 #  - the `admin` container creates the administrator of seerr once, from the jellyfin one (the first user of seerr is its administrator),
-#    then turns the password and jellyfin logins off: only the Authelia login is left. The administrator account can not sign in anymore,
-#    give the administrator permissions to your Authelia user (created at its first login, `Users`) with the API key of seerr
-#    (`main.apiKey` of `/app/config/settings.json`): `PUT /api/v1/user` with `{"ids": [<id>], "permissions": 2}` and the header `X-Api-Key`.
+#    then turns the password and jellyfin logins off: only the Authelia login is left. The administrator account can not sign in anymore:
+#    nobody is an administrator by default, the admin is gained on demand with app-su (see `approvers`).
 #  - the `arr` container connects Sonarr and Radarr (app-sonarr and app-radarr have to be deployed with it) to seerr by its API, with their API
 #    keys (copied by external-secrets from the secret `<app>-api` of each app, which only lets seerr read this one), and keeps them connected
 #    (every 10 minutes): the default quality profile (`HD-1080p`, else the first one) and the first root folder of the app are used when
-#    the server is added, then the ones chosen in the UI are kept. A server without root folder is completed once the folder is added to
-#    Sonarr or Radarr (there is none by default: the media volumes are not part of the charts).
+#    the server is added (for Sonarr, the animes go to `/data/Media/Anime-Shows`), then the ones chosen in the UI are kept. A server without
+#    root folder is completed once the folder is added to Sonarr or Radarr (see their `connect` container). Seerr has no folder of the animes
+#    for Radarr: the folder of a movie (`Movies` by default, or `Anime-Movies`) is chosen in the advanced options of the request.
+#  - the `approvers` container gives the right to approve the requests (`MANAGE_REQUESTS`, NOT the administrator) to the members of the lldap
+#    group `role_seerr_approver` (they need `app_seerr` to log in), and takes it from the others, every minute. It reads lldap with the user
+#    `seerr-approvers` (password copied by external-secrets from `lldap-seerr-approvers`), and matches the users by their seerr username (the
+#    lldap id, the preferred_username of Authelia): a member gets it within a minute after its first login. The same way, the members of
+#    `adm_seerr` (the admin gained for one hour with app-su, `su` of the user) are administrators of seerr (`ADMIN`), and are not anymore
+#    when the lease ends (reload the page, no new login needed). The owner (user 1) is never touched, nor the other permissions. Nothing
+#    changes when lldap fails or a group does not exist.
 # The OIDC support is not released yet: it is the preview image of the pull request https://github.com/seerr-team/seerr/pull/2715
 # (pinned by digest, the tag is moved by its authors). Go back to a release (and to the `oidc` settings of its UI) once it is released.
-# The scripts of the containers are the files `files/configure.js`, `files/admin.js` and `files/arr.js` (the ConfigMap `seerr-scripts`, see `templates/loader.yaml`).
+# The scripts of the containers are the files `files/configure.js`, `files/admin.js`, `files/arr.js` and `files/approvers.js` (the ConfigMap `seerr-scripts`, see `templates/loader.yaml`).
 
 resources:
 
@@ -57,6 +64,11 @@ resources:
             radarr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": radarr, "k8s:app.kubernetes.io/instance": radarr, "k8s:app.kubernetes.io/component": radarr}
           toPorts: [7878]
+        lldap: # the `approvers` container reads the members of `role_seerr_approver`
+          toEndpoints:
+            lldap:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": lldap, "k8s:app.kubernetes.io/instance": lldap, "k8s:app.kubernetes.io/component": lldap}
+          toPorts: [17170]
         tmdb: # the metadata (api) and the posters (images, when the image cache is enabled)
           toFQDNs:
             api: {matchName: api.themoviedb.org}
@@ -100,6 +112,8 @@ resources:
           namespace: sonarr
         - name: radarr-pre # the API key and the right to read it
           namespace: radarr
+        - name: app-lldap # the password of the `seerr-approvers` user and the right to read it
+          namespace: lldap
       values:
         resources:
           serviceAccounts:
@@ -108,6 +122,8 @@ resources:
             sonarr-reader:
               automountServiceAccountToken: false
             radarr-reader:
+              automountServiceAccountToken: false
+            lldap-reader:
               automountServiceAccountToken: false
 
           secretStores:
@@ -147,6 +163,18 @@ resources:
                   auth:
                     serviceAccount:
                       name: ref:radarr-reader
+            lldap:
+              provider:
+                kubernetes:
+                  remoteNamespace: lldap
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:lldap-reader
 
           externalSecrets:
             # password of the `admin` user of jellyfin, generated by the jellyfin chart
@@ -179,6 +207,16 @@ resources:
                   remoteRef:
                     key: radarr-api
                     property: api-key
+            # the password of the `seerr-approvers` user of lldap, generated by the lldap chart
+            seerr-lldap:
+              refreshInterval: 1h
+              secretStoreRef: ref:lldap
+              data:
+                password:
+                  secretKey: password
+                  remoteRef:
+                    key: lldap-seerr-approvers
+                    property: password
 
     seerr:
       dependsOn:
@@ -311,6 +349,7 @@ resources:
                       env:
                         SONARR_EXTERNAL_URL: https://sonarr.{{ .Values.app.domain }}
                         RADARR_EXTERNAL_URL: https://radarr.{{ .Values.app.domain }}
+                        SONARR_ANIME_ROOT_FOLDER: /data/Media/Anime-Shows # the root folder of the animes, created in app-sonarr
                         SONARR_API_KEY:
                           secretKeyRef:
                             name: ref:seerr-sonarr
@@ -319,6 +358,35 @@ resources:
                           secretKeyRef:
                             name: ref:seerr-radarr
                             key: api-key
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /app/config
+                          readOnly: true
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                    # gives the right to approve the requests to the members of `role_seerr_approver` of lldap (it only reads the API key of seerr in its settings)
+                    approvers:
+                      name: approvers
+                      image: ghcr.io/seerr-team/seerr:preview-new-oidc@sha256:2b714a6d17590b554d388d70adc6c4ea6507d9367c23eb42e4319693b55aa054
+                      command: [ node, /scripts/approvers.js ]
+                      env:
+                        LLDAP_URL: http://lldap.lldap.svc.cluster.local:17170
+                        LLDAP_USERNAME: seerr-approvers
+                        LLDAP_PASSWORD:
+                          secretKeyRef:
+                            name: ref:seerr-lldap
+                            key: password
+                        APPROVER_GROUP: role_seerr_approver
+                        ADMIN_GROUP: adm_seerr # the admin gained on demand with app-su
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000

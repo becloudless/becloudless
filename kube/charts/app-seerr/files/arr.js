@@ -5,7 +5,7 @@ const seerr = 'http://127.0.0.1:5055/api/v1';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const servers = [
-  { kind: 'sonarr', name: 'Sonarr', host: 'sonarr.sonarr', port: 8989, key: env.SONARR_API_KEY, url: env.SONARR_EXTERNAL_URL },
+  { kind: 'sonarr', name: 'Sonarr', host: 'sonarr.sonarr', port: 8989, key: env.SONARR_API_KEY, url: env.SONARR_EXTERNAL_URL, animeFolder: env.SONARR_ANIME_ROOT_FOLDER },
   { kind: 'radarr', name: 'Radarr', host: 'radarr.radarr', port: 7878, key: env.RADARR_API_KEY, url: env.RADARR_EXTERNAL_URL },
 ];
 
@@ -37,6 +37,8 @@ async function connect(s) {
   // what was chosen in the UI stays while it exists, the defaults are used otherwise
   const profile = profiles.find((p) => p.id === kept.activeProfileId) || profiles.find((p) => p.name === 'HD-1080p') || profiles[0];
   const folder = folders.find((f) => f.path === kept.activeDirectory) || folders[0];
+  // Sonarr only: the requests of animes go to their own root folder (the one of seerr, when it was chosen in the UI and still exists)
+  const animeFolder = s.animeFolder && (folders.find((f) => f.path === kept.activeAnimeDirectory) || folders.find((f) => f.path === s.animeFolder));
   const defaults = s.kind === 'sonarr'
     ? { seriesType: 'standard', animeSeriesType: 'anime', enableSeasonFolders: true, monitorNewItems: 'all' }
     : { minimumAvailability: 'released' };
@@ -54,6 +56,7 @@ async function connect(s) {
     activeProfileId: profile.id,
     activeProfileName: profile.name,
     activeDirectory: folder ? folder.path : '',
+    ...(animeFolder ? { activeAnimeDirectory: animeFolder.path } : {}),
   });
 
   if (!existing) {

@@ -229,15 +229,36 @@ resources:
             library:
               existingClaim: immich-data
 
+        # shared by the server and the machine learning, like `controllers`
+        persistence:
+          tmp: # the root filesystem is read only
+            type: emptyDir
+            globalMounts:
+              - path: /tmp
+
         controllers:
           main:
             pod:
               annotations:
                 policy.bcl.tf/skipPodSetHostUsers: "true" # the volumes are NFS (ReadWriteMany), they can not be id-mapped into a user namespace
+              # The images run as root by default, they do not need to: the server only writes in the library (`/data`) and in `/tmp`, the
+              # machine learning in its cache (`/cache`) and in `/tmp` (the models are downloaded there, `HOME` is not written). Checked
+              # with the images (v2.5.6) as 1000:1000 with a read only root filesystem: startup, migrations, upload of a photo and of a
+              # video (thumbnails), face detection and CLIP with the download of the models. `fsGroup` is not applied to the volumes
+              # (ReadWriteMany, NFS of Longhorn): an existing library has to belong to 1000 (a new one is made by the server as 1000).
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
             containers:
               main:
                 image:
                   tag: v2.5.6
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: [ALL]
                 env:
                   TZ: Europe/Paris
                   PGUSER: app

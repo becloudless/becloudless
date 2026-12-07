@@ -36,6 +36,15 @@ spec:
         protocol: TCP
   - toEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: lldap
+        k8s:app.kubernetes.io/instance: lldap
+        k8s:io.kubernetes.pod.namespace: lldap
+    toPorts:
+    - ports:
+      - port: "17170"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
         cnpg.io/cluster: seerr-postgresql
     toPorts:
     - ports:
@@ -165,6 +174,9 @@ spec:
           seerr-jellyfin:
             name: seerr-jellyfin
             namespace: default
+          seerr-lldap:
+            name: seerr-lldap
+            namespace: default
           seerr-oidc:
             name: seerr-oidc
             namespace: default
@@ -181,6 +193,9 @@ spec:
           jellyfin:
             name: jellyfin
             namespace: default
+          lldap:
+            name: lldap
+            namespace: default
           radarr:
             name: radarr
             namespace: default
@@ -193,6 +208,9 @@ spec:
             namespace: default
           jellyfin-reader:
             name: jellyfin-reader
+            namespace: default
+          lldap-reader:
+            name: lldap-reader
             namespace: default
           radarr-reader:
             name: radarr-reader
@@ -254,6 +272,86 @@ spec:
                 }
                 idle();
               })();
+            approvers.js: |-
+              const fs = require('fs');
+              const env = process.env;
+              const file = '/app/config/settings.json';
+              const seerr = 'http://127.0.0.1:5055/api/v1';
+              const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+              const ADMIN = 2;
+              const MANAGE_REQUESTS = 16;
+
+              async function call(method, url, headers, body) {
+                const res = await fetch(url, {
+                  method: method,
+                  headers: Object.assign({ 'Content-Type': 'application/json', Accept: 'application/json' }, headers),
+                  body: body === undefined ? undefined : JSON.stringify(body),
+                  signal: AbortSignal.timeout(30000),
+                });
+                if (!res.ok) throw new Error(method + ' ' + url + ': ' + res.status + ' ' + (await res.text()).slice(0, 200));
+                const text = await res.text();
+                return text ? JSON.parse(text) : undefined;
+              }
+
+              // the ids of the members of the groups, by name. It fails when lldap does not answer or when a group does not exist (nothing is changed then)
+              async function members(names) {
+                const login = await call('POST', env.LLDAP_URL + '/auth/simple/login', {}, { username: env.LLDAP_USERNAME, password: env.LLDAP_PASSWORD });
+                const res = await call('POST', env.LLDAP_URL + '/api/graphql', { Authorization: 'Bearer ' + login.token }, {
+                  query: 'query { groups { displayName users { id } } }',
+                });
+                if (!res || !res.data || !res.data.groups) throw new Error('lldap: no groups in the answer');
+                const sets = {};
+                for (const name of names) {
+                  const group = res.data.groups.find((g) => g.displayName === name);
+                  if (!group) throw new Error('lldap: the group ' + name + ' does not exist');
+                  sets[name] = new Set(group.users.map((u) => u.id.toLowerCase()));
+                }
+                return sets;
+              }
+
+              // gives or takes `MANAGE_REQUESTS` (members of APPROVER_GROUP) and `ADMIN` (members of ADMIN_GROUP: the admin gained with app-su) and
+              // nothing else of the permissions of the users. Returns what it changed. The owner (id 1) is not modifiable.
+              async function sync() {
+                const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+                const key = (settings.main || {}).apiKey;
+                if (!key) throw new Error('seerr has no API key yet');
+                const groups = await members([env.APPROVER_GROUP, env.ADMIN_GROUP]);
+                const headers = { 'X-Api-Key': key };
+
+                const changes = [];
+                const users = (await call('GET', seerr + '/user?take=1000&skip=0', headers)).results;
+                for (const u of users) {
+                  if (u.id === 1 || !u.username) continue;
+                  const name = u.username.toLowerCase();
+                  let permissions = u.permissions;
+                  permissions = groups[env.APPROVER_GROUP].has(name) ? permissions | MANAGE_REQUESTS : permissions & ~MANAGE_REQUESTS;
+                  permissions = groups[env.ADMIN_GROUP].has(name) ? permissions | ADMIN : permissions & ~ADMIN;
+                  if (permissions === u.permissions) continue;
+                  await call('POST', seerr + '/user/' + u.id + '/settings/permissions', headers, { permissions: permissions });
+                  changes.push(u.username + ' ' + u.permissions + '->' + permissions);
+                }
+                return changes;
+              }
+
+              (async () => {
+                let last;
+                for (;;) {
+                  let delay = 60000;
+                  let state;
+                  try {
+                    const changes = await sync();
+                    state = 'synced';
+                    if (changes.length > 0) console.log('approvers changed: ' + changes.join(' '));
+                  } catch (e) {
+                    state = 'not synced: ' + e.message;
+                    delay = 30000;
+                  }
+                  if (last !== state) console.log(state);
+                  last = state;
+                  await sleep(delay);
+                }
+              })();
             arr.js: |-
               const fs = require('fs');
               const env = process.env;
@@ -262,7 +360,7 @@ spec:
               const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
               const servers = [
-                { kind: 'sonarr', name: 'Sonarr', host: 'sonarr.sonarr', port: 8989, key: env.SONARR_API_KEY, url: env.SONARR_EXTERNAL_URL },
+                { kind: 'sonarr', name: 'Sonarr', host: 'sonarr.sonarr', port: 8989, key: env.SONARR_API_KEY, url: env.SONARR_EXTERNAL_URL, animeFolder: env.SONARR_ANIME_ROOT_FOLDER },
                 { kind: 'radarr', name: 'Radarr', host: 'radarr.radarr', port: 7878, key: env.RADARR_API_KEY, url: env.RADARR_EXTERNAL_URL },
               ];
 
@@ -294,6 +392,8 @@ spec:
                 // what was chosen in the UI stays while it exists, the defaults are used otherwise
                 const profile = profiles.find((p) => p.id === kept.activeProfileId) || profiles.find((p) => p.name === 'HD-1080p') || profiles[0];
                 const folder = folders.find((f) => f.path === kept.activeDirectory) || folders[0];
+                // Sonarr only: the requests of animes go to their own root folder (the one of seerr, when it was chosen in the UI and still exists)
+                const animeFolder = s.animeFolder && (folders.find((f) => f.path === kept.activeAnimeDirectory) || folders.find((f) => f.path === s.animeFolder));
                 const defaults = s.kind === 'sonarr'
                   ? { seriesType: 'standard', animeSeriesType: 'anime', enableSeasonFolders: true, monitorNewItems: 'all' }
                   : { minimumAvailability: 'released' };
@@ -311,6 +411,7 @@ spec:
                   activeProfileId: profile.id,
                   activeProfileName: profile.name,
                   activeDirectory: folder ? folder.path : '',
+                  ...(animeFolder ? { activeAnimeDirectory: animeFolder.path } : {}),
                 });
 
                 if (!existing) {
@@ -498,6 +599,36 @@ spec:
                       mountPath: /scripts
                       name: scripts
                       readOnly: true
+                approvers:
+                  command:
+                  - node
+                  - /scripts/approvers.js
+                  env:
+                    ADMIN_GROUP: adm_seerr
+                    APPROVER_GROUP: role_seerr_approver
+                    LLDAP_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:seerr-lldap
+                    LLDAP_URL: http://lldap.lldap.svc.cluster.local:17170
+                    LLDAP_USERNAME: seerr-approvers
+                  image: ghcr.io/seerr-team/seerr:preview-new-oidc@sha256:2b714a6d17590b554d388d70adc6c4ea6507d9367c23eb42e4319693b55aa054
+                  name: approvers
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /app/config
+                      name: config
+                      readOnly: true
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
                 arr:
                   command:
                   - node
@@ -508,6 +639,7 @@ spec:
                         key: api-key
                         name: ref:seerr-radarr
                     RADARR_EXTERNAL_URL: https://radarr.test.com
+                    SONARR_ANIME_ROOT_FOLDER: /data/Media/Anime-Shows
                     SONARR_API_KEY:
                       secretKeyRef:
                         key: api-key
@@ -710,6 +842,9 @@ spec:
           seerr-jellyfin:
             name: seerr-jellyfin
             namespace: default
+          seerr-lldap:
+            name: seerr-lldap
+            namespace: default
           seerr-oidc:
             name: seerr-oidc
             namespace: default
@@ -726,6 +861,9 @@ spec:
           jellyfin:
             name: jellyfin
             namespace: default
+          lldap:
+            name: lldap
+            namespace: default
           radarr:
             name: radarr
             namespace: default
@@ -738,6 +876,9 @@ spec:
             namespace: default
           jellyfin-reader:
             name: jellyfin-reader
+            namespace: default
+          lldap-reader:
+            name: lldap-reader
             namespace: default
           radarr-reader:
             name: radarr-reader
@@ -865,6 +1006,8 @@ spec:
     namespace: sonarr
   - name: radarr-pre
     namespace: radarr
+  - name: app-lldap
+    namespace: lldap
   - name: authelia-pre
     namespace: authelia
   driftDetection:
@@ -927,6 +1070,9 @@ spec:
           seerr-jellyfin:
             name: seerr-jellyfin
             namespace: default
+          seerr-lldap:
+            name: seerr-lldap
+            namespace: default
           seerr-oidc:
             name: seerr-oidc
             namespace: default
@@ -943,6 +1089,9 @@ spec:
           jellyfin:
             name: jellyfin
             namespace: default
+          lldap:
+            name: lldap
+            namespace: default
           radarr:
             name: radarr
             namespace: default
@@ -955,6 +1104,9 @@ spec:
             namespace: default
           jellyfin-reader:
             name: jellyfin-reader
+            namespace: default
+          lldap-reader:
+            name: lldap-reader
             namespace: default
           radarr-reader:
             name: radarr-reader
@@ -973,6 +1125,15 @@ spec:
               secretKey: password
           refreshInterval: 1h
           secretStoreRef: ref:jellyfin
+        seerr-lldap:
+          data:
+            password:
+              remoteRef:
+                key: lldap-seerr-approvers
+                property: password
+              secretKey: password
+          refreshInterval: 1h
+          secretStoreRef: ref:lldap
         seerr-oidc:
           data:
             client-id:
@@ -1030,6 +1191,18 @@ spec:
                   key: ca.crt
                   name: kube-root-ca.crt
                   type: ConfigMap
+        lldap:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:lldap-reader
+              remoteNamespace: lldap
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
         radarr:
           provider:
             kubernetes:
@@ -1058,6 +1231,8 @@ spec:
         authelia-reader:
           automountServiceAccountToken: false
         jellyfin-reader:
+          automountServiceAccountToken: false
+        lldap-reader:
           automountServiceAccountToken: false
         radarr-reader:
           automountServiceAccountToken: false

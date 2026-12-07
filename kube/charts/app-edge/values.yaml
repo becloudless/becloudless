@@ -7,6 +7,9 @@
 #   client -> edge node (haproxy: the `tcp` ports, 25/465/993 for a mail server) -> tunnel -> this pod -> the service of the mail server
 #   client -> edge node (nginx: the `udp` ports, the media of the calls) -> tunnel -> this pod (nginx, a session for each client) -> the service of the server
 #   mail server -> this pod (service `edge-relay`: the outgoing mails) -> tunnel -> postfix of an edge node -> the internet, from the address of the edge node
+#   torrent client -> this pod (service `edge-egress`: SOCKS5, TCP and UDP) -> tunnel -> NAT of an edge node -> the internet, from the address of the edge node
+#     (with the `tcp` and `udp` ports of the client published by the edge node: its peers see one address, in and out, and nothing leaves the cluster
+#     by its own address)
 #
 # The pod dials every edge node (the edge nodes only listen), so the cluster needs no open port nor public address. Each haproxy sends the address of the
 # client with the PROXY protocol (v2): the edge node to this pod, this pod to the Gateway, which takes it as the address of the client (it is logged and
@@ -68,6 +71,22 @@ udpPortOffset: 10000
 # The relay of the outgoing mails: the Service `edge-relay` (port 2525) sends to the postfix of the edge nodes (`bcl.edge.relay`,
 # same port), so the mails leave from the public address of an edge node (one of them, in turn).
 
+# The ports of the Gateway other than 80 and 443 (a TCPRoute, e.g. the relay of syncthing), by name: the LoadBalancer Service and this pod do not carry
+# them by themselves because the Gateway takes the PROXY header on every port (see above), and the address of the LoadBalancer is the one of the
+# Gateway. Each one needs, in the values of the cluster, its port in the Service `edge` (`resources.fluxHelmReleases.edge.values.resources.services.edge.ports`) and
+# the Cilium rules for it in `resources.ciliumNetworkPolicies.edge` (`ingress`: the LAN and the cluster, `egress`: the Gateway); only the LAN and the
+# cluster reach them (the edge nodes do not publish them).
+#   syncthing-relay: 22067
+gatewayPorts: {}
+
+# The outgoing connections of the apps through an edge node: a SOCKS5 proxy (the Service `edge-egress`, TCP and UDP) in this pod, whose connections leave from the
+# address of the tunnel of this pod (`tunnel.address`), routed by the tunnel to the edge node `egress.node` (it needs `bcl.edge.egress.enable`: the NAT
+# of the node makes them leave from its public address). Only the torrent client of the cluster (`qbittorrent`) may use it (policy). Everything else of this
+# pod keeps the network of the cluster. Without `egress.node` the proxy has no way out (its connections have no route but the one of the cluster,
+# which the policy of the pod denies): it fails closed.
+egress:
+  node: "" # the name of the edge node in `nodes` (its public key must be set)
+
 # The address of the LoadBalancer Service that takes the connections of the LAN and of the cluster (the former address of the Gateway).
 loadBalancerIP: ""
 
@@ -83,6 +102,17 @@ resources:
         relay: # the mail servers of the cluster: the outgoing mails
           fromEntities: [cluster]
           toPorts: [2525]
+        egress: # the torrent client: the SOCKS5 proxy, and its UDP relay (the port is chosen by the proxy for each association)
+          fromEndpoints:
+            qbittorrent:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": qbittorrent, "k8s:app.kubernetes.io/instance": qbittorrent, "k8s:app.kubernetes.io/component": qbittorrent}
+          toPorts:
+            socks:
+              ports:
+                tcp: {port: "1080", protocol: TCP}
+            udp-relay:
+              ports:
+                udp: {port: "1024", endPort: 65535, protocol: UDP}
       egress:
         gateway: # the connections to the Gateway
           toEntities: [ingress]
@@ -154,6 +184,15 @@ resources:
 
                   backend gateway-https
                     server gateway cilium-gateway-shared.cilium.svc:443 send-proxy-v2
+                  {{- range $name, $port := .Values.gatewayPorts }}
+
+                  frontend lan-{{ $name }}
+                    bind :{{ $port }}
+                    default_backend gateway-{{ $name }}
+
+                  backend gateway-{{ $name }}
+                    server gateway cilium-gateway-shared.cilium.svc:{{ $port }} send-proxy-v2
+                  {{- end }}
 
                   # The `tcp` services: the edge nodes send the PROXY header with the address of their client, it is sent on to the server (it reads
                   # it from this pod only). The name of the server is resolved when it is used: it may not exist yet when this pod starts.
@@ -294,6 +333,28 @@ resources:
                           name: udp-config
                           mountPath: /config
                           readOnly: true
+                    # the SOCKS5 proxy of `egress`: its connections and its UDP relay leave from the address of the tunnel (the interface `wg0` of this
+                    # pod, see `up.sh`)
+                    egress:
+                      name: egress
+                      image: docker.io/gogost/gost:3.3.3 # renovate: versioning=loose
+                      command:
+                        - gost
+                        - -L
+                        - "socks5://:1080?udp=true&udpBufferSize=65535&notls=true&interface={{ .Values.tunnel.address }}"
+                      ports:
+                        socks:
+                          containerPort: 1080
+                      probe:
+                        tcpSocket:
+                          port: socks
+                      securityContext:
+                        runAsNonRoot: true
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                        capabilities:
+                          drop:
+                            all: ALL
                   volumes:
                     wireguard-config:
                       name: wireguard-config
@@ -334,3 +395,12 @@ resources:
                 relay:
                   port: 2525
                   targetPort: 2525
+
+            # the SOCKS5 proxy of the apps that go out through an edge node (`egress`)
+            edge-egress:
+              selector:
+                app.kubernetes.io/component: edge
+              ports:
+                socks:
+                  port: 1080
+                  targetPort: 1080

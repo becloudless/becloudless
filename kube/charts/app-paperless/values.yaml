@@ -135,6 +135,9 @@ resources:
               strategy:
                 type: Recreate
               template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true" # see the securityContext of the container
                 spec:
                   securityContext:
                     fsGroup: 1000 # the `paperless` user of the image
@@ -206,8 +209,9 @@ resources:
                             host: {name: Host, value: localhost}
                       startupProbe:
                         failureThreshold: 120 # 10min, the first start migrates the database
-                      # the image supports to run without root, but the s6-overlay init removes and recreates `/run/s6` of the image
-                      # (a read-only root is refused, and s6 rejects an emptyDir mounted on `/run`: its mode is too open)
+                      # the image supports to run without root, but the s6-overlay init removes and recreates `/run/s6` of the image.
+                      # With `S6_READ_ONLY_ROOT=1` and an emptyDir on `/run` it runs on a read-only root, but s6 rejects the emptyDir
+                      # when `fsGroup` is set (mode 2777 owned by root): the root is writable, the pod skips the policy.
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000

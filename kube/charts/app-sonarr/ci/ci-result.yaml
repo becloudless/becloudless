@@ -129,8 +129,11 @@ spec:
           sonarr-config:
             name: sonarr-config
             namespace: default
-          sonarr-media:
-            name: sonarr-media
+          sonarr-downloads:
+            name: sonarr-downloads
+            namespace: default
+          sonarr-library:
+            name: sonarr-library
             namespace: default
         services:
           sonarr:
@@ -180,8 +183,10 @@ spec:
           data:
             connect.sh: |-
               #!/bin/bash
-              # Connects the app to the media of the cluster, once it answers: its root folder is $ROOT_FOLDER (the library, in the media shared with
-              # the download client, so the imports are hardlinks) and its download client is qBittorrent ($QBITTORRENT_URL, the category $CATEGORY).
+              # Connects the app to the media of the cluster, once it answers: its root folders are $ROOT_FOLDERS (space separated, the first one is the default
+              # one: the folders of the library it manages, in the export of the library) and its download client is qBittorrent ($QBITTORRENT_URL, the
+              # category $CATEGORY, its downloads are in another export, a copy of the server imports them). Its renaming ($RENAME_FIELD of the media
+              # management) is off: an imported file keeps the name it has in the downloads, with the checksum that the hook of qBittorrent put in it.
               set -u
 
               api=http://127.0.0.1:$PORT/api/v3
@@ -191,12 +196,20 @@ spec:
                 curl -fsS -m 30 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data "$3"} "$api$2"
               }
 
-              root_folder() {
-                if call GET /rootfolder | jq -e --arg p "$ROOT_FOLDER" 'any(.[]; .path == $p)' > /dev/null; then
-                  echo "root folder $ROOT_FOLDER exists"
-                  return 0
-                fi
-                call POST /rootfolder "$(jq -nc --arg p "$ROOT_FOLDER" '{path: $p}')" > /dev/null && echo "root folder $ROOT_FOLDER is added"
+              root_folders() {
+                local folder existing failed=0
+                existing=$(call GET /rootfolder) || return 1
+                for folder in $ROOT_FOLDERS; do
+                  if jq -e --arg p "$folder" 'any(.[]; .path == $p)' <<< "$existing" > /dev/null; then
+                    echo "root folder $folder exists"
+                  elif call POST /rootfolder "$(jq -nc --arg p "$folder" '{path: $p}')" > /dev/null; then
+                    echo "root folder $folder is added"
+                  else
+                    echo "root folder $folder: not added"
+                    failed=1
+                  fi
+                done
+                return $failed
               }
 
               download_client() {
@@ -223,10 +236,21 @@ spec:
                 fi
               }
 
+              media_management() {
+                local existing
+                existing=$(call GET /config/naming) || return 1
+                if [ "$(jq -r --arg f "$RENAME_FIELD" '.[$f]' <<< "$existing")" = false ]; then
+                  echo "the renaming is off"
+                  return 0
+                fi
+                call PUT "/config/naming/$(jq -r '.id' <<< "$existing")" "$(jq -c --arg f "$RENAME_FIELD" '.[$f] = false' <<< "$existing")" > /dev/null && echo "the renaming is turned off"
+              }
+
               while true; do
                 failed=0
-                root_folder || { echo "root folder: not set"; failed=1; }
+                root_folders || { echo "root folders: not all set"; failed=1; }
                 download_client || { echo "download client: not set"; failed=1; }
+                media_management || { echo "media management: not set"; failed=1; }
                 if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
               done
       deployments:
@@ -253,15 +277,36 @@ spec:
                     CATEGORY_FIELD: tvCategory
                     PORT: "8989"
                     QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
-                    ROOT_FOLDER: /data/library/tv
+                    RENAME_FIELD: renameEpisodes
+                    ROOT_FOLDERS: /data/Media/Shows /data/Media/Anime-Shows
                   image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171
+                  livenessProbe:
+                    exec:
+                      command:
+                      - curl
+                      - -fs
+                      - -m
+                      - "5"
+                      - http://127.0.0.1:8989/ping
+                    timeoutSeconds: 10
                   name: connect
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
                         all: ALL
                     runAsGroup: 1000
                     runAsUser: 1000
+                  startupProbe:
+                    exec:
+                      command:
+                      - curl
+                      - -fs
+                      - -m
+                      - "5"
+                      - http://127.0.0.1:8989/ping
+                    failureThreshold: 60
+                    timeoutSeconds: 10
                   volumeMounts:
                     scripts:
                       mountPath: /scripts
@@ -295,7 +340,15 @@ spec:
                     SONARR__UPDATE__MECHANISM: Docker
                     TMPDIR: /tmp
                     TZ: Europe/Paris
-                  image: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls329
+                  image: ghcr.io/linuxserver/sonarr:4.0.20.3014-ls8
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - ls /data/downloads /data/Media > /dev/null && curl -fs -m
+                        5 http://127.0.0.1:8989/ping
+                    timeoutSeconds: 10
                   name: sonarr
                   ports:
                     http:
@@ -303,6 +356,7 @@ spec:
                   probe:
                     httpGet:
                       path: /ping
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
@@ -313,9 +367,12 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    media:
-                      mountPath: /data
-                      name: media
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
+                    library:
+                      mountPath: /data/Media
+                      name: library
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch
@@ -324,10 +381,14 @@ spec:
                   name: config
                   persistentVolumeClaim:
                     claimName: ref:sonarr-config
-                media:
-                  name: media
+                downloads:
+                  name: downloads
                   persistentVolumeClaim:
-                    claimName: ref:sonarr-media
+                    claimName: ref:sonarr-downloads
+                library:
+                  name: library
+                  persistentVolumeClaim:
+                    claimName: ref:sonarr-library
                 scripts:
                   configMap:
                     name: ref:sonarr-scripts
@@ -338,13 +399,20 @@ spec:
             requests:
               storage: 5Gi
           storageClassName: longhorn-files
-        sonarr-media:
+        sonarr-downloads:
           accessModes:
           - ReadWriteMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-downloads
+        sonarr-library:
+          accessModes:
+          - ReadWriteMany
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: nfs-library
       services:
         sonarr:
           ports:
@@ -411,8 +479,11 @@ spec:
           sonarr-config:
             name: sonarr-config
             namespace: default
-          sonarr-media:
-            name: sonarr-media
+          sonarr-downloads:
+            name: sonarr-downloads
+            namespace: default
+          sonarr-library:
+            name: sonarr-library
             namespace: default
         services:
           sonarr:
@@ -590,8 +661,11 @@ spec:
           sonarr-config:
             name: sonarr-config
             namespace: default
-          sonarr-media:
-            name: sonarr-media
+          sonarr-downloads:
+            name: sonarr-downloads
+            namespace: default
+          sonarr-library:
+            name: sonarr-library
             namespace: default
         services:
           sonarr:
@@ -698,8 +772,11 @@ spec:
           sonarr-config:
             name: sonarr-config
             namespace: default
-          sonarr-media:
-            name: sonarr-media
+          sonarr-downloads:
+            name: sonarr-downloads
+            namespace: default
+          sonarr-library:
+            name: sonarr-library
             namespace: default
         services:
           sonarr:

@@ -7,7 +7,6 @@
       # module `bcl.edge` (set its options), the role is the host around it.
       bcl.edge.enable = true;
 
-      bcl.role.setAdminPassword = true; # being able to log in to console
       security.sudo.wheelNeedsPassword = false;
 
       # a node on the internet has its disk encrypted (unlocked through the SSH of the initrd)

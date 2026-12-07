@@ -141,11 +141,6 @@ spec:
           policy: two_factor
           subject:
           - - group:app_fluxwebhook
-        - domain:
-          - rutorrent.test.com
-          policy: two_factor
-          subject:
-          - - group:app_rutorrent
         - domain_regex:
           - ^(?P<User>[a-z0-9-]+)\.syncthing\.test\.com$
           policy: two_factor
@@ -324,6 +319,7 @@ spec:
                 - group:su_longhorn
                 - group:su_mailu
                 - group:su_paperless
+                - group:su_seerr
                 - group:su_tuwunel
             tuwunel_authz:
               default_policy: deny
@@ -742,6 +738,8 @@ spec:
           username: authelia
         remember_me: -1
       storage:
+        encryption_key:
+          secret_name: authelia-generated
         postgres:
           address: tcp://authelia-postgresql-rw
           database: app
@@ -1069,6 +1067,22 @@ spec:
           authelia-oidc-vikunja:
             name: authelia-oidc-vikunja
             namespace: default
+      authelia-purge:
+        ciliumNetworkPolicies:
+          authelia-purge:
+            name: authelia-purge
+            namespace: default
+        configMaps:
+          authelia-purge:
+            name: authelia-purge
+            namespace: default
+        cronJobs:
+          authelia-purge:
+            labels:
+              app.kubernetes.io/component: authelia-purge
+              app.kubernetes.io/instance: authelia-purge
+            name: authelia-purge
+            namespace: default
     resources:
       certManagerCertificates:
         authelia-gateway:
@@ -1226,6 +1240,9 @@ spec:
       authelia:
         matchLabels:
           app.kubernetes.io/name: authelia
+      authelia-purge:
+        matchLabels:
+          app.kubernetes.io/component: authelia-purge
     instances: 2
 ---
 # Source: app-authelia/templates/loader.yaml
@@ -1428,6 +1445,22 @@ spec:
             namespace: default
           authelia-oidc-vikunja:
             name: authelia-oidc-vikunja
+            namespace: default
+      authelia-purge:
+        ciliumNetworkPolicies:
+          authelia-purge:
+            name: authelia-purge
+            namespace: default
+        configMaps:
+          authelia-purge:
+            name: authelia-purge
+            namespace: default
+        cronJobs:
+          authelia-purge:
+            labels:
+              app.kubernetes.io/component: authelia-purge
+              app.kubernetes.io/instance: authelia-purge
+            name: authelia-purge
             namespace: default
     resources:
       certManagerCertificates:
@@ -1713,6 +1746,8 @@ spec:
               fieldName: identity_validation.reset_password.jwt.hmac.key
             session-encryption:
               fieldName: session.encryption.key
+            storage-encryption:
+              fieldName: storage.encryption.key
         authelia-oidc-forgejo:
           fields:
             client-id: {}
@@ -1761,6 +1796,337 @@ spec:
           fields:
             client-id: {}
             secret: {}
+---
+# Source: app-authelia/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: authelia-purge
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: authelia-postgresql
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      authelia-integration:
+        certManagerCertificates:
+          authelia-gateway:
+            name: authelia-gateway
+            namespace: default
+            secretName: tls-authelia-gateway
+        httpRoutes:
+          authelia:
+            name: authelia
+            namespace: default
+        listenerSets:
+          authelia:
+            name: authelia
+            namespace: default
+        referenceGrants:
+          ext-authz:
+            name: ext-authz
+            namespace: default
+      authelia-pre:
+        certManagerCertificates:
+          authelia-jwks:
+            name: authelia-jwks
+            namespace: default
+        externalSecrets:
+          authelia-ldap:
+            name: authelia-ldap
+            namespace: default
+          authelia-mailu:
+            name: authelia-mailu
+            namespace: default
+        roleBindings:
+          forgejo-secrets-reader:
+            name: forgejo-secrets-reader
+            namespace: default
+          grafana-secrets-reader:
+            name: grafana-secrets-reader
+            namespace: default
+          immich-secrets-reader:
+            name: immich-secrets-reader
+            namespace: default
+          jellyfin-secrets-reader:
+            name: jellyfin-secrets-reader
+            namespace: default
+          paperless-secrets-reader:
+            name: paperless-secrets-reader
+            namespace: default
+          seafile-secrets-reader:
+            name: seafile-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
+          sftp-secrets-reader:
+            name: sftp-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
+          vaultwarden-secrets-reader:
+            name: vaultwarden-secrets-reader
+            namespace: default
+          vikunja-secrets-reader:
+            name: vikunja-secrets-reader
+            namespace: default
+        roles:
+          forgejo-secrets-reader:
+            name: forgejo-secrets-reader
+            namespace: default
+          grafana-secrets-reader:
+            name: grafana-secrets-reader
+            namespace: default
+          immich-secrets-reader:
+            name: immich-secrets-reader
+            namespace: default
+          jellyfin-secrets-reader:
+            name: jellyfin-secrets-reader
+            namespace: default
+          paperless-secrets-reader:
+            name: paperless-secrets-reader
+            namespace: default
+          seafile-secrets-reader:
+            name: seafile-secrets-reader
+            namespace: default
+          seerr-secrets-reader:
+            name: seerr-secrets-reader
+            namespace: default
+          sftp-secrets-reader:
+            name: sftp-secrets-reader
+            namespace: default
+          su-secrets-reader:
+            name: su-secrets-reader
+            namespace: default
+          tuwunel-secrets-reader:
+            name: tuwunel-secrets-reader
+            namespace: default
+          vaultwarden-secrets-reader:
+            name: vaultwarden-secrets-reader
+            namespace: default
+          vikunja-secrets-reader:
+            name: vikunja-secrets-reader
+            namespace: default
+        secretStores:
+          lldap:
+            name: lldap
+            namespace: default
+          mailu:
+            name: mailu
+            namespace: default
+        serviceAccounts:
+          lldap-reader:
+            name: lldap-reader
+            namespace: default
+          mailu-reader:
+            name: mailu-reader
+            namespace: default
+        stringSecrets:
+          authelia-generated:
+            name: authelia-generated
+            namespace: default
+          authelia-oidc-forgejo:
+            name: authelia-oidc-forgejo
+            namespace: default
+          authelia-oidc-grafana:
+            name: authelia-oidc-grafana
+            namespace: default
+          authelia-oidc-immich:
+            name: authelia-oidc-immich
+            namespace: default
+          authelia-oidc-jellyfin:
+            name: authelia-oidc-jellyfin
+            namespace: default
+          authelia-oidc-paperless:
+            name: authelia-oidc-paperless
+            namespace: default
+          authelia-oidc-seafile:
+            name: authelia-oidc-seafile
+            namespace: default
+          authelia-oidc-seerr:
+            name: authelia-oidc-seerr
+            namespace: default
+          authelia-oidc-sftp:
+            name: authelia-oidc-sftp
+            namespace: default
+          authelia-oidc-su:
+            name: authelia-oidc-su
+            namespace: default
+          authelia-oidc-tuwunel:
+            name: authelia-oidc-tuwunel
+            namespace: default
+          authelia-oidc-vaultwarden:
+            name: authelia-oidc-vaultwarden
+            namespace: default
+          authelia-oidc-vikunja:
+            name: authelia-oidc-vikunja
+            namespace: default
+      authelia-purge:
+        ciliumNetworkPolicies:
+          authelia-purge:
+            name: authelia-purge
+            namespace: default
+        configMaps:
+          authelia-purge:
+            name: authelia-purge
+            namespace: default
+        cronJobs:
+          authelia-purge:
+            labels:
+              app.kubernetes.io/component: authelia-purge
+              app.kubernetes.io/instance: authelia-purge
+            name: authelia-purge
+            namespace: default
+    resources:
+      ciliumNetworkPolicies:
+        authelia-purge:
+          egress:
+            postgresql:
+              toEndpoints:
+                postgresql:
+                  matchLabels:
+                    cnpg.io/cluster: authelia-postgresql
+              toPorts:
+              - 5432
+          endpointSelector:
+            matchLabels:
+              app.kubernetes.io/component: authelia-purge
+      configMaps:
+        authelia-purge:
+          data:
+            authelia-purge.sh: |-
+              #!/usr/bin/env bash
+              # See the comment of `authelia-purge` in the values of the chart app-authelia.
+              set -euo pipefail
+
+              RETENTION_DAYS=${RETENTION_DAYS:-30} # the rows of `authentication_logs` older than that are deleted
+              BATCH=${BATCH:-10000}                # rows deleted by transaction: the WAL has to fit in the volume of the instances, and the replica follows
+              PAUSE=${PAUSE:-2}                    # seconds between two batches
+              MAX_BATCHES=${MAX_BATCHES:-1000}     # the next run goes on when the backlog is bigger
+              DRY_RUN=${DRY_RUN:-false}
+
+              log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+
+              for v in "$RETENTION_DAYS" "$BATCH" "$PAUSE" "$MAX_BATCHES"; do
+                case "$v" in '' | *[!0-9]*) log "'$v' is not a number"; exit 1 ;; esac
+              done
+
+              sql() { psql --no-psqlrc --tuples-only --no-align --quiet --set ON_ERROR_STOP=1 --command "$1"; }
+
+              old="time < now() - interval '${RETENTION_DAYS} days'"
+
+              if [ "$DRY_RUN" = true ]; then
+                log "would delete $(sql "SELECT count(*) FROM authentication_logs WHERE $old") rows older than ${RETENTION_DAYS} days"
+                exit 0
+              fi
+
+              total=0
+              for ((n = 1; n <= MAX_BATCHES; n++)); do
+                deleted=$(sql "WITH d AS (DELETE FROM authentication_logs WHERE id IN (SELECT id FROM authentication_logs WHERE $old LIMIT $BATCH) RETURNING 1) SELECT count(*) FROM d")
+                total=$((total + deleted))
+                [ "$deleted" -ge "$BATCH" ] || break
+                sleep "$PAUSE"
+              done
+              log "deleted $total rows older than ${RETENTION_DAYS} days"
+      cronJobs:
+        authelia-purge:
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 3300
+              backoffLimit: 1
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/component: authelia-purge
+                spec:
+                  automountServiceAccountToken: false
+                  containers:
+                    purge:
+                      command:
+                      - bash
+                      - /scripts/authelia-purge.sh
+                      env:
+                        HOME: /tmp
+                        PGDATABASE: app
+                        PGHOST: authelia-postgresql-rw
+                        PGPASSWORD:
+                          secretKeyRef:
+                            key: password
+                            name: authelia-postgresql-app
+                        PGSSLMODE: verify-full
+                        PGSSLROOTCERT: /dbcert/ca.crt
+                        PGUSER: app
+                        RETENTION_DAYS: "30"
+                      image: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie
+                      name: purge
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        capabilities:
+                          drop:
+                            all: ALL
+                        readOnlyRootFilesystem: true
+                      volumeMounts:
+                        dbcert:
+                          mountPath: /dbcert
+                          name: dbcert
+                          readOnly: true
+                        script:
+                          mountPath: /scripts
+                          name: script
+                          readOnly: true
+                  restartPolicy: Never
+                  securityContext:
+                    runAsGroup: 65534
+                    runAsNonRoot: true
+                    runAsUser: 65534
+                    seccompProfile:
+                      type: RuntimeDefault
+                  volumes:
+                    dbcert:
+                      name: dbcert
+                      secret:
+                        items:
+                        - key: ca.crt
+                          path: ca.crt
+                        secretName: authelia-postgresql-ca
+                    script:
+                      configMap:
+                        name: authelia-purge
+                      name: script
+          schedule: 17 3 * * *
 ---
 # Source: app-authelia/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2

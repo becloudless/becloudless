@@ -130,8 +130,6 @@ in
       k9s
       etcd
       ssh-to-age
-      mergerfs
-      inputs.fim.packages.${pkgs.stdenv.hostPlatform.system}.fim
     ];
 
     programs.bash.interactiveShellInit = lib.mkIf (config.users.users.root.shell == pkgs.bash) ''

@@ -7,13 +7,35 @@ metadata:
   namespace: default
 spec:
   egress:
-  - toEntities:
-    - world
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/instance: edge
+        k8s:io.kubernetes.pod.namespace: edge
+    toPorts:
+    - ports:
+      - endPort: 65535
+        port: "1024"
+        protocol: UDP
+    - ports:
+      - port: "1080"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: qbittorrent
       app.kubernetes.io/instance: qbittorrent
   ingress:
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/instance: edge
+        k8s:io.kubernetes.pod.namespace: edge
+    toPorts:
+    - ports:
+      - port: "6881"
+        protocol: TCP
+      - port: "6881"
+        protocol: UDP
   - fromEntities:
     - ingress
     - host
@@ -77,6 +99,9 @@ spec:
     refs:
       qbittorrent:
         configMaps:
+          qbittorrent-scripts:
+            name: qbittorrent-scripts
+            namespace: default
           qbittorrent-template:
             name: qbittorrent-template
             namespace: default
@@ -91,8 +116,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-media:
-            name: qbittorrent-media
+          qbittorrent-downloads:
+            name: qbittorrent-downloads
             namespace: default
         services:
           qbittorrent:
@@ -114,12 +139,106 @@ spec:
             namespace: default
     resources:
       configMaps:
+        qbittorrent-scripts:
+          data:
+            fim-finished.py: |-
+              #!/usr/bin/env python3
+              # Run by qBittorrent when a torrent finishes (`[AutoRun]` of its configuration), see the header of the values of the chart app-qbittorrent.
+              # Puts the checksum of the video files of the torrents of the categories of the apps in their names: `<name>-<sum>.<ext>`, the
+              # `filename` strategy of fim (https://github.com/becloudless/file-integrity-manager). The files are renamed by qBittorrent (WebUI API), not
+              # on the disk: the torrent goes on seeding them. The torrent is moved to the category `<category>-hashing` while it is done, the apps
+              # do not see it complete before.
+              import fcntl
+              import json
+              import os
+              import re
+              import subprocess
+              import sys
+              import urllib.error
+              import urllib.parse
+              import urllib.request
+
+              API = "http://127.0.0.1:8080/api/v2"  # the pod is let in without a login (`AuthSubnetWhitelist`)
+              FIM = "/fim/fim"
+              HASH = "crc32-ieee"  # the default hash of fim
+              SUM = re.compile(r"-[0-9a-f]{8}$", re.I)  # the end of the name (without its extension) of a file that has its sum, `[0-9a-f]` as long as the hash
+              HOLD = "-hashing"
+              CATEGORIES = os.environ.get("CATEGORIES", "").split()
+              FILES = re.compile(os.environ.get("FILES", r"\.(mkv|mp4|m4v|avi|mov|wmv|mpg|mpeg|ts|m2ts|webm)$"), re.I)
+
+
+              def log(message):
+                  # the program has no output, qBittorrent runs it detached: the log of the container is the stdout of the process 1
+                  try:
+                      with open("/proc/1/fd/1", "w") as out:
+                          out.write(f"fim: {message}\n")
+                  except OSError:
+                      print(f"fim: {message}", file=sys.stderr)
+
+
+              def api(path, params, post=False):
+                  query = urllib.parse.urlencode(params)
+                  request = urllib.request.Request(f"{API}/{path}" if post else f"{API}/{path}?{query}", data=query.encode() if post else None)
+                  with urllib.request.urlopen(request, timeout=60) as response:
+                      return response.read()
+
+
+              def sum_of(path):
+                  result = subprocess.run([FIM, "sum", "-a", HASH, path], capture_output=True, text=True, check=True, env={**os.environ, "HOME": "/fim/home"})
+                  return result.stdout.split()[0]
+
+
+              def main(torrent_id):
+                  torrents = json.loads(api("torrents/info", {"hashes": torrent_id}))
+                  if not torrents or torrents[0]["category"] not in CATEGORIES:
+                      return
+                  torrent = torrents[0]
+                  category = torrent["category"]
+                  files = [f["name"] for f in json.loads(api("torrents/files", {"hash": torrent_id}))]
+                  todo = [f for f in files if FILES.search(f) and not SUM.search(os.path.splitext(f)[0])]
+                  if not todo:
+                      return
+
+                  # one torrent at a time, the files are read over the network
+                  with open("/fim/lock", "w") as lock:
+                      fcntl.flock(lock, fcntl.LOCK_EX)
+                      try:
+                          api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
+                      except urllib.error.HTTPError as e:
+                          if e.code != 409:  # exists
+                              raise
+                      api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
+                      try:
+                          for name in todo:
+                              try:
+                                  root, ext = os.path.splitext(name)
+                                  new = f"{root}-{sum_of(os.path.join(torrent['save_path'], name))}{ext}"
+                                  api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
+                                  log(f"{torrent['name']}: {name} -> {new}")
+                              except (subprocess.CalledProcessError, IndexError, urllib.error.URLError) as e:
+                                  log(f"{torrent['name']}: {name}: not renamed: {e}")
+                      finally:
+                          # whatever happened the apps import the torrent
+                          api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
+
+
+              if __name__ == "__main__":
+                  try:
+                      main(sys.argv[1])
+                  except Exception as e:  # nothing reads the status of the program
+                      log(f"{sys.argv[1:]}: {e!r}")
+                      sys.exit(1)
         qbittorrent-template:
           data:
             qBittorrent.conf: |-
+              [AutoRun]
+              enabled=true
+              program=python3 /scripts/fim-finished.py %K
+
               [BitTorrent]
               Session\DefaultSavePath=/data/downloads
               Session\Port=6881
+              Session\ProxyPeerConnections=true
               Session\TempPath=/data/downloads/temp
               Session\TempPathEnabled=true
 
@@ -129,8 +248,18 @@ spec:
               [Meta]
               MigrationVersion=12
 
+              [Network]
+              PortForwardingEnabled=false
+              Proxy\HostnameLookupEnabled=true
+              Proxy\IP=edge-egress.edge.svc.cluster.local
+              Proxy\Port=1080
+              Proxy\Profiles\BitTorrent=true
+              Proxy\Profiles\Misc=true
+              Proxy\Profiles\RSS=true
+              Proxy\Type=SOCKS5
+
               [WebUI]
-              AuthSubnetWhitelist=10.42.0.0/16
+              AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
               AuthSubnetWhitelistEnabled=true
               Port=8080
       deployments:
@@ -146,15 +275,29 @@ spec:
               containers:
                 qbittorrent:
                   env:
+                    CATEGORIES: radarr sonarr
                     QBT_LEGAL_NOTICE: confirm
                     TZ: Europe/Paris
                   image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - ls /data/downloads > /dev/null
+                    timeoutSeconds: 10
                   name: qbittorrent
                   ports:
                     http:
                       containerPort: 8080
+                    peers-tcp:
+                      containerPort: 6881
+                    peers-udp:
+                      containerPort: 6881
+                      protocol: UDP
                   probe:
                     tcpSocket: {}
+                  restartPolicy: Never
                   securityContext:
                     capabilities:
                       drop:
@@ -165,9 +308,16 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    media:
-                      mountPath: /data
-                      name: media
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
+                    fim:
+                      mountPath: /fim
+                      name: fim
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
               initContainers:
                 config:
                   command:
@@ -191,6 +341,23 @@ spec:
                       mountPath: /template
                       name: template
                       readOnly: true
+                fim:
+                  command:
+                  - sh
+                  - -c
+                  - mkdir -p /fim/home && cp /usr/bin/fim /fim/fim
+                  image: ghcr.io/becloudless/fim:0.0.0
+                  name: fim
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    fim:
+                      mountPath: /fim
+                      name: fim
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch
@@ -199,10 +366,17 @@ spec:
                   name: config
                   persistentVolumeClaim:
                     claimName: ref:qbittorrent-config
-                media:
-                  name: media
+                downloads:
+                  name: downloads
                   persistentVolumeClaim:
-                    claimName: ref:qbittorrent-media
+                    claimName: ref:qbittorrent-downloads
+                fim:
+                  emptyDir: {}
+                  name: fim
+                scripts:
+                  configMap:
+                    name: ref:qbittorrent-scripts
+                  name: scripts
                 template:
                   configMap:
                     name: ref:qbittorrent-template
@@ -213,18 +387,23 @@ spec:
             requests:
               storage: 1Gi
           storageClassName: longhorn-db
-        qbittorrent-media:
+        qbittorrent-downloads:
           accessModes:
           - ReadWriteMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-downloads
       services:
         qbittorrent:
           ports:
             http:
               port: 8080
+            peers-tcp:
+              port: 6881
+            peers-udp:
+              port: 6881
+              protocol: UDP
 ---
 # Source: app-qbittorrent/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -272,6 +451,9 @@ spec:
     refs:
       qbittorrent:
         configMaps:
+          qbittorrent-scripts:
+            name: qbittorrent-scripts
+            namespace: default
           qbittorrent-template:
             name: qbittorrent-template
             namespace: default
@@ -286,8 +468,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-media:
-            name: qbittorrent-media
+          qbittorrent-downloads:
+            name: qbittorrent-downloads
             namespace: default
         services:
           qbittorrent:

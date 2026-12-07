@@ -48,6 +48,8 @@ resources:
         clients:
           authelia:
             matchLabels: {app.kubernetes.io/name: authelia}
+          authelia-purge:
+            matchLabels: {app.kubernetes.io/component: authelia-purge}
       chart:
         spec:
           chart: ./kube/charts/postgresql
@@ -58,6 +60,94 @@ resources:
           namespace: cnpg-system
         - name: app-longhorn
           namespace: longhorn-system
+
+    # The CronJob `authelia-purge` deletes the old rows of the table `authentication_logs`: authelia never does (no retention option), it
+    # gets one row for every authentication attempt, failed ones included (a client with a wrong password makes thousands a day), and
+    # fills the volume of the database. Authelia only reads the last minutes of it (regulation, `find_time`).
+    # The script (in the ConfigMap `authelia-purge`) deletes by batches the rows older than `RETENTION_DAYS` (30), in the primary of
+    # `authelia-postgresql` with the user of the app. The space is reused by the table (autovacuum), the files do not shrink.
+    # To only see what it would do, set `DRY_RUN: "true"` in the env of the CronJob.
+    authelia-purge:
+      dependsOn:
+        - ref:authelia-postgresql
+      values:
+        resources:
+          ciliumNetworkPolicies:
+            authelia-purge:
+              endpointSelector:
+                matchLabels: {app.kubernetes.io/component: authelia-purge}
+              egress:
+                postgresql:
+                  toEndpoints:
+                    postgresql:
+                      matchLabels: {cnpg.io/cluster: authelia-postgresql}
+                  toPorts: [5432]
+
+          cronJobs:
+            authelia-purge:
+              schedule: "17 3 * * *"
+              concurrencyPolicy: Forbid
+              jobTemplate:
+                spec:
+                  backoffLimit: 1
+                  activeDeadlineSeconds: 3300
+                  template:
+                    metadata:
+                      labels:
+                        app.kubernetes.io/component: authelia-purge
+                    spec:
+                      restartPolicy: Never
+                      automountServiceAccountToken: false
+                      securityContext:
+                        runAsNonRoot: true
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                        seccompProfile:
+                          type: RuntimeDefault
+                      containers:
+                        purge:
+                          name: purge
+                          image: ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie # renovate: versioning=loose
+                          command: [ bash, /scripts/authelia-purge.sh ]
+                          env:
+                            HOME: /tmp
+                            RETENTION_DAYS: "30"
+                            PGHOST: authelia-postgresql-rw
+                            PGDATABASE: app
+                            PGUSER: app
+                            PGPASSWORD:
+                              secretKeyRef:
+                                name: authelia-postgresql-app
+                                key: password
+                            PGSSLMODE: verify-full
+                            PGSSLROOTCERT: /dbcert/ca.crt
+                          securityContext:
+                            allowPrivilegeEscalation: false
+                            readOnlyRootFilesystem: true
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            script:
+                              name: script
+                              mountPath: /scripts
+                              readOnly: true
+                            dbcert:
+                              name: dbcert
+                              mountPath: /dbcert
+                              readOnly: true
+                      volumes:
+                        script:
+                          name: script
+                          configMap:
+                            name: authelia-purge
+                        dbcert:
+                          name: dbcert
+                          secret:
+                            secretName: authelia-postgresql-ca
+                            items:
+                              - key: ca.crt
+                                path: ca.crt
 
     authelia-pre:
       dependsOn:
@@ -78,6 +168,9 @@ resources:
                   fieldName: identity_validation.reset_password.jwt.hmac.key
                 session-encryption:
                   fieldName: session.encryption.key
+                # encrypts the secrets of the database (TOTP, webauthn): it has to stay the same, it is saved with the other generated secrets
+                storage-encryption:
+                  fieldName: storage.encryption.key
 
           # key pair signing the OIDC tokens, mounted from /secrets/authelia-jwks
           certManagerCertificates:
@@ -254,6 +347,8 @@ resources:
             metrics:
               enabled: true
           storage:
+            encryption_key:
+              secret_name: authelia-generated
             postgres:
               enabled: true
               address: tcp://authelia-postgresql-rw
@@ -388,11 +483,6 @@ resources:
                   - fluxwebhook.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_fluxwebhook' ]
-                policy: two_factor
-              - domain:
-                  - rutorrent.{{ .Values.app.domain }}
-                subject:
-                  - [ 'group:app_rutorrent' ]
                 policy: two_factor
               - domain_regex: # the Syncthing instance of a user (app-syncthing): the `User` named group has to be the username (no subject needed)
                   - '^(?P<User>[a-z0-9-]+)\.syncthing\.{{ regexQuoteMeta .Values.app.domain }}$'
@@ -598,6 +688,7 @@ suApps:
   tuwunel: {}
   mailu: {}
   immich: {}
+  seerr: {}
 
 # The access control of a client is the group `app_<id>` (second factor) by default: the UIs and the apps have their `app_<name>` group, the
 # admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:

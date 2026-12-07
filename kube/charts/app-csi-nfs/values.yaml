@@ -9,10 +9,13 @@
 # `bcl.tf/no-persistent-storage` taint) do not run them: the pods that use a volume of the class are on the other nodes.
 # The kernel of the nodes needs the NFS client with TLS (`NET_HANDSHAKE`, Linux 6.5 or later).
 #
-# A volume is a claim of the StorageClass `nfs-media`: EVERY claim of the class is the same folder of the server (`subDir`), the one `media`
-# of the export (the folders `downloads` and `library` of the role `nas`): the apps that share the files (qbittorrent downloads, radarr and
-# sonarr import by hardlinks, which only work in the same mount) mount it each at `/data`. The folder is never deleted with a claim
-# (`onDelete: retain`).
+# A volume is a claim of a StorageClass, one per export of the server (app-qbittorrent, app-radarr, app-sonarr, app-jellyfin):
+#  - `nfs-downloads`: the temporary and the completed files of qbittorrent (read by radarr and sonarr);
+#  - `nfs-library`: the media (written by radarr and sonarr, read by jellyfin).
+# EVERY claim of a class is the root of its export (`subDir: .`): the apps that share the files mount the same folder. They are two exports (two
+# mounts), so the move of a completed download in the library is not a rename: the tool copies, and NFS 4.2 makes the copy on the server
+# (`copy_file_range`), nothing goes through the network. The folder is never deleted with a claim: `onDelete` MUST stay `retain` (the class and
+# the default of the controller), the folder of a claim is the export itself.
 #
 # The administrator gives the secret `nfs-tls` of the namespace `csi-nfs`, the certificate of the nodes (all of them use the same one):
 #   ca.crt: the CA that signed the certificate of the server (the one of the secret `nfs_ca_crt` of the NAS)
@@ -20,17 +23,18 @@
 # The certificate of the server must be valid for `nfs.server` (a name or an IP address in its subject alternative names).
 # Every holder of the key can mount the export, read and write everything of it (every request is mapped to one user by the server).
 
-# The NFS server: its address (the one of the certificate) and the exported folder
+# The NFS server: its address (the one of the certificate) and its exports
 nfs:
   server: nas.example.com
-  share: /data
-  # the folder of the export shared by the claims of the class
-  subDir: media
+  # the exported folders, the root of the volumes of each class
+  shares:
+    downloads: /downloads
+    library: /library
 
 # The image of the driver with the tools of NFS over TLS (docker/misc/csi-driver-nfs), and its handshake daemon `tlshd`
 image:
   repository: ghcr.io/becloudless/csi-driver-nfs
-  tag: 0.0.0 # renovate: versioning=loose
+  tag: 1.261206.1329 # renovate: versioning=loose
 
 resources:
 
@@ -65,6 +69,7 @@ resources:
                 metadata:
                   annotations:
                     policy.bcl.tf/skipPodRestrictHostAccess: "true" # host network
+                    policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true" # tlshd must be root to open the handshake netlink and read the key
                 spec:
                   hostNetwork: true
                   securityContext:
@@ -125,7 +130,7 @@ resources:
                         defaultMode: 256 # 0400
 
           storageClasses:
-            nfs-media:
+            nfs-downloads:
               annotations:
                 storageclass.kubernetes.io/is-default-class: "false"
               provisioner: nfs.csi.k8s.io
@@ -133,14 +138,36 @@ resources:
               reclaimPolicy: Delete # the PV only: `onDelete: retain` keeps the folder
               parameters:
                 server: "{{ .Values.nfs.server }}"
-                share: "{{ .Values.nfs.share }}"
-                subDir: "{{ .Values.nfs.subDir }}"
-                onDelete: retain
+                share: "{{ .Values.nfs.shares.downloads }}"
+                subDir: . # the export itself, not a folder of it (the name of the PV by default)
+                onDelete: retain # NEVER delete: the folder is the export
               mountOptions:
                 - nfsvers=4.2
                 - xprtsec=mtls
                 - hard
                 - noatime
+                # one superblock per mount: the client shares the superblock of the mounts of the same export, so after a restart of the
+                # server (stale handles, mergerfs) a new mount of a pod that replaces a failed one joined the stale one of the node and was
+                # stale too ("Stale file handle" at the creation of the container). The options are those of the PV at its provisioning.
+                - nosharecache
+
+            nfs-library:
+              annotations:
+                storageclass.kubernetes.io/is-default-class: "false"
+              provisioner: nfs.csi.k8s.io
+              volumeBindingMode: Immediate
+              reclaimPolicy: Delete # the PV only: `onDelete: retain` keeps the folder
+              parameters:
+                server: "{{ .Values.nfs.server }}"
+                share: "{{ .Values.nfs.shares.library }}"
+                subDir: . # the export itself, not a folder of it (the name of the PV by default)
+                onDelete: retain # NEVER delete: the folder is the export
+              mountOptions: # see `nfs-downloads`
+                - nfsvers=4.2
+                - xprtsec=mtls
+                - hard
+                - noatime
+                - nosharecache
 
           kyvernoClusterPolicies:
             csi-nfs-restrict-host-access:
@@ -189,7 +216,7 @@ resources:
           enableFSGroupPolicy: false # the server maps every request to one user: the kubelet can not change the owner of the volume
         controller:
           enableSnapshotter: false
-          defaultOnDeletePolicy: retain # never delete the media with a claim
+          defaultOnDeletePolicy: retain # never delete the folder of a claim: it is the export (the class says it too)
         node:
           tolerations:
             - key: node-role.kubernetes.io/control-plane

@@ -1,6 +1,8 @@
 #!/bin/bash
-# Connects the app to the media of the cluster, once it answers: its root folder is $ROOT_FOLDER (the library, in the media shared with
-# the download client, so the imports are hardlinks) and its download client is qBittorrent ($QBITTORRENT_URL, the category $CATEGORY).
+# Connects the app to the media of the cluster, once it answers: its root folders are $ROOT_FOLDERS (space separated, the first one is the default
+# one: the folders of the library it manages, in the export of the library) and its download client is qBittorrent ($QBITTORRENT_URL, the
+# category $CATEGORY, its downloads are in another export, a copy of the server imports them). Its renaming ($RENAME_FIELD of the media
+# management) is off: an imported file keeps the name it has in the downloads, with the checksum that the hook of qBittorrent put in it.
 set -u
 
 api=http://127.0.0.1:$PORT/api/v3
@@ -10,12 +12,20 @@ call() { # method path [body]
   curl -fsS -m 30 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data "$3"} "$api$2"
 }
 
-root_folder() {
-  if call GET /rootfolder | jq -e --arg p "$ROOT_FOLDER" 'any(.[]; .path == $p)' > /dev/null; then
-    echo "root folder $ROOT_FOLDER exists"
-    return 0
-  fi
-  call POST /rootfolder "$(jq -nc --arg p "$ROOT_FOLDER" '{path: $p}')" > /dev/null && echo "root folder $ROOT_FOLDER is added"
+root_folders() {
+  local folder existing failed=0
+  existing=$(call GET /rootfolder) || return 1
+  for folder in $ROOT_FOLDERS; do
+    if jq -e --arg p "$folder" 'any(.[]; .path == $p)' <<< "$existing" > /dev/null; then
+      echo "root folder $folder exists"
+    elif call POST /rootfolder "$(jq -nc --arg p "$folder" '{path: $p}')" > /dev/null; then
+      echo "root folder $folder is added"
+    else
+      echo "root folder $folder: not added"
+      failed=1
+    fi
+  done
+  return $failed
 }
 
 download_client() {
@@ -42,9 +52,20 @@ download_client() {
   fi
 }
 
+media_management() {
+  local existing
+  existing=$(call GET /config/naming) || return 1
+  if [ "$(jq -r --arg f "$RENAME_FIELD" '.[$f]' <<< "$existing")" = false ]; then
+    echo "the renaming is off"
+    return 0
+  fi
+  call PUT "/config/naming/$(jq -r '.id' <<< "$existing")" "$(jq -c --arg f "$RENAME_FIELD" '.[$f] = false' <<< "$existing")" > /dev/null && echo "the renaming is turned off"
+}
+
 while true; do
   failed=0
-  root_folder || { echo "root folder: not set"; failed=1; }
+  root_folders || { echo "root folders: not all set"; failed=1; }
   download_client || { echo "download client: not set"; failed=1; }
+  media_management || { echo "media management: not set"; failed=1; }
   if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
 done

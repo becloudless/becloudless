@@ -106,8 +106,11 @@ spec:
             name: csi-nfs-restrict-host-access
             namespace: default
         storageClasses:
-          nfs-media:
-            name: nfs-media
+          nfs-downloads:
+            name: nfs-downloads
+            namespace: default
+          nfs-library:
+            name: nfs-library
             namespace: default
     resources:
       configMaps:
@@ -123,6 +126,7 @@ spec:
           template:
             metadata:
               annotations:
+                policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
                 policy.bcl.tf/skipPodRestrictHostAccess: "true"
             spec:
               containers:
@@ -213,7 +217,7 @@ spec:
                     +(policy.bcl.tf/skipPodRestrictHostAccess): "true"
             name: pod-annotate-restrict-host-access
       storageClasses:
-        nfs-media:
+        nfs-downloads:
           annotations:
             storageclass.kubernetes.io/is-default-class: "false"
           mountOptions:
@@ -221,11 +225,29 @@ spec:
           - xprtsec=mtls
           - hard
           - noatime
+          - nosharecache
           parameters:
             onDelete: retain
             server: nas.test.com
-            share: /data
-            subDir: media
+            share: /downloads
+            subDir: .
+          provisioner: nfs.csi.k8s.io
+          reclaimPolicy: Delete
+          volumeBindingMode: Immediate
+        nfs-library:
+          annotations:
+            storageclass.kubernetes.io/is-default-class: "false"
+          mountOptions:
+          - nfsvers=4.2
+          - xprtsec=mtls
+          - hard
+          - noatime
+          - nosharecache
+          parameters:
+            onDelete: retain
+            server: nas.test.com
+            share: /library
+            subDir: .
           provisioner: nfs.csi.k8s.io
           reclaimPolicy: Delete
           volumeBindingMode: Immediate

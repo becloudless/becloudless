@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ inputs, config, lib, pkgs, ... }:
 {
   options.bcl.role.nas.nfs = {
     enable = lib.mkEnableOption ''
@@ -8,13 +8,41 @@
       identity. The secrets of the group file (`bcl.role.secretFile`) are `nfs_ca_crt`, `nfs_tls_crt` and `nfs_tls_key` (the certificate of the
       server, its name is the one the clients mount)
     '';
-    path = lib.mkOption {
-      type = lib.types.str;
-      default = "/data";
+    exports = lib.mkOption {
+      default = { };
       description = ''
-        The exported folder. It holds the `media` folder (owned by the user `media`) mounted by the apps of the clusters (app-csi-nfs, StorageClass
-        `nfs-media`): `downloads` (qbittorrent) and `library` (radarr, sonarr). They are in the same folder, so the imports are hardlinks.
+        The exported folders, by name. Each one is its own export (and its own `fsid`): a client mounts one of them, never the pool above it, and
+        sees nothing of the others. A move between two exports is not a rename (another mount: `EXDEV`), the tool copies, and NFS 4.2 does the copy
+        on the server (`copy_file_range`): nothing goes through the network, the data is read and written by the server only. Only a move in
+        one export is instant.
       '';
+      example = {
+        downloads = { path = "/data/Caches/downloads"; fsid = "0b1d7c4e-1111-4a2b-9c3d-aaaaaaaa0001"; };
+      };
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          path = lib.mkOption {
+            type = lib.types.str;
+            description = "The exported folder. It can be a folder of a mergerfs pool: only this folder is exported, not the pool.";
+          };
+          fsid = lib.mkOption {
+            type = lib.types.str;
+            description = ''
+              The `fsid` of the export (the folder is on a FUSE filesystem, mergerfs, that nfsd can not identify itself). It must not change: it is part
+              of the handles of the clients. Any value but 0 (the root of NFSv4), different for each export.
+            '';
+          };
+          folders = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = ''
+              The folders made (owned by the user `media`, with their parents) before the export starts: `path` itself and what the clients expect
+              in it. A path of a disk (`/disks/ssd1/...`) makes the folder on this disk only: a folder made through the pool is on the disk the
+              create policy of mergerfs picks (the one with the most free space where the parent exists), and the files are made where their folder is.
+            '';
+          };
+        };
+      });
     };
     allowedClients = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -52,6 +80,11 @@
       in {
 
       security.sudo.wheelNeedsPassword = false;
+
+      environment.systemPackages = [
+        pkgs.mergerfs
+        inputs.fim.packages.${pkgs.stdenv.hostPlatform.system}.fim
+      ];
 
       users.groups = { sftp-only = { }; } // lib.mapAttrs (_: _: { }) sftpUsers;
 
@@ -100,11 +133,23 @@
             "x509.private_key" = "${credentials}/tls.key";
           };
         });
+        exportPaths = lib.mapAttrsToList (_: e: e.path) cfg.exports;
+        exportFsids = lib.mapAttrsToList (_: e: e.fsid) cfg.exports;
       in {
-        assertions = [ {
-          assertion = cfg.allowedClients != [ ];
-          message = "bcl.role.nas.nfs.allowedClients is empty: nothing could mount the export";
-        } ];
+        assertions = [
+          {
+            assertion = cfg.allowedClients != [ ];
+            message = "bcl.role.nas.nfs.allowedClients is empty: nothing could mount the export";
+          }
+          {
+            assertion = cfg.exports != { };
+            message = "bcl.role.nas.nfs.exports is empty: nothing would be exported";
+          }
+          {
+            assertion = lib.length (lib.unique exportFsids) == lib.length exportFsids;
+            message = "bcl.role.nas.nfs.exports: two exports have the same fsid";
+          }
+        ];
 
         users.groups.media.gid = cfg.uid;
         users.users.media = {
@@ -114,12 +159,18 @@
         };
 
         # NFSv4.2 only: one port (2049), no NFSv3 (rpcbind, statd and lockd are not used)
+        # `fsid`: required by nfsd for a FUSE filesystem (mergerfs): without it `exportfs` refuses the export ("requires fsid= for NFS export"),
+        # which was hidden while the export was the empty folder under the mount. Any value but 0 (the root of NFSv4), fixed: it is the
+        # identity of the export in the handles of the clients.
         services.nfs.server = {
           enable = true;
-          exports = lib.concatMapStringsSep "\n" (client:
-            "${cfg.path} ${client}(rw,sync,no_subtree_check,all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
-          ) cfg.allowedClients;
+          exports = lib.concatMapStringsSep "\n" (e:
+            "${e.path} " + lib.concatMapStringsSep " " (client:
+              "${client}(rw,sync,no_subtree_check,fsid=${e.fsid},all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+            ) cfg.allowedClients
+          ) (lib.attrValues cfg.exports);
         };
+
         services.nfs.settings.nfsd = {
           vers2 = "n";
           vers3 = "n";
@@ -130,6 +181,11 @@
           udp = "n";
           tcp = "y";
         };
+
+        # The port of NFS, only for the clients of the exports (the module of NFS does not open it)
+        networking.firewall.extraCommands = lib.concatMapStringsSep "\n" (client:
+          "iptables -A nixos-fw -s ${client} -p tcp --dport 2049 -j nixos-fw-accept"
+        ) cfg.allowedClients;
 
         # The handshake of the TLS connections of the kernel (nfsd), with the certificate of the server, and the one of the client required.
         # The keys are given by the service manager as credentials (the service is a dynamic user).
@@ -151,21 +207,35 @@
             ];
           };
         };
-        systemd.services.nfs-server.after = [ "tlshd.service" ];
+        systemd.services.nfs-server.after = [ "tlshd.service" "nas-nfs-folders.service" ];
         systemd.services.nfs-server.requires = [ "tlshd.service" ];
+        systemd.services.nfs-server.wants = [ "nas-nfs-folders.service" ];
 
         sops.secrets.nfs_ca_crt.sopsFile = config.bcl.role.secretFile;
         sops.secrets.nfs_tls_crt.sopsFile = config.bcl.role.secretFile;
         sops.secrets.nfs_tls_key.sopsFile = config.bcl.role.secretFile;
 
-        systemd.tmpfiles.rules = [
-          "d ${cfg.path} 0755 root root -"
-          "d ${cfg.path}/media 0775 media media -"
-          "d ${cfg.path}/media/downloads 0775 media media -"
-          "d ${cfg.path}/media/library 0775 media media -"
-          "d ${cfg.path}/media/library/movies 0775 media media -"
-          "d ${cfg.path}/media/library/tv 0775 media media -"
-        ];
+        # The export is a mount (mergerfs of the disks): nfsd must not start before it, or it exports the empty folder under the mount and
+        # every handle of the clients is stale ("Stale file handle") once the mount appears (seen when the VM restarted: the disks are slow
+        # to come up). A failed mount keeps the export down.
+        systemd.services.nfs-server.unitConfig.RequiresMountsFor = exportPaths;
+
+        # The folders are created after the mount: systemd-tmpfiles-setup runs at the start of the boot, before it, and the folders then
+        # stay hidden under the mount (the clients found no folder). The folders of a disk (`/disks/...`) are made on this disk only.
+        systemd.services.nas-nfs-folders = {
+          description = "Folders of the NFS exports";
+          wantedBy = [ "multi-user.target" ];
+          before = [ "nfs-server.service" ];
+          unitConfig.RequiresMountsFor = exportPaths ++ lib.concatMap (e: e.folders) (lib.attrValues cfg.exports);
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            # not systemd-tmpfiles: it refuses the transition from the root of the pool (owned by another user) to a folder of `media`
+            ExecStart = pkgs.writeShellScript "nas-nfs-folders" (lib.concatMapStringsSep "\n" (folder:
+              "${pkgs.coreutils}/bin/install -d -m 0775 -o media -g media ${lib.escapeShellArg folder}"
+            ) (lib.concatMap (e: e.folders) (lib.attrValues cfg.exports)));
+          };
+        };
       }
     ))
   ];

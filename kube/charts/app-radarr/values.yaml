@@ -12,10 +12,13 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_radarr`): Radarr has no login (`AUTH__METHOD: External`), only its API
 #    asks for the API key.
 # The volume `radarr-config` has the images of the movies (`MediaCover`, they are downloaded again when lost) and the data protection keys.
-#  - the media of the NAS (claim `radarr-media` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
-#    (`/data/downloads`): the imports are hardlinks. The library of the movies is `/data/library/movies` (also the one of jellyfin);
-#  - the `connect` container sets the root folder `/data/library/movies` and the download client (qBittorrent, the category `radarr`), once Radarr
-#    answers (see `files/connect.sh`).
+#  - the downloads of qBittorrent (claim `radarr-downloads`, StorageClass `nfs-downloads`, app-csi-nfs) are mounted at `/data/downloads`, the same
+#    path as qBittorrent: the completed files are read there. The library (claim `radarr-library`, StorageClass `nfs-library`) is mounted at
+#    `/data/Media`, the same path as jellyfin. They are two exports: an import is a move to another mount, so the tool copies and the server makes
+#    the copy (NFS 4.2 `copy_file_range`, nothing goes through the network), the torrent keeps seeding from the downloads;
+#  - the `connect` container sets the root folders and the download client (qBittorrent, the category `radarr`), once Radarr answers (see
+#    `files/connect.sh`). The folder of a movie is chosen when it is added, among the root folders `/data/Media/Movies` (the first, the default one)
+#    and `/data/Media/Anime-Movies`: in the UI of Radarr, or in the advanced options of the request in seerr;
 # Not configured here: the quality profiles (the UI).
 
 resources:
@@ -133,7 +136,7 @@ resources:
       dependsOn:
         - ref:radarr-pre
         - ref:radarr-postgresql
-        - name: app-csi-nfs # the StorageClass of the media
+        - name: app-csi-nfs # the StorageClasses of the downloads and the library
           namespace: csi-nfs
       values:
         resources:
@@ -144,9 +147,16 @@ resources:
                 requests:
                   storage: 5Gi
 
-            # the media of the NAS, shared with qbittorrent, sonarr and jellyfin: the size is not used
-            radarr-media:
-              storageClassName: nfs-media
+            # the downloads of qbittorrent (SSD of the NAS) and the library (shared with sonarr and jellyfin): the size is not used
+            radarr-downloads:
+              storageClassName: nfs-downloads
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
+            radarr-library:
+              storageClassName: nfs-library
               accessModes: [ReadWriteMany]
               resources:
                 requests:
@@ -168,7 +178,7 @@ resources:
                   containers:
                     radarr:
                       name: radarr
-                      image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls330 # renovate: datasource=docker packageName=linuxserver/radarr versioning=loose
+                      image: ghcr.io/linuxserver/radarr:7.0.3.10918-ls329 # renovate: datasource=docker packageName=linuxserver/radarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ /app/radarr/bin/Radarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
@@ -199,6 +209,13 @@ resources:
                       probe:
                         httpGet:
                           path: /ping
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe
+                      # fails when the NFS mount is stale (`test` gets ESTALE, the server restarted with other file handles) or Radarr does not answer
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "ls /data/downloads /data/Media > /dev/null && curl -fs -m 5 http://127.0.0.1:7878/ping" ]
+                        timeoutSeconds: 10
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -209,24 +226,39 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        media:
-                          name: media
-                          mountPath: /data
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                        library:
+                          name: library
+                          mountPath: /data/Media
                     # sets the root folder and the download client, once Radarr answers (the image has bash, curl and jq)
                     connect:
                       name: connect
-                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr versioning=loose
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ bash, /scripts/connect.sh ]
+                      # the pod fails only when all its containers ended: this one ends when Radarr does not answer (it ends first when the mount is stale)
+                      restartPolicy: Never
+                      startupProbe:
+                        exec:
+                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:7878/ping" ]
+                        timeoutSeconds: 10
+                        failureThreshold: 60
+                      livenessProbe:
+                        exec:
+                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:7878/ping" ]
+                        timeoutSeconds: 10
                       env:
                         PORT: "7878"
                         API_KEY:
                           secretKeyRef:
                             name: ref:radarr-api
                             key: api-key
-                        ROOT_FOLDER: /data/library/movies
+                        ROOT_FOLDERS: /data/Media/Movies /data/Media/Anime-Movies # the first is the default one
                         QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
                         CATEGORY: radarr
                         CATEGORY_FIELD: movieCategory
+                        RENAME_FIELD: renameMovies # the renaming of the files is off, see `files/connect.sh`
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -243,10 +275,14 @@ resources:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:radarr-config
-                    media:
-                      name: media
+                    downloads:
+                      name: downloads
                       persistentVolumeClaim:
-                        claimName: ref:radarr-media
+                        claimName: ref:radarr-downloads
+                    library:
+                      name: library
+                      persistentVolumeClaim:
+                        claimName: ref:radarr-library
                     scripts:
                       name: scripts
                       configMap:
