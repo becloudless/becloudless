@@ -13,8 +13,9 @@
 #  - the `arr` container connects Sonarr and Radarr (app-sonarr and app-radarr have to be deployed with it) to seerr by its API, with their API
 #    keys (copied by external-secrets from the secret `<app>-api` of each app, which only lets seerr read this one), and keeps them connected
 #    (every 10 minutes): the default quality profile (`HD-1080p`, else the first one) and the first root folder of the app are used when
-#    the server is added, then the ones chosen in the UI are kept. A server without root folder is completed once the folder is added to
-#    Sonarr or Radarr (there is none by default: the media volumes are not part of the charts).
+#    the server is added (for Sonarr, the animes go to `/data/Media/Anime-Shows`), then the ones chosen in the UI are kept. A server without
+#    root folder is completed once the folder is added to Sonarr or Radarr (see their `connect` container). Seerr has no folder of the animes
+#    for Radarr: the folder of a movie (`Movies` by default, or `Anime-Movies`) is chosen in the advanced options of the request.
 #  - the `approvers` container gives the right to approve the requests (`MANAGE_REQUESTS`, NOT the administrator) to the members of the lldap
 #    group `role_seerr_approver` (they need `app_seerr` to log in), and takes it from the others, every minute. It reads lldap with the user
 #    `seerr-approvers` (password copied by external-secrets from `lldap-seerr-approvers`), and matches the users by their seerr username (the
@@ -348,6 +349,7 @@ resources:
                       env:
                         SONARR_EXTERNAL_URL: https://sonarr.{{ .Values.app.domain }}
                         RADARR_EXTERNAL_URL: https://radarr.{{ .Values.app.domain }}
+                        SONARR_ANIME_ROOT_FOLDER: /data/Media/Anime-Shows # the root folder of the animes, created in app-sonarr
                         SONARR_API_KEY:
                           secretKeyRef:
                             name: ref:seerr-sonarr

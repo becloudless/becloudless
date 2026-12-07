@@ -91,8 +91,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-nfs:
-            name: qbittorrent-nfs
+          qbittorrent-downloads:
+            name: qbittorrent-downloads
             namespace: default
         services:
           qbittorrent:
@@ -154,7 +154,7 @@ spec:
                       command:
                       - sh
                       - -c
-                      - test -d /data/library
+                      - ls /data/downloads > /dev/null
                     timeoutSeconds: 10
                   name: qbittorrent
                   ports:
@@ -173,9 +173,9 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    media:
-                      mountPath: /data
-                      name: media
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
               initContainers:
                 config:
                   command:
@@ -207,10 +207,10 @@ spec:
                   name: config
                   persistentVolumeClaim:
                     claimName: ref:qbittorrent-config
-                media:
-                  name: media
+                downloads:
+                  name: downloads
                   persistentVolumeClaim:
-                    claimName: ref:qbittorrent-nfs
+                    claimName: ref:qbittorrent-downloads
                 template:
                   configMap:
                     name: ref:qbittorrent-template
@@ -221,13 +221,13 @@ spec:
             requests:
               storage: 1Gi
           storageClassName: longhorn-db
-        qbittorrent-nfs:
+        qbittorrent-downloads:
           accessModes:
           - ReadWriteMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-downloads
       services:
         qbittorrent:
           ports:
@@ -294,8 +294,8 @@ spec:
           qbittorrent-config:
             name: qbittorrent-config
             namespace: default
-          qbittorrent-nfs:
-            name: qbittorrent-nfs
+          qbittorrent-downloads:
+            name: qbittorrent-downloads
             namespace: default
         services:
           qbittorrent:

@@ -12,10 +12,13 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_sonarr`): Sonarr has no login (`AUTH__METHOD: External`), only its API
 #    asks for the API key.
 # The volume `sonarr-config` has the images of the series (`MediaCover`, they are downloaded again when lost) and the data protection keys.
-#  - the media of the NAS (claim `sonarr-nfs` of the StorageClass `nfs-media`, app-csi-nfs) is mounted at `/data`, the same folder as qBittorrent
-#    (`/data/downloads`): the imports are hardlinks. The library of the series is `/data/library/tv` (also the one of jellyfin);
-#  - the `connect` container sets the root folder `/data/library/tv` and the download client (qBittorrent, the category `sonarr`), once Sonarr
-#    answers (see `files/connect.sh`).
+#  - the downloads of qBittorrent (claim `sonarr-downloads`, StorageClass `nfs-downloads`, app-csi-nfs) are mounted at `/data/downloads`, the same
+#    path as qBittorrent: the completed files are read there. The library (claim `sonarr-library`, StorageClass `nfs-library`) is mounted at
+#    `/data/Media`, the same path as jellyfin. They are two exports: an import is a move to another mount, so the tool copies and the server makes
+#    the copy (NFS 4.2 `copy_file_range`, nothing goes through the network), the torrent keeps seeding from the downloads;
+#  - the `connect` container sets the root folders and the download client (qBittorrent, the category `sonarr`), once Sonarr answers (see
+#    `files/connect.sh`). The folder of a series is chosen when it is added, among the root folders `/data/Media/Shows` (the first, the default one)
+#    and `/data/Media/Anime-Shows`: in the UI of Sonarr, or in seerr (the animes are sent to `Anime-Shows`, the others to the default one);
 # Not configured here: the quality profiles (the UI).
 
 resources:
@@ -133,7 +136,7 @@ resources:
       dependsOn:
         - ref:sonarr-pre
         - ref:sonarr-postgresql
-        - name: app-csi-nfs # the StorageClass of the media
+        - name: app-csi-nfs # the StorageClasses of the downloads and the library
           namespace: csi-nfs
       values:
         resources:
@@ -144,9 +147,16 @@ resources:
                 requests:
                   storage: 5Gi
 
-            # the media of the NAS, shared with qbittorrent, radarr and jellyfin: the size is not used
-            sonarr-nfs:
-              storageClassName: nfs-media
+            # the downloads of qbittorrent (SSD of the NAS) and the library (shared with radarr and jellyfin): the size is not used
+            sonarr-downloads:
+              storageClassName: nfs-downloads
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
+            sonarr-library:
+              storageClassName: nfs-library
               accessModes: [ReadWriteMany]
               resources:
                 requests:
@@ -204,7 +214,7 @@ resources:
                       restartPolicy: Never
                       livenessProbe:
                         exec:
-                          command: [ sh, -c, "test -d /data/library && curl -fs -m 5 http://127.0.0.1:8989/ping" ]
+                          command: [ sh, -c, "ls /data/downloads /data/Media > /dev/null && curl -fs -m 5 http://127.0.0.1:8989/ping" ]
                         timeoutSeconds: 10
                       securityContext:
                         runAsUser: 1000
@@ -216,9 +226,12 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        media:
-                          name: media
-                          mountPath: /data
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                        library:
+                          name: library
+                          mountPath: /data/Media
                     # sets the root folder and the download client, once Sonarr answers (the image has bash, curl and jq)
                     connect:
                       name: connect
@@ -241,7 +254,7 @@ resources:
                           secretKeyRef:
                             name: ref:sonarr-api
                             key: api-key
-                        ROOT_FOLDER: /data/library/tv
+                        ROOT_FOLDERS: /data/Media/Shows /data/Media/Anime-Shows # the first is the default one
                         QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
                         CATEGORY: sonarr
                         CATEGORY_FIELD: tvCategory
@@ -261,10 +274,14 @@ resources:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:sonarr-config
-                    media:
-                      name: media
+                    downloads:
+                      name: downloads
                       persistentVolumeClaim:
-                        claimName: ref:sonarr-nfs
+                        claimName: ref:sonarr-downloads
+                    library:
+                      name: library
+                      persistentVolumeClaim:
+                        claimName: ref:sonarr-library
                     scripts:
                       name: scripts
                       configMap:

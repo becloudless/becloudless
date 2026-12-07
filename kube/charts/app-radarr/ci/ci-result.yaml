@@ -129,8 +129,11 @@ spec:
           radarr-config:
             name: radarr-config
             namespace: default
-          radarr-nfs:
-            name: radarr-nfs
+          radarr-downloads:
+            name: radarr-downloads
+            namespace: default
+          radarr-library:
+            name: radarr-library
             namespace: default
         services:
           radarr:
@@ -180,8 +183,9 @@ spec:
           data:
             connect.sh: |-
               #!/bin/bash
-              # Connects the app to the media of the cluster, once it answers: its root folder is $ROOT_FOLDER (the library, in the media shared with
-              # the download client, so the imports are hardlinks) and its download client is qBittorrent ($QBITTORRENT_URL, the category $CATEGORY).
+              # Connects the app to the media of the cluster, once it answers: its root folders are $ROOT_FOLDERS (space separated, the first one is the default
+              # one: the folders of the library it manages, in the export of the library) and its download client is qBittorrent ($QBITTORRENT_URL, the
+              # category $CATEGORY, its downloads are in another export, a copy of the server imports them).
               set -u
 
               api=http://127.0.0.1:$PORT/api/v3
@@ -191,12 +195,20 @@ spec:
                 curl -fsS -m 30 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data "$3"} "$api$2"
               }
 
-              root_folder() {
-                if call GET /rootfolder | jq -e --arg p "$ROOT_FOLDER" 'any(.[]; .path == $p)' > /dev/null; then
-                  echo "root folder $ROOT_FOLDER exists"
-                  return 0
-                fi
-                call POST /rootfolder "$(jq -nc --arg p "$ROOT_FOLDER" '{path: $p}')" > /dev/null && echo "root folder $ROOT_FOLDER is added"
+              root_folders() {
+                local folder existing failed=0
+                existing=$(call GET /rootfolder) || return 1
+                for folder in $ROOT_FOLDERS; do
+                  if jq -e --arg p "$folder" 'any(.[]; .path == $p)' <<< "$existing" > /dev/null; then
+                    echo "root folder $folder exists"
+                  elif call POST /rootfolder "$(jq -nc --arg p "$folder" '{path: $p}')" > /dev/null; then
+                    echo "root folder $folder is added"
+                  else
+                    echo "root folder $folder: not added"
+                    failed=1
+                  fi
+                done
+                return $failed
               }
 
               download_client() {
@@ -225,7 +237,7 @@ spec:
 
               while true; do
                 failed=0
-                root_folder || { echo "root folder: not set"; failed=1; }
+                root_folders || { echo "root folders: not all set"; failed=1; }
                 download_client || { echo "download client: not set"; failed=1; }
                 if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
               done
@@ -253,7 +265,7 @@ spec:
                     CATEGORY_FIELD: movieCategory
                     PORT: "7878"
                     QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
-                    ROOT_FOLDER: /data/library/movies
+                    ROOT_FOLDERS: /data/Media/Movies /data/Media/Anime-Movies
                   image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171
                   livenessProbe:
                     exec:
@@ -321,7 +333,8 @@ spec:
                       command:
                       - sh
                       - -c
-                      - test -d /data/library && curl -fs -m 5 http://127.0.0.1:7878/ping
+                      - ls /data/downloads /data/Media > /dev/null && curl -fs -m
+                        5 http://127.0.0.1:7878/ping
                     timeoutSeconds: 10
                   name: radarr
                   ports:
@@ -341,9 +354,12 @@ spec:
                     config:
                       mountPath: /config
                       name: config
-                    media:
-                      mountPath: /data
-                      name: media
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
+                    library:
+                      mountPath: /data/Media
+                      name: library
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch
@@ -352,10 +368,14 @@ spec:
                   name: config
                   persistentVolumeClaim:
                     claimName: ref:radarr-config
-                media:
-                  name: media
+                downloads:
+                  name: downloads
                   persistentVolumeClaim:
-                    claimName: ref:radarr-nfs
+                    claimName: ref:radarr-downloads
+                library:
+                  name: library
+                  persistentVolumeClaim:
+                    claimName: ref:radarr-library
                 scripts:
                   configMap:
                     name: ref:radarr-scripts
@@ -366,13 +386,20 @@ spec:
             requests:
               storage: 5Gi
           storageClassName: longhorn-files
-        radarr-nfs:
+        radarr-downloads:
           accessModes:
           - ReadWriteMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-downloads
+        radarr-library:
+          accessModes:
+          - ReadWriteMany
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: nfs-library
       services:
         radarr:
           ports:
@@ -439,8 +466,11 @@ spec:
           radarr-config:
             name: radarr-config
             namespace: default
-          radarr-nfs:
-            name: radarr-nfs
+          radarr-downloads:
+            name: radarr-downloads
+            namespace: default
+          radarr-library:
+            name: radarr-library
             namespace: default
         services:
           radarr:
@@ -618,8 +648,11 @@ spec:
           radarr-config:
             name: radarr-config
             namespace: default
-          radarr-nfs:
-            name: radarr-nfs
+          radarr-downloads:
+            name: radarr-downloads
+            namespace: default
+          radarr-library:
+            name: radarr-library
             namespace: default
         services:
           radarr:
@@ -726,8 +759,11 @@ spec:
           radarr-config:
             name: radarr-config
             namespace: default
-          radarr-nfs:
-            name: radarr-nfs
+          radarr-downloads:
+            name: radarr-downloads
+            namespace: default
+          radarr-library:
+            name: radarr-library
             namespace: default
         services:
           radarr:

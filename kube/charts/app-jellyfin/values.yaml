@@ -8,8 +8,8 @@
 #    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `adm_jellyfin` (gained on demand with app-su) are administrators.
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
-# The media of the NAS (claim `jellyfin-nfs` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data`, the same folder as
-# qBittorrent, Radarr and Sonarr: add the libraries in the UI (`/data/library/movies`, `/data/library/tv`). Any node can run the pod. When the
+# The library of the NAS (claim `jellyfin-library` of the StorageClass `nfs-library`, app-csi-nfs) is mounted read only at `/data/Media`, the
+# same path as Radarr and Sonarr: add the libraries in the UI (`/data/Media/Movies`, `/data/Media/Shows`, ...). Any node can run the pod. When the
 # mount goes stale (the NAS restarted with other file handles) the liveness probe fails, and as the container has `restartPolicy: Never` the pod fails
 # and is replaced, with a new mount.
 # The ffmpeg-over-ip server (https://github.com/steelbrain/ffmpeg-over-ip) runs on the nodes that have a GPU and does the hardware
@@ -99,7 +99,7 @@ resources:
     jellyfin:
       dependsOn:
         - ref:jellyfin-pre
-        - name: app-csi-nfs # the StorageClass of the media
+        - name: app-csi-nfs # the StorageClass of the library
           namespace: csi-nfs
         - name: app-intel-gpu-plugin # the GPU resource of the ffmpeg-over-ip servers
           namespace: intel-gpu-plugin
@@ -146,9 +146,9 @@ resources:
                 requests:
                   storage: 10Gi
 
-            # the media of the NAS, shared with qbittorrent, radarr and sonarr (mounted read only): the size is not used
-            jellyfin-nfs:
-              storageClassName: nfs-media
+            # the library of the NAS, shared with radarr and sonarr (mounted read only): the size is not used
+            jellyfin-library:
+              storageClassName: nfs-library
               accessModes: [ReadOnlyMany]
               resources:
                 requests:
@@ -262,7 +262,7 @@ resources:
                       restartPolicy: Never
                       livenessProbe:
                         exec:
-                          command: [ sh, -c, "test -d /data/library" ]
+                          command: [ sh, -c, "test -d /data/Media" ]
                         timeoutSeconds: 10
                       securityContext:
                         capabilities:
@@ -279,7 +279,7 @@ resources:
                           readOnly: true
                         media:
                           name: media
-                          mountPath: /data
+                          mountPath: /data/Media
                           readOnly: true
                   volumes:
                     config:
@@ -297,7 +297,7 @@ resources:
                     media:
                       name: media
                       persistentVolumeClaim:
-                        claimName: ref:jellyfin-nfs
+                        claimName: ref:jellyfin-library
                         readOnly: true
 
           # The server runs on the nodes with a GPU (the resource of the device plugin), one per node: the render node is added to the

@@ -9,10 +9,13 @@
 #  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
 #    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
 #    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
-#  - the downloads go in the media of the NAS (claim `qbittorrent-nfs` of the StorageClass `nfs-media`, app-csi-nfs), at `/data`: the
-#    downloads in `/data/downloads` (temporary files in `/data/downloads/temp`), the library (radarr, sonarr, jellyfin) in `/data/library`.
-#    It is the same folder for the apps and the same mount in each pod, so radarr and sonarr import the downloads by hardlinks (no copy,
-#    the torrent keeps seeding). They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#  - the downloads go in the export `downloads` of the NAS (claim `qbittorrent-downloads` of the StorageClass `nfs-downloads`, app-csi-nfs), at
+#    `/data/downloads`: the completed files in it (the save path), the temporary files in `/data/downloads/temp`. It is the same
+#    folder, at the same path, as for radarr and sonarr (they read it): the paths that qBittorrent gives for a torrent are theirs. The folder is
+#    on the SSD of the NAS. The library is another export (`nfs-library`), that qBittorrent does not mount: radarr and sonarr import the
+#    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
+#    from here. Set a limit to the seeding (ratio or time, remove the torrent and its files): the SSD holds everything that seeds.
+#    They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
 #  - the pod can not be reached from the internet: the peers that connect to it are not possible, the connections are made by the
 #    client only (the egress to the internet is open on every port for the peers, the trackers and DHT).
 
@@ -39,7 +42,7 @@ resources:
   fluxHelmReleases:
     qbittorrent:
       dependsOn:
-        - name: app-csi-nfs # the StorageClass of the media
+        - name: app-csi-nfs # the StorageClass of the downloads
           namespace: csi-nfs
       values:
         resources:
@@ -71,9 +74,9 @@ resources:
                 requests:
                   storage: 1Gi
 
-            # the media of the NAS, shared with radarr, sonarr and jellyfin: the size is not used
-            qbittorrent-nfs:
-              storageClassName: nfs-media
+            # the downloads on the NAS, shared with radarr and sonarr: the size is not used
+            qbittorrent-downloads:
+              storageClassName: nfs-downloads
               accessModes: [ReadWriteMany]
               resources:
                 requests:
@@ -128,7 +131,7 @@ resources:
                       restartPolicy: Never
                       livenessProbe:
                         exec:
-                          command: [ sh, -c, "test -d /data/library" ]
+                          command: [ sh, -c, "ls /data/downloads > /dev/null" ]
                         timeoutSeconds: 10
                       securityContext:
                         runAsUser: 1000
@@ -140,18 +143,18 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        media:
-                          name: media
-                          mountPath: /data
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
                   volumes:
                     config:
                       name: config
                       persistentVolumeClaim:
                         claimName: ref:qbittorrent-config
-                    media:
-                      name: media
+                    downloads:
+                      name: downloads
                       persistentVolumeClaim:
-                        claimName: ref:qbittorrent-nfs
+                        claimName: ref:qbittorrent-downloads
                     template:
                       name: template
                       configMap:

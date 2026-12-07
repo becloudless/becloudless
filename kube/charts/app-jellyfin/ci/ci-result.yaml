@@ -139,8 +139,8 @@ spec:
           jellyfin-config:
             name: jellyfin-config
             namespace: default
-          jellyfin-nfs:
-            name: jellyfin-nfs
+          jellyfin-library:
+            name: jellyfin-library
             namespace: default
         services:
           ffmpeg-over-ip:
@@ -453,7 +453,7 @@ spec:
                       command:
                       - sh
                       - -c
-                      - test -d /data/library
+                      - test -d /data/Media
                     timeoutSeconds: 10
                   name: jellyfin
                   ports:
@@ -475,7 +475,7 @@ spec:
                       mountPath: /config
                       name: config
                     media:
-                      mountPath: /data
+                      mountPath: /data/Media
                       name: media
                       readOnly: true
                     network:
@@ -510,7 +510,7 @@ spec:
                 media:
                   name: media
                   persistentVolumeClaim:
-                    claimName: ref:jellyfin-nfs
+                    claimName: ref:jellyfin-library
                     readOnly: true
                 network:
                   configMap:
@@ -526,13 +526,13 @@ spec:
             requests:
               storage: 10Gi
           storageClassName: longhorn-files
-        jellyfin-nfs:
+        jellyfin-library:
           accessModes:
           - ReadOnlyMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-library
       services:
         ffmpeg-over-ip:
           clusterIP: None
@@ -614,8 +614,8 @@ spec:
           jellyfin-config:
             name: jellyfin-config
             namespace: default
-          jellyfin-nfs:
-            name: jellyfin-nfs
+          jellyfin-library:
+            name: jellyfin-library
             namespace: default
         services:
           ffmpeg-over-ip:
@@ -784,8 +784,8 @@ spec:
           jellyfin-config:
             name: jellyfin-config
             namespace: default
-          jellyfin-nfs:
-            name: jellyfin-nfs
+          jellyfin-library:
+            name: jellyfin-library
             namespace: default
         services:
           ffmpeg-over-ip:
