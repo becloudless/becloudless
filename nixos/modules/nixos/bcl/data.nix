@@ -72,11 +72,6 @@ let
         # move current write file that cannot fit to next biggest space disk
         "moveonenospc=mfs"
         "minfreespace=4G"
-      ] ++ lib.optionals dataCfg.nfsExport [
-        # see "NFS exporting mergerfs" of the mergerfs documentation (remote filesystems)
-        "never-forget-nodes=true"
-        "inodecalc=path-hash"
-      ] ++ [
         # Wait up to 120s for every branch (incl. any sourceFoldersPattern glob
         # that matched zero disks, in which case mergerfs falls back to
         # treating the literal glob string as a single never-appearing
@@ -128,11 +123,6 @@ in {
           type        = lib.types.enum [ "rw" "ro" ];
           default     = "ro";
           description = "Mount mode: rw (read-write) or ro (read-only).";
-        };
-        nfsExport = lib.mkOption {
-          type        = lib.types.bool;
-          default     = false;
-          description = "Whether the pool is exported by NFS: mergerfs then keeps its nodes (nfsd holds file handles) and computes the inodes from the path, so that the handles stay valid.";
         };
       };
     }));

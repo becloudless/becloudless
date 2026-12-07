@@ -1,4 +1,4 @@
-{ inputs, config, lib, pkgs, ... }:
+{ inputs, config, lib, pkgs, utils, ... }:
 {
   options.bcl.role.nas.nfs = {
     enable = lib.mkEnableOption ''
@@ -12,8 +12,21 @@
       type = lib.types.str;
       default = "/data";
       description = ''
-        The exported folder. It holds the `media` folder (owned by the user `media`) mounted by the apps of the clusters (app-csi-nfs, StorageClass
-        `nfs-media`): `downloads` (qbittorrent) and `library` (radarr, sonarr). They are in the same folder, so the imports are hardlinks.
+        The path of the export for the clients (NFSv4 namespace: the server is the root `/`, the clients mount `<path>/media`, `share` and `subDir`
+        of app-csi-nfs). It is not a folder of the server: see `mediaDir`.
+      '';
+    };
+    mediaDir = lib.mkOption {
+      type = lib.types.str;
+      example = "/disks/hdd1/media";
+      description = ''
+        The folder of the server that the clients see as `<path>/media` (owned by the user `media`), mounted by the apps of the clusters (app-csi-nfs,
+        StorageClass `nfs-media`): `downloads` (qbittorrent) and `library` (radarr, sonarr). They are in the same folder, so the imports are hardlinks.
+
+        It must be on ONE disk (a real filesystem), not in the mergerfs pool: nfsd identifies the files of a FUSE filesystem by node numbers that
+        mergerfs gives at runtime, so after a restart of the server every handle of the clients is stale ("Stale file handle") until they mount
+        again. The handles of a disk survive it. The disk also keeps the downloads and the library together (hardlinks), and the pool still shows
+        the files (`/data/media`).
       '';
     };
     allowedClients = lib.mkOption {
@@ -30,7 +43,7 @@
     fsid = lib.mkOption {
       type = lib.types.str;
       default = "6f3c1d52-8a0e-4b7a-9c41-2d5e7b90a1f3";
-      description = "The `fsid` of the export (the folder is a FUSE filesystem, mergerfs, that nfsd can not identify itself). It must not change: it is part of the handles of the clients.";
+      description = "The `fsid` of the export of `mediaDir`. It must not change: it is part of the handles of the clients.";
     };
   };
 
@@ -102,6 +115,8 @@
     (lib.mkIf (config.bcl.role.name == "nas" && config.bcl.role.nas.nfs.enable) (
       let
         cfg = config.bcl.role.nas.nfs;
+        nfsRoot = "/export"; # the pseudo root of NFSv4 (an empty folder of the root filesystem)
+        mediaExport = "${nfsRoot}${cfg.path}/media";
         credentials = "/run/credentials/tlshd.service";
         tlshdConf = pkgs.writeText "tlshd.conf" (lib.generators.toINI { } {
           "authenticate.server" = {
@@ -124,18 +139,16 @@
         };
 
         # NFSv4.2 only: one port (2049), no NFSv3 (rpcbind, statd and lockd are not used)
-        # `fsid`: required by nfsd for a FUSE filesystem (mergerfs): without it `exportfs` refuses the export ("requires fsid= for NFS export"),
-        # which was hidden while the export was the empty folder under the mount. Any value but 0 (the root of NFSv4), fixed: it is the
-        # identity of the export in the handles of the clients.
+        # The namespace of the clients is `nfsRoot` (the pseudo root, `fsid=0`), where `mediaDir` is bind mounted at `<path>/media`: the
+        # clients mount `<path>/media` whatever the folder of the server is (a mount of the clients made before keeps working when it moves).
+        # `mediaExport` is a real filesystem: its handles are the inode of the disk, valid after a restart of the server.
         services.nfs.server = {
           enable = true;
-          exports = lib.concatMapStringsSep "\n" (client:
-            "${cfg.path} ${client}(rw,sync,no_subtree_check,fsid=${cfg.fsid},all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
-          ) cfg.allowedClients;
+          exports = lib.concatMapStringsSep "\n" (client: lib.concatStringsSep "\n" [
+            "${nfsRoot} ${client}(ro,sync,no_subtree_check,fsid=0,all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+            "${mediaExport} ${client}(rw,sync,no_subtree_check,fsid=${cfg.fsid},all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+          ]) cfg.allowedClients;
         };
-
-        # nfsd keeps handles of files: mergerfs must keep its nodes and have stable inodes (see the mergerfs documentation, remote filesystems)
-        bcl.data.global.nfsExport = lib.mkIf (cfg.path == config.bcl.data.global.path) true;
         services.nfs.settings.nfsd = {
           vers2 = "n";
           vers3 = "n";
@@ -180,29 +193,42 @@
         sops.secrets.nfs_tls_crt.sopsFile = config.bcl.role.secretFile;
         sops.secrets.nfs_tls_key.sopsFile = config.bcl.role.secretFile;
 
-        # The export is a mount (mergerfs of the disks): nfsd must not start before it, or it exports the empty folder under the mount and
-        # every handle of the clients is stale ("Stale file handle") once the mount appears (seen when the VM restarted: the disks are slow
-        # to come up). A failed mount keeps the export down.
-        systemd.services.nfs-server.unitConfig.RequiresMountsFor = cfg.path;
+        # The export is a mount: nfsd must not start before it, or the clients get the folder under the mount (empty) and their handles are
+        # stale once the mount appears (seen when the VM restarted: the disks are slow to come up). A failed mount keeps the export down.
+        systemd.services.nfs-server.unitConfig.RequiresMountsFor = mediaExport;
 
-        # The folders are created after the mount: systemd-tmpfiles-setup runs at the start of the boot, before it, and the folders then
-        # stay hidden under the mount (the clients found no `media`). The root of the export is not touched, it is the one of the pool.
+        # The folders of the export (the pseudo root and the parents of the mount point) are on the root filesystem, empty
+        systemd.tmpfiles.rules = [
+          "d ${nfsRoot} 0755 root root -"
+          "d ${nfsRoot}${cfg.path} 0755 root root -"
+        ];
+
+        fileSystems.${mediaExport} = {
+          device = cfg.mediaDir;
+          fsType = "none";
+          options = [ "bind" ];
+          depends = [ cfg.mediaDir ]; # the disk of the folder
+        };
+
+        # The folders are created in `mediaDir`, after its disk is mounted (systemd-tmpfiles-setup runs at the start of the boot, before it, and
+        # the folders would then stay hidden under the mount)
         systemd.services.nas-nfs-folders = {
           description = "Folders of the NFS export";
           wantedBy = [ "multi-user.target" ];
-          before = [ "nfs-server.service" ];
-          unitConfig.RequiresMountsFor = cfg.path;
+          # also before the bind mount of the folder, which needs it
+          requiredBy = [ "${utils.escapeSystemdPath mediaExport}.mount" ];
+          before = [ "nfs-server.service" "${utils.escapeSystemdPath mediaExport}.mount" ];
+          unitConfig.RequiresMountsFor = cfg.mediaDir;
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
-            # not systemd-tmpfiles: it refuses the transition from the root of the pool (owned by another user) to a folder of `media`
             ExecStart = pkgs.writeShellScript "nas-nfs-folders" ''
               ${pkgs.coreutils}/bin/install -d -m 0775 -o media -g media \
-                ${cfg.path}/media \
-                ${cfg.path}/media/downloads \
-                ${cfg.path}/media/library \
-                ${cfg.path}/media/library/movies \
-                ${cfg.path}/media/library/tv
+                ${cfg.mediaDir} \
+                ${cfg.mediaDir}/downloads \
+                ${cfg.mediaDir}/library \
+                ${cfg.mediaDir}/library/movies \
+                ${cfg.mediaDir}/library/tv
             '';
           };
         };
