@@ -743,6 +743,8 @@ spec:
           username: authelia
         remember_me: -1
       storage:
+        encryption_key:
+          secret_name: authelia-generated
         postgres:
           address: tcp://authelia-postgresql-rw
           database: app
@@ -1714,6 +1716,8 @@ spec:
               fieldName: identity_validation.reset_password.jwt.hmac.key
             session-encryption:
               fieldName: session.encryption.key
+            storage-encryption:
+              fieldName: storage.encryption.key
         authelia-oidc-forgejo:
           fields:
             client-id: {}

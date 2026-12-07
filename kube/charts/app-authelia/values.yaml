@@ -78,6 +78,9 @@ resources:
                   fieldName: identity_validation.reset_password.jwt.hmac.key
                 session-encryption:
                   fieldName: session.encryption.key
+                # encrypts the secrets of the database (TOTP, webauthn): it has to stay the same, it is saved with the other generated secrets
+                storage-encryption:
+                  fieldName: storage.encryption.key
 
           # key pair signing the OIDC tokens, mounted from /secrets/authelia-jwks
           certManagerCertificates:
@@ -254,6 +257,8 @@ resources:
             metrics:
               enabled: true
           storage:
+            encryption_key:
+              secret_name: authelia-generated
             postgres:
               enabled: true
               address: tcp://authelia-postgresql-rw
