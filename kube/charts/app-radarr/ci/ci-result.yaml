@@ -306,8 +306,10 @@ spec:
               folder=${2:-/data/downloads}
               mode=${MODE:-move}
 
+              # The body is sent by stdin, and the big JSON are given to jq by `--slurpfile <(printf ...)`: an argument of a command is limited to 128 KiB
+              # ("Argument list too long"), a folder of hundreds of files is more than that.
               call() { # method path [body]
-                curl -fsS -m 120 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data "$3"} "$api$2"
+                curl -fsS -m 120 -X "$1" -H "X-Api-Key: $key" -H 'Content-Type: application/json' ${3:+--data-binary @-} "$api$2" <<< "${3:-}"
               }
 
               list() {
@@ -424,10 +426,10 @@ spec:
 
               # 2. the import of the files whose movie is known: by Radarr, or found above
               [ "${DRY_RUN:-}" = 1 ] && exit 0
-              files=$(list | jq -c --argjson ids "$ids" '[.[] | ($ids[.path] // {}) as $m | (.movie.id // $m.id) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality: (if .quality.quality.id == 0 then ($m.quality // .quality) else .quality end), languages: (if (.languages | length) == 0 or .quality.quality.id == 0 then ($m.languages // .languages) else .languages end), releaseGroup, indexerFlags}]')
+              files=$(list | jq -c --slurpfile ids <(printf '%s' "$ids") '[.[] | ($ids[0][.path] // {}) as $m | (.movie.id // $m.id) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality: (if .quality.quality.id == 0 then ($m.quality // .quality) else .quality end), languages: (if (.languages | length) == 0 or .quality.quality.id == 0 then ($m.languages // .languages) else .languages end), releaseGroup, indexerFlags}]')
               echo "$(jq length <<< "$files") files to import"
               if [ "$(jq length <<< "$files")" != 0 ]; then
-                id=$(call POST /command "$(jq -nc --arg m "$mode" --argjson f "$files" '{name: "ManualImport", importMode: $m, files: $f}')" | jq -r .id)
+                id=$(call POST /command "$(jq -c --arg m "$mode" '{name: "ManualImport", importMode: $m, files: .}' <<< "$files")" | jq -r .id)
                 until [[ "$(call GET "/command/$id" | jq -r .status)" =~ ^(completed|failed|aborted|cancelled|orphaned)$ ]]; do sleep 5; done
                 echo "command $id: $(call GET "/command/$id" | jq -r '"\(.status) \(.result)"')"
               fi
