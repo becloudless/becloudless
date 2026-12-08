@@ -1,4 +1,5 @@
-{{- /* `connect.sh` sets the root folder and the download client of radarr (the API is the one of the pod, `127.0.0.1`), see the header of values.yaml */}}
-{{- include "app.files.configMap" (dict "rootContext" $ "release" "radarr" "configMap" "radarr-scripts" "files" (list "connect.sh" "import.sh")) }}
+{{- /* `connect.sh` sets the root folder and the download client of radarr (the API is the one of the pod, `127.0.0.1`), see the header of values.yaml;
+       `import.sh` and `fix-quality.sh` are run by hand in the same container */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "radarr" "configMap" "radarr-scripts" "files" (list "connect.sh" "import.sh" "fix-quality.sh")) }}
 
 {{- include "app.loader.all" $ }}

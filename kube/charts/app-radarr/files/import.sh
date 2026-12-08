@@ -54,11 +54,19 @@ fi
 # import: the title of the file is often not the one of the library (`Stalingrad.2001...` is `Stalingrad, la plus grande bataille...`),
 # Radarr does not match such a file by itself. The mapping is kept in a variable (no temp file: the image of the container has a $TMPDIR
 # that does not exist), the loop is not in a subshell for that.
+# The files whose listing has the quality `Unknown` are in the loop too, with their movie: the import would keep it, and Radarr would
+# grab any release as an upgrade of it, whatever its quality. Their quality and languages are the ones parsed from the name of the file.
 ids='{}'
-while read -r file; do
-  file=$(jq -r . <<< "$file")
+while read -r entry; do
+  file=$(jq -r .path <<< "$entry")
+  known=$(jq -r '.movieId // empty' <<< "$entry")
   name=$(basename "$file")
   info=$(call GET "/parse?title=$(jq -rn --arg n "$name" '$n|@uri')") || continue
+  parsed=$(jq -c '{quality: .parsedMovieInfo.quality, languages: .parsedMovieInfo.languages}' <<< "$info")
+  if [ -n "$known" ]; then
+    ids=$(jq -c --arg p "$file" --argjson i "$known" --argjson q "$parsed" '.[$p] = $q + {id: $i}' <<< "$ids")
+    continue
+  fi
   title=$(jq -r '.parsedMovieInfo.movieTitle // empty' <<< "$info")
   year=$(jq -r '.parsedMovieInfo.year // empty' <<< "$info")
   tmdb=$(jq -r '.parsedMovieInfo.tmdbId // empty' <<< "$info")
@@ -76,12 +84,12 @@ while read -r file; do
   else
     echo "$(jq -r '"\(.title) (\(.year))"' <<< "$movie") <- $name"
   fi
-  ids=$(jq -c --arg p "$file" --argjson i "$(jq -c .id <<< "$movie")" '.[$p] = $i' <<< "$ids")
-done < <(list | jq -c '.[] | select(.movie == null) | .path')
+  ids=$(jq -c --arg p "$file" --argjson i "$(jq -c .id <<< "$movie")" --argjson q "$parsed" '.[$p] = $q + {id: $i}' <<< "$ids")
+done < <(list | jq -c '.[] | select(.movie == null or .quality.quality.id == 0) | {path, movieId: .movie.id}')
 
 # 2. the import of the files whose movie is known: by Radarr, or found above
 [ "${DRY_RUN:-}" = 1 ] && exit 0
-files=$(list | jq -c --argjson ids "$ids" '[.[] | (.movie.id // $ids[.path]) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality, languages, releaseGroup, indexerFlags}]')
+files=$(list | jq -c --argjson ids "$ids" '[.[] | ($ids[.path] // {}) as $m | (.movie.id // $m.id) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality: (if .quality.quality.id == 0 then ($m.quality // .quality) else .quality end), languages: (if (.languages | length) == 0 or .quality.quality.id == 0 then ($m.languages // .languages) else .languages end), releaseGroup, indexerFlags}]')
 echo "$(jq length <<< "$files") files to import"
 if [ "$(jq length <<< "$files")" != 0 ]; then
   id=$(call POST /command "$(jq -nc --arg m "$mode" --argjson f "$files" '{name: "ManualImport", importMode: $m, files: $f}')" | jq -r .id)
