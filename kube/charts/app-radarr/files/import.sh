@@ -52,10 +52,10 @@ fi
 
 # 1. the movies of the files that match none of the library: found by TMDB (added when not in the library yet), and remembered for the
 # import: the title of the file is often not the one of the library (`Stalingrad.2001...` is `Stalingrad, la plus grande bataille...`),
-# Radarr does not match such a file by itself.
-map=$(mktemp)
-trap 'rm -f "$map"' EXIT
-list | jq -c '.[] | select(.movie == null) | .path' | while read -r file; do
+# Radarr does not match such a file by itself. The mapping is kept in a variable (no temp file: the image of the container has a $TMPDIR
+# that does not exist), the loop is not in a subshell for that.
+ids='{}'
+while read -r file; do
   file=$(jq -r . <<< "$file")
   name=$(basename "$file")
   info=$(call GET "/parse?title=$(jq -rn --arg n "$name" '$n|@uri')") || continue
@@ -76,12 +76,11 @@ list | jq -c '.[] | select(.movie == null) | .path' | while read -r file; do
   else
     echo "$(jq -r '"\(.title) (\(.year))"' <<< "$movie") <- $name"
   fi
-  jq -nr --arg p "$file" --argjson m "$movie" '[$p, $m.id] | @tsv' >> "$map"
-done
+  ids=$(jq -c --arg p "$file" --argjson i "$(jq -c .id <<< "$movie")" '.[$p] = $i' <<< "$ids")
+done < <(list | jq -c '.[] | select(.movie == null) | .path')
 
 # 2. the import of the files whose movie is known: by Radarr, or found above
 [ "${DRY_RUN:-}" = 1 ] && exit 0
-ids=$(jq -Rn '[inputs | split("\t") | {key: .[0], value: (.[1] | tonumber)}] | from_entries' < "$map")
 files=$(list | jq -c --argjson ids "$ids" '[.[] | (.movie.id // $ids[.path]) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality, languages, releaseGroup, indexerFlags}]')
 echo "$(jq length <<< "$files") files to import"
 if [ "$(jq length <<< "$files")" != 0 ]; then
