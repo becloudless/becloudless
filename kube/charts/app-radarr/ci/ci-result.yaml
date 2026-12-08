@@ -308,7 +308,11 @@ spec:
                 fi
               fi
 
-              # 1. the movies of the files that match none of the library
+              # 1. the movies of the files that match none of the library: found by TMDB (added when not in the library yet), and remembered for the
+              # import: the title of the file is often not the one of the library (`Stalingrad.2001...` is `Stalingrad, la plus grande bataille...`),
+              # Radarr does not match such a file by itself.
+              map=$(mktemp)
+              trap 'rm -f "$map"' EXIT
               list | jq -c '.[] | select(.movie == null) | .path' | while read -r file; do
                 file=$(jq -r . <<< "$file")
                 name=$(basename "$file")
@@ -322,15 +326,21 @@ spec:
                   (if $y == "" then . else map(select(.year == ($y|tonumber))) end)[0] // empty')
                 if [ -z "$found" ]; then echo "no movie for \"$term\": $name"; continue; fi
                 id=$(jq -r '.tmdbId' <<< "$found")
-                if call GET "/movie?tmdbId=$id" | jq -e 'length > 0' > /dev/null; then continue; fi
-                echo "add $(jq -r '"\(.title) (\(.year)) tmdb \(.tmdbId)"' <<< "$found") <- $name"
-                [ "${DRY_RUN:-}" = 1 ] && continue
-                call POST /movie "$(jq -c --argjson p "$profile" --arg r "$root" '.qualityProfileId = $p | .rootFolderPath = $r | .monitored = true | .addOptions = {searchForMovie: false}' <<< "$found")" > /dev/null || echo "not added: $name"
+                movie=$(call GET "/movie?tmdbId=$id" | jq -c '.[0] // empty')
+                if [ -z "$movie" ]; then
+                  echo "add $(jq -r '"\(.title) (\(.year)) tmdb \(.tmdbId)"' <<< "$found") <- $name"
+                  [ "${DRY_RUN:-}" = 1 ] && continue
+                  movie=$(call POST /movie "$(jq -c --argjson p "$profile" --arg r "$root" '.qualityProfileId = $p | .rootFolderPath = $r | .monitored = true | .addOptions = {searchForMovie: false}' <<< "$found")") || { echo "not added: $name"; continue; }
+                else
+                  echo "$(jq -r '"\(.title) (\(.year))"' <<< "$movie") <- $name"
+                fi
+                jq -nr --arg p "$file" --argjson m "$movie" '[$p, $m.id] | @tsv' >> "$map"
               done
 
-              # 2. the import of the files whose movie is known now
+              # 2. the import of the files whose movie is known: by Radarr, or found above
               [ "${DRY_RUN:-}" = 1 ] && exit 0
-              files=$(list | jq -c '[.[] | select(.movie != null and (.rejections | length == 0)) | {path, movieId: .movie.id, quality, languages, releaseGroup, indexerFlags}]')
+              ids=$(jq -Rn '[inputs | split("\t") | {key: .[0], value: (.[1] | tonumber)}] | from_entries' < "$map")
+              files=$(list | jq -c --argjson ids "$ids" '[.[] | (.movie.id // $ids[.path]) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality, languages, releaseGroup, indexerFlags}]')
               echo "$(jq length <<< "$files") files to import"
               if [ "$(jq length <<< "$files")" != 0 ]; then
                 id=$(call POST /command "$(jq -nc --arg m "$mode" --argjson f "$files" '{name: "ManualImport", importMode: $m, files: $f}')" | jq -r .id)
