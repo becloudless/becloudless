@@ -342,6 +342,37 @@ spec:
                 fi
               fi
 
+              # The titles of the names of the files are often not the ones of TMDB: a prefix (`5-`, `REMUX BD3D`), a subtitle (`Title - Sci-Fi`), a
+              # translation in parentheses (`Du Sang ... (Lone Survivor)`), a year of a month off, a French title TMDB does not know. These variations
+              # of the title are tried in turn (the year, +-1, is the check), the first movie found is the one.
+              candidates() { # title: the variations, one per line
+                local t=$1 inner w i
+                {
+                  printf '%s\n' "$t"
+                  inner=$(sed -n 's/.*(\([^)]*\)).*/\1/p' <<< "$t"); [ -z "$inner" ] || printf '%s\n' "$inner"
+                  sed 's/([^)]*)//g; s/  */ /g; s/^ //; s/ $//' <<< "$t"
+                  sed 's/^[0-9]*-//' <<< "$t"
+                  sed 's/ - .*//' <<< "$t"
+                  w=$t; for i in 1 2 3 4; do w=${w#* }; [[ $w = *' '* ]] || break; printf '~%s\n' "$w"; done
+                  if [ -n "${2:-}" ]; then w=$t; while [[ $w = *' '*' '* ]]; do w=${w% *}; printf '~%s\n' "$w"; done; fi
+                } | awk 'NF && !seen[$0]++'
+              }
+
+              find_movie() { # title year: the first TMDB movie of the variations of the title (of that year, +-1, when there is one)
+                local cand term found part
+                while read -r cand; do
+                  # `~title`: a part of the title (a prefix or suffix dropped), TMDB searches loosely: the movie has to contain it
+                  part=; [[ $cand != '~'* ]] || { part=${cand#\~}; cand=$part; }
+                  for term in "$cand${2:+ $2}" "$cand"; do # with the year TMDB filters on it, and a year a month off finds nothing
+                    found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$2" --arg p "$part" '
+                      def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
+                      (if $y == "" then . else (($y|tonumber) as $n | map(select(.year >= $n - 1 and .year <= $n + 1))) end)
+                      | (if $p == "" then . else map(select((.title | norm) | contains($p | norm))) end)[0] // empty')
+                    [ -z "$found" ] || { printf '%s\n' "$found"; return; }
+                  done
+                done < <(candidates "$1" "$2")
+              }
+
               # 1. the movies of the files that match none of the library: found by TMDB (added when not in the library yet), and remembered for the
               # import: the title of the file is often not the one of the library (`Stalingrad.2001...` is `Stalingrad, la plus grande bataille...`),
               # Radarr does not match such a file by itself. The mapping is kept in a variable (no temp file: the image of the container has a $TMPDIR
@@ -362,10 +393,15 @@ spec:
                 title=$(jq -r '.parsedMovieInfo.movieTitle // empty' <<< "$info")
                 year=$(jq -r '.parsedMovieInfo.year // empty' <<< "$info")
                 tmdb=$(jq -r '.parsedMovieInfo.tmdbId // empty' <<< "$info")
-                if [ -n "$tmdb" ] && [ "$tmdb" != 0 ]; then term="tmdb:$tmdb"; else term="$title${year:+ $year}"; fi
-                if [ -z "$title" ] && [ -z "$tmdb" ]; then echo "no title: $name"; continue; fi
-                found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$year" '
-                  (if $y == "" then . else map(select(.year == ($y|tonumber))) end)[0] // empty')
+                # no title found by Radarr (`Ex_Machina-bf4ce8c7.mkv`): the name without the extension, the checksum and the separators
+                [ -n "$title" ] || title=$(sed -E 's/\.[^.]*$//; s/-[0-9a-f]{8}$//; s/[._]+/ /g' <<< "$name")
+                if [ -n "$tmdb" ] && [ "$tmdb" != 0 ]; then
+                  term="tmdb:$tmdb"
+                  found=$(call GET "/movie/lookup?term=$term" | jq -c '.[0] // empty')
+                else
+                  term="$title${year:+ $year}"
+                  found=$(find_movie "$title" "$year")
+                fi
                 if [ -z "$found" ]; then echo "no movie for \"$term\": $name"; continue; fi
                 id=$(jq -r '.tmdbId' <<< "$found")
                 movie=$(call GET "/movie?tmdbId=$id" | jq -c '.[0] // empty')
