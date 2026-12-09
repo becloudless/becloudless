@@ -350,7 +350,7 @@ spec:
               # (the year of a stand-up show is the one of the recording or of the DVD), the closest first.
               # The release tags (`2160p`, `BluRay`, `REMUX`, `MULTi`, `VFF`...) that the parser leaves in the title when the name has no year, and the
               # year glued to a tag (`2023Multi`).
-              tags='^((19|20)[0-9]{2}[a-z]+|(2160p|1080p|720p|480p|4k|uhd|bluray|bdrip|brrip|remux|bd3d|hevc|avc|x264|x265|h264|h265|multi|vff|vfi|vf2|vfq|truefrench|french|vostfr|vof|vo|dv|hdr10?|dts|truehd|atmos|web|webrip|webdl|hdtv|dvdrip|dvdr)([-_.].*)?)$'
+              tagwords='2160p|1080p|720p|480p|4k|uhd|bluray|bdrip|brrip|remux|bd3d|hevc|avc|x264|x265|h264|h265|multi|vff|vfi|vf2|vfq|truefrench|french|fr|vostfr|vof|vo|vf|dv|hdr10?|dts|truehd|atmos|web|webrip|webdl|hdtv|dvdrip|dvdr|dvd|divx|xvid|hdrip|hddvd|hddvdrip|r5|ts|telesync|limited|unrated|proper|repack|rerip|ac3|md|1cd|sortie|bivx'
 
               deaccent() { # text: without the accents of the French (TMDB does not find `président` for `Y a-t-il un flic pour sauver le president`)
                 local w=$1 p
@@ -358,13 +358,36 @@ spec:
                 printf '%s\n' "$w"
               }
 
+              exact() { # title: an exact candidate, with and without the accents
+                [ -n "$1" ] || return 0
+                printf '=%s\n' "$1"
+                printf '=%s\n' "$(deaccent "$1")"
+              }
+
+              cut_at_tag() { # title: the exact candidate of the words before the first release tag, the `-` and `_` being separators (`13 jours-VF-DVDrip`)
+                local v=$1 w c= found= words
+                read -ra words <<< "$(tr '_-' '  ' <<< "$v")"
+                for w in "${words[@]}"; do
+                  if [[ ${w,,} =~ ^(($tagwords)|(19|20)[0-9]{2}[a-z]+)$ ]]; then found=1; break; fi
+                  c=${c:+$c }$w
+                done
+                [ -z "$found" ] || exact "$c"
+              }
+
               # `~title` is a part of the title (words dropped): TMDB searches loosely, the movie has to contain it. `=title` is the title cut at the
               # first release tag: without a year to check it, the movie has to be called exactly that (its title or an alternative one), the most
-              # popular first (`Troie` finds `Le cheval de Troie du Kremlin` otherwise).
+              # popular first (`Troie` finds `Le cheval de Troie du Kremlin` otherwise). Two words at least and 4 characters: a single word (`pure`,
+              # `chain`, `hero`, a tag of a release group left in the name) matches a wrong movie more often than the right one, and the file would be
+              # moved under it; those names are left for a rename with `{tmdb-<id>}`.
               candidates() { # title year: the variations, one per line
-                local t b w c i inner words
+                local t b r s g w i inner
                 t=$(tr -s ' ' <<< "$1" | sed -E 's/ t[0-9]{2}$//') # `Rocky V_t00`: the track suffix of MakeMKV
                 b=$(sed 's/([^)]*)//g; s/ *([^)]*$//; s/-[0-9]*$//; s/  */ /g; s/^ //; s/ $//' <<< "$t")
+                # the resolution glued to the title or after it, and what follows (`8mile-1080p`, `batman31080`, `hero1080multi`); the prefix of a site
+                # (`[www Cpasbien me] `) and of a release group (`fork-insidious`, `fhd-graduate`)
+                r=$(sed -E 's/[ _-]*(2160|1080|720|480)p?([^0-9].*)?$//I' <<< "$b")
+                s=$(sed -E 's/^\[[^]]*\] *//' <<< "$r")
+                g=$(sed -E 's/^[^ -]+-//' <<< "$s")
                 {
                   printf '%s\n' "$t"
                   # the release tags that are not cut off by the parser when there is no year (`Gad Elmaleh Decalages FRENCH DVDRiP`)
@@ -375,9 +398,8 @@ spec:
                   printf '%s\n' "$b"
                   sed 's/^[0-9]*-//' <<< "$t"
                   sed 's/ - .*//' <<< "$t"
-                  read -ra words <<< "$b"; c=
-                  for w in "${words[@]}"; do [[ ${w,,} =~ $tags ]] && break; c=${c:+$c }$w; done
-                  if [ -n "$c" ] && [ "$c" != "$b" ]; then printf '=%s\n' "$c"; printf '=%s\n' "$(deaccent "$c")"; fi
+                  for w in "$b" "$s" "$g"; do cut_at_tag "$w"; done
+                  for w in "$r" "$s" "$g"; do exact "$w"; done
                   w=$b; for i in 1 2 3 4; do w=${w#* }; [[ $w = *' '* ]] || break; printf '~%s\n' "$w"; done
                   w=$b; while [[ $w = *' '*' '* ]] || { [ -n "${2:-}" ] && [[ $w = *' '* ]]; }; do w=${w% *}; printf '~%s\n' "$w"; done # the editions (`Irreversible Version Integrale`): two words at least, one when a year checks the movie
                 } | awk 'NF && !seen[$0]++'
@@ -394,7 +416,7 @@ spec:
                     for term in "$cand${2:+ $2}" "$cand"; do # with the year TMDB filters on it, and a year a month off finds nothing
                       found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$2" --arg p "$part" --arg x "$exact" --argjson tol $tol '
                         def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
-                        (if $y == "" then (if $x == "" then . else map(select(((.title | norm) == ($x | norm)) or ([.alternateTitles[]?.title | norm] | index($x | norm)))) | sort_by(-.popularity) end)
+                        (if $y == "" then (if $x == "" then . else map(select(($x | norm | length) >= 4 and ($x | [splits(" +")] | length) >= 2 and (((.title | norm) == ($x | norm)) or ([.alternateTitles[]?.title | norm] | index($x | norm))))) | sort_by(-.popularity) end)
                          else (($y|tonumber) as $n | map(select((.year - $n | fabs) <= $tol)) | sort_by((.year - $n) | fabs)) end)
                         | (if $p == "" then . else map(select(($p | norm | length) >= 8 and ((.title | norm) | contains($p | norm)))) end)[0] // empty')
                       [ -z "$found" ] || { printf '%s\n' "$found"; return; }
@@ -436,6 +458,8 @@ spec:
                   [ -n "$title" ] || title=$(sed -E 's/\.[^.]*$//; s/-[0-9a-f]{8}$//; s/[._]+/ /g' <<< "$src")
                   # a year glued to a tag (`2023Multi`) is not parsed by Radarr
                   [ -n "$year" ] || year=$(sed -nE 's/.*(^|[ ._])((19|20)[0-9]{2})[A-Za-z].*/\2/p' <<< "$title")
+                  # a year at the start (`1962 Dr. No MULTI 1080p`): the year of the movie, not a part of its title
+                  if [ -z "$year" ] && [[ $title =~ ^((19|20)[0-9]{2})[\ ._-]+(.+)$ ]]; then year=${BASH_REMATCH[1]}; title=${BASH_REMATCH[3]}; fi
                   if [ -n "$tmdb" ] && [ "$tmdb" != 0 ]; then
                     term="tmdb:$tmdb"
                     found=$(call GET "/movie/lookup?term=$term" | jq -c '.[0] // empty')
