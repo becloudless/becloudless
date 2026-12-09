@@ -396,7 +396,7 @@ spec:
                         def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
                         (if $y == "" then (if $x == "" then . else map(select(((.title | norm) == ($x | norm)) or ([.alternateTitles[]?.title | norm] | index($x | norm)))) | sort_by(-.popularity) end)
                          else (($y|tonumber) as $n | map(select((.year - $n | fabs) <= $tol)) | sort_by((.year - $n) | fabs)) end)
-                        | (if $p == "" then . else map(select(($p | norm | length) >= 6 and ((.title | norm) | contains($p | norm)))) end)[0] // empty')
+                        | (if $p == "" then . else map(select(($p | norm | length) >= 8 and ((.title | norm) | contains($p | norm)))) end)[0] // empty')
                       [ -z "$found" ] || { printf '%s\n' "$found"; return; }
                     done
                   done < <(candidates "$1" "$2")
