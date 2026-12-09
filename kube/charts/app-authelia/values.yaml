@@ -464,6 +464,16 @@ resources:
                   - [ 'group:app_longhorn' ]
                 methods: [ GET, HEAD, OPTIONS ]
                 policy: two_factor
+              # the UI lists the snapshots and the recurring jobs of a volume with a POST (`action=snapshotList`, `recurringJobList`): it only
+              # reads, so it is allowed to `app_longhorn`
+              - domain:
+                  - longhorn.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_longhorn' ]
+                methods: [ POST ]
+                resources:
+                  - '^/v1/volumes/[^/?]+\?action=(snapshotList|recurringJobList)$'
+                policy: two_factor
               - domain:
                   - grafana.{{ .Values.app.domain }}
                 subject:

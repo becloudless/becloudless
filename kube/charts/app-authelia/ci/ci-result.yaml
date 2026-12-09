@@ -122,6 +122,15 @@ spec:
           subject:
           - - group:app_longhorn
         - domain:
+          - longhorn.test.com
+          methods:
+          - POST
+          policy: two_factor
+          resources:
+          - ^/v1/volumes/[^/?]+\?action=(snapshotList|recurringJobList)$
+          subject:
+          - - group:app_longhorn
+        - domain:
           - grafana.test.com
           policy: two_factor
           subject:
