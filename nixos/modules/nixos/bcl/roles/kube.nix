@@ -305,6 +305,12 @@ in
               # trigger elections. Must be the same on every member, the election timeout is 10 times the heartbeat.
               heartbeat-interval: "250"
               election-timeout: "2500"
+              # No fsync of the WAL and of the backend: the fsync of the VM disks (a consumer NVMe shared with the replicas of Longhorn) is
+              # 4-65 ms, up to seconds during a rebuild, and made the leases of the controllers expire (leader election lost, API
+              # timeouts, all the HelmReleases stuck). The data is still written (a restart of etcd, of the node or a switch loses nothing),
+              # but what the OS did not flush is lost when a node crashes or loses power: the member can be corrupted (remove it and let it
+              # join again), and when the 5 crash together the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`).
+              unsafe-no-fsync: "true"
         apiServer:
           extraArgs:
             advertise-address: ${myIp}
@@ -359,7 +365,10 @@ in
       directories = [
         { directory = "/var/lib/kubelet"; mode = "u=rwx,g=,o="; }
         { directory = "/var/lib/longhorn"; mode = "u=rwx,g=,o="; }
-      ] ++ lib.optional (!cfg.worker) { directory = "/var/lib/etcd"; mode = "u=rwx,g=,o="; };
+      ] ++ lib.optionals (!cfg.worker) [
+        { directory = "/var/lib/etcd"; mode = "u=rwx,g=,o="; }
+        { directory = "/var/lib/etcd-snapshots"; mode = "u=rwx,g=,o="; } # see `kubeEtcdSnapshot.nix`
+      ];
     };
   })
   ];
