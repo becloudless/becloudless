@@ -47,6 +47,22 @@ resources:
             ffmpeg-over-ip:
               matchLabels: {app.kubernetes.io/instance: jellyfin, app.kubernetes.io/component: ffmpeg-over-ip}
           toPorts: [5050]
+        tmdb: # the metadata of the movies (and of the series) and their images
+          toFQDNs:
+            api: {matchName: api.themoviedb.org}
+            images: {matchName: image.tmdb.org}
+          toPorts: [443]
+        tvdb: # the metadata and the images of the series and of the animes
+          toFQDNs:
+            api: {matchName: api4.thetvdb.com}
+            artworks: {matchName: artworks.thetvdb.com}
+          toPorts: [443]
+        plugins: # the catalog of the plugins, and the plugins (the releases of the sources are on GitHub)
+          toFQDNs:
+            repo: {matchName: repo.jellyfin.org}
+            github: {matchName: github.com}
+            githubReleases: {matchPattern: "*.githubusercontent.com"}
+          toPorts: [443]
 
     ffmpeg-over-ip:
       endpointSelector: ref:ffmpeg-over-ip
