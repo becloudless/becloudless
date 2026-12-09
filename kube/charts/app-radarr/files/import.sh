@@ -71,7 +71,7 @@ deaccent() { # text: without the accents of the French (TMDB does not find `pré
 # popular first (`Troie` finds `Le cheval de Troie du Kremlin` otherwise).
 candidates() { # title year: the variations, one per line
   local t b w c i inner words
-  t=$(tr -s ' ' <<< "$1")
+  t=$(tr -s ' ' <<< "$1" | sed -E 's/ t[0-9]{2}$//') # `Rocky V_t00`: the track suffix of MakeMKV
   b=$(sed 's/([^)]*)//g; s/ *([^)]*$//; s/-[0-9]*$//; s/  */ /g; s/^ //; s/ $//' <<< "$t")
   {
     printf '%s\n' "$t"
