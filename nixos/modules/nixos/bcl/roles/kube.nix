@@ -340,10 +340,20 @@ in
           extraArgs:
             bind-address: 0.0.0.0
             feature-gates: "SidecarContainers=true"
+            # The etcd of the VMs (consumer NVMe shared with Longhorn) stalls for several seconds during a rebuild: with the defaults
+            # (15s / 10s / 2s) the renewal of the lease times out and the process exits ("leaderelection lost", dozens of restarts).
+            # A failover of the leader now takes up to 60s, but a stall of the storage no longer restarts it.
+            leader-elect-lease-duration: 60s
+            leader-elect-renew-deadline: 40s
+            leader-elect-retry-period: 5s
         scheduler:
           extraArgs:
             bind-address: 0.0.0.0
             feature-gates: "SidecarContainers=true"
+            # same as the controller-manager
+            leader-elect-lease-duration: 60s
+            leader-elect-renew-deadline: 40s
+            leader-elect-retry-period: 5s
 
         ---
         apiVersion: kubeadm.k8s.io/v1beta3
