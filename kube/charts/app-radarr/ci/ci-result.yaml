@@ -368,7 +368,7 @@ spec:
                 local v=$1 w c= found= words
                 read -ra words <<< "$(tr '_-' '  ' <<< "$v")"
                 for w in "${words[@]}"; do
-                  if [[ ${w,,} =~ ^(($tagwords)|(19|20)[0-9]{2}[a-z]+)$ ]]; then found=1; break; fi
+                  if [[ ${w,,} =~ ^(($tagwords)|(19|20)[0-9]{2}[a-z]+|[a-z]+(19|20)[0-9]{2})$ ]]; then found=1; break; fi
                   c=${c:+$c }$w
                 done
                 [ -z "$found" ] || exact "$c"
@@ -389,6 +389,8 @@ spec:
                 s=$(sed -E 's/^\[[^]]*\] *//' <<< "$r")
                 g=$(sed -E 's/^[^ -]+-//' <<< "$s")
                 {
+                  # `Drunken Master II aka Combats de Maitre`: each name alone first, TMDB finds a sequel with the whole (`Drunken Master III`)
+                  if [[ $t == *' aka '* ]]; then sed -E 's/ aka .*//I' <<< "$t"; sed -E 's/.* aka //I' <<< "$t"; fi
                   printf '%s\n' "$t"
                   # the release tags that are not cut off by the parser when there is no year (`Gad Elmaleh Decalages FRENCH DVDRiP`)
                   w=$t; while [[ ${w,,} =~ ^(.*)\ (french|truefrench|vostfr|multi|vff|vfi|dvdrip|dvdr|bdrip|brrip|webrip|web|hdtv|bluray|720p|1080p|2160p|h264|x264|x265)$ ]]; do w=${w:0:${#BASH_REMATCH[1]}}; done
@@ -398,6 +400,7 @@ spec:
                   printf '%s\n' "$b"
                   sed 's/^[0-9]*-//' <<< "$t"
                   sed 's/ - .*//' <<< "$t"
+                  sed -E 's/ (et|and) / \& /I' <<< "$b" # `Hitman Et Bodyguard` is `Hitman & Bodyguard` on TMDB
                   for w in "$b" "$s" "$g"; do cut_at_tag "$w"; done
                   for w in "$r" "$s" "$g"; do exact "$w"; done
                   w=$b; for i in 1 2 3 4; do w=${w#* }; [[ $w = *' '* ]] || break; printf '~%s\n' "$w"; done
@@ -414,10 +417,16 @@ spec:
                     [[ $cand != '~'* ]] || { part=${cand#\~}; cand=$part; [ $tol = 1 ] || continue; }
                     [[ $cand != '='* ]] || { exact=${cand#=}; cand=$exact; }
                     for term in "$cand${2:+ $2}" "$cand"; do # with the year TMDB filters on it, and a year a month off finds nothing
-                      found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$2" --arg p "$part" --arg x "$exact" --argjson tol $tol '
+                      found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$2" --arg p "$part" --arg x "$exact" --arg c "$cand" --argjson tol $tol '
                         def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
-                        (if $y == "" then (if $x == "" then . else map(select(($x | norm | length) >= 4 and ($x | [splits(" +")] | length) >= 2 and (((.title | norm) == ($x | norm)) or ([.alternateTitles[]?.title | norm] | index($x | norm))))) | sort_by(-.popularity) end)
-                         else (($y|tonumber) as $n | map(select((.year - $n | fabs) <= $tol)) | sort_by((.year - $n) | fabs)) end)
+                        def named($n): ((.title | norm) == ($n | norm)) or ([.alternateTitles[]?.title | norm] | index($n | norm) != null);
+                        (if $y == "" then (if $x == "" then . else map(select(($x | norm | length) >= 4 and ($x | [splits(" +")] | length) >= 2 and named($x))) | sort_by(-.popularity) end)
+                         else (($y|tonumber) as $n
+                           # the movie called like the candidate wins, up to 3 years off (the year of a file is often wrong: `Catch Me If You Can 2004`
+                           # is 2002), over a loose match of the year (`Stalingrad 2001` is `Enemy at the Gates`, not a documentary of that year)
+                           | map(select(((.year - $n | fabs) <= $tol) or (((.year - $n | fabs) <= 3) and ((.title | norm) == ($c | norm)))))
+                           | map(select(($c | test("[A-Za-z]")) or (named($c) and ((.year - $n | fabs) == 0)))) # a title of digits (`1984`) finds any movie of the year
+                           | sort_by([(if named($c) then 0 else 1 end), ((.year - $n) | fabs), -.popularity])) end)
                         | (if $p == "" then . else map(select(($p | norm | length) >= 8 and ((.title | norm) | contains($p | norm)))) end)[0] // empty')
                       [ -z "$found" ] || { printf '%s\n' "$found"; return; }
                     done
