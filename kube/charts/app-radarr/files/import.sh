@@ -56,34 +56,55 @@ fi
 # translation in parentheses (`Du Sang ... (Lone Survivor)`), a year of a month off, a French title TMDB does not know. These variations
 # of the title are tried in turn (the year, +-1, is the check), the first movie found is the one. A last pass accepts a year up to 3 off
 # (the year of a stand-up show is the one of the recording or of the DVD), the closest first.
-candidates() { # title: the variations, one per line
-  local t=$1 inner w i
+# The release tags (`2160p`, `BluRay`, `REMUX`, `MULTi`, `VFF`...) that the parser leaves in the title when the name has no year, and the
+# year glued to a tag (`2023Multi`).
+tags='^((19|20)[0-9]{2}[a-z]+|(2160p|1080p|720p|480p|4k|uhd|bluray|bdrip|brrip|remux|bd3d|hevc|avc|x264|x265|h264|h265|multi|vff|vfi|vf2|vfq|truefrench|french|vostfr|vof|vo|dv|hdr10?|dts|truehd|atmos|web|webrip|webdl|hdtv|dvdrip|dvdr)([-_.].*)?)$'
+
+deaccent() { # text: without the accents of the French (TMDB does not find `président` for `Y a-t-il un flic pour sauver le president`)
+  local w=$1 p
+  for p in é:e è:e ê:e ë:e à:a â:a ä:a î:i ï:i ô:o ö:o ù:u û:u ü:u ç:c É:E È:E Ê:E À:A Â:A Î:I Ô:O Ù:U Û:U Ç:C; do w=${w//${p%:*}/${p#*:}}; done
+  printf '%s\n' "$w"
+}
+
+# `~title` is a part of the title (words dropped): TMDB searches loosely, the movie has to contain it. `=title` is the title cut at the
+# first release tag: without a year to check it, the movie has to be called exactly that (its title or an alternative one), the most
+# popular first (`Troie` finds `Le cheval de Troie du Kremlin` otherwise).
+candidates() { # title year: the variations, one per line
+  local t b w c i inner words
+  t=$(tr -s ' ' <<< "$1")
+  b=$(sed 's/([^)]*)//g; s/ *([^)]*$//; s/-[0-9]*$//; s/  */ /g; s/^ //; s/ $//' <<< "$t")
   {
     printf '%s\n' "$t"
     # the release tags that are not cut off by the parser when there is no year (`Gad Elmaleh Decalages FRENCH DVDRiP`)
     w=$t; while [[ ${w,,} =~ ^(.*)\ (french|truefrench|vostfr|multi|vff|vfi|dvdrip|dvdr|bdrip|brrip|webrip|web|hdtv|bluray|720p|1080p|2160p|h264|x264|x265)$ ]]; do w=${w:0:${#BASH_REMATCH[1]}}; done
     [ "$w" = "$t" ] || printf '%s\n' "$w"
+    deaccent "$t"
     inner=$(sed -n 's/.*(\([^)]*\)).*/\1/p' <<< "$t"); [ -z "$inner" ] || printf '%s\n' "$inner"
-    sed 's/([^)]*)//g; s/  */ /g; s/^ //; s/ $//' <<< "$t"
+    printf '%s\n' "$b"
     sed 's/^[0-9]*-//' <<< "$t"
     sed 's/ - .*//' <<< "$t"
-    w=$t; for i in 1 2 3 4; do w=${w#* }; [[ $w = *' '* ]] || break; printf '~%s\n' "$w"; done
-    if [ -n "${2:-}" ]; then w=$t; while [[ $w = *' '*' '* ]]; do w=${w% *}; printf '~%s\n' "$w"; done; fi
+    read -ra words <<< "$b"; c=
+    for w in "${words[@]}"; do [[ ${w,,} =~ $tags ]] && break; c=${c:+$c }$w; done
+    if [ -n "$c" ] && [ "$c" != "$b" ]; then printf '=%s\n' "$c"; printf '=%s\n' "$(deaccent "$c")"; fi
+    w=$b; for i in 1 2 3 4; do w=${w#* }; [[ $w = *' '* ]] || break; printf '~%s\n' "$w"; done
+    w=$b; while [[ $w = *' '*' '* ]] || { [ -n "${2:-}" ] && [[ $w = *' '* ]]; }; do w=${w% *}; printf '~%s\n' "$w"; done # the editions (`Irreversible Version Integrale`): two words at least, one when a year checks the movie
   } | awk 'NF && !seen[$0]++'
 }
 
 find_movie() { # title year: the first TMDB movie of the variations of the title (of that year, +-1, when there is one)
-  local cand term found part tol
+  local cand term found part exact tol
   for tol in 1 3; do
     [ -n "$2" ] || [ $tol = 1 ] || break # no year: nothing more to try
     while read -r cand; do
-      # `~title`: a part of the title (a prefix or suffix dropped), TMDB searches loosely: the movie has to contain it
-      part=; [[ $cand != '~'* ]] || { part=${cand#\~}; cand=$part; [ $tol = 1 ] || continue; }
+      part=; exact=
+      [[ $cand != '~'* ]] || { part=${cand#\~}; cand=$part; [ $tol = 1 ] || continue; }
+      [[ $cand != '='* ]] || { exact=${cand#=}; cand=$exact; }
       for term in "$cand${2:+ $2}" "$cand"; do # with the year TMDB filters on it, and a year a month off finds nothing
-        found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$2" --arg p "$part" --argjson tol $tol '
+        found=$(call GET "/movie/lookup?term=$(jq -rn --arg t "$term" '$t|@uri')" | jq -c --arg y "$2" --arg p "$part" --arg x "$exact" --argjson tol $tol '
           def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
-          (if $y == "" then . else (($y|tonumber) as $n | map(select((.year - $n | fabs) <= $tol)) | sort_by((.year - $n) | fabs)) end)
-          | (if $p == "" then . else map(select((.title | norm) | contains($p | norm))) end)[0] // empty')
+          (if $y == "" then (if $x == "" then . else map(select(((.title | norm) == ($x | norm)) or ([.alternateTitles[]?.title | norm] | index($x | norm)))) | sort_by(-.popularity) end)
+           else (($y|tonumber) as $n | map(select((.year - $n | fabs) <= $tol)) | sort_by((.year - $n) | fabs)) end)
+          | (if $p == "" then . else map(select(($p | norm | length) >= 6 and ((.title | norm) | contains($p | norm)))) end)[0] // empty')
         [ -z "$found" ] || { printf '%s\n' "$found"; return; }
       done
     done < <(candidates "$1" "$2")
@@ -109,7 +130,10 @@ while read -r entry; do
   fi
   title=$(jq -r '.parsedMovieInfo.movieTitle // empty' <<< "$info")
   year=$(jq -r '.parsedMovieInfo.year // empty' <<< "$info")
+  [ "$year" != 0 ] || year= # Radarr gives 0 for no year
   tmdb=$(jq -r '.parsedMovieInfo.tmdbId // empty' <<< "$info")
+  # a year glued to a tag (`2023Multi`) is not parsed by Radarr
+  [ -n "$year" ] || year=$(sed -nE 's/.*(^|[ ._])((19|20)[0-9]{2})[A-Za-z].*/\2/p' <<< "$title")
   # no title found by Radarr (`Ex_Machina-bf4ce8c7.mkv`): the name without the extension, the checksum and the separators
   [ -n "$title" ] || title=$(sed -E 's/\.[^.]*$//; s/-[0-9a-f]{8}$//; s/[._]+/ /g' <<< "$name")
   if [ -n "$tmdb" ] && [ "$tmdb" != 0 ]; then
