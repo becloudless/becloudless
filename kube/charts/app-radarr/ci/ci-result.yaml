@@ -420,21 +420,35 @@ spec:
                   ids=$(jq -c --arg p "$file" --argjson i "$known" --argjson q "$parsed" '.[$p] = $q + {id: $i}' <<< "$ids")
                   continue
                 fi
-                title=$(jq -r '.parsedMovieInfo.movieTitle // empty' <<< "$info")
-                year=$(jq -r '.parsedMovieInfo.year // empty' <<< "$info")
-                [ "$year" != 0 ] || year= # Radarr gives 0 for no year
-                tmdb=$(jq -r '.parsedMovieInfo.tmdbId // empty' <<< "$info")
-                # a year glued to a tag (`2023Multi`) is not parsed by Radarr
-                [ -n "$year" ] || year=$(sed -nE 's/.*(^|[ ._])((19|20)[0-9]{2})[A-Za-z].*/\2/p' <<< "$title")
-                # no title found by Radarr (`Ex_Machina-bf4ce8c7.mkv`): the name without the extension, the checksum and the separators
-                [ -n "$title" ] || title=$(sed -E 's/\.[^.]*$//; s/-[0-9a-f]{8}$//; s/[._]+/ /g' <<< "$name")
-                if [ -n "$tmdb" ] && [ "$tmdb" != 0 ]; then
-                  term="tmdb:$tmdb"
-                  found=$(call GET "/movie/lookup?term=$term" | jq -c '.[0] // empty')
-                else
-                  term="$title${year:+ $year}"
-                  found=$(find_movie "$title" "$year")
-                fi
+                # The movie of the name of the file, else of the folder that holds it when it is a release folder in the one given as argument: the
+                # file of a release is often only a tag (`fhd-antichrist.1080p.mkv` in `Antichrist.MULTi.1080p.BluRay.x264-FHD`).
+                dir=$(dirname "$file"); dname=
+                [ "$dir" = "${folder%/}" ] || dname=$(basename "$dir")
+                found=
+                for src in "$name" "$dname"; do
+                  [ -n "$src" ] || continue
+                  if [ "$src" = "$name" ]; then srcinfo=$info; else srcinfo=$(call GET "/parse?title=$(jq -rn --arg n "$src" '$n|@uri')") || continue; fi
+                  title=$(jq -r '.parsedMovieInfo.movieTitle // empty' <<< "$srcinfo")
+                  year=$(jq -r '.parsedMovieInfo.year // empty' <<< "$srcinfo")
+                  [ "$year" != 0 ] || year= # Radarr gives 0 for no year
+                  tmdb=$(jq -r '.parsedMovieInfo.tmdbId // empty' <<< "$srcinfo")
+                  # no title found by Radarr (`Ex_Machina-bf4ce8c7.mkv`): the name without the extension, the checksum and the separators
+                  [ -n "$title" ] || title=$(sed -E 's/\.[^.]*$//; s/-[0-9a-f]{8}$//; s/[._]+/ /g' <<< "$src")
+                  # a year glued to a tag (`2023Multi`) is not parsed by Radarr
+                  [ -n "$year" ] || year=$(sed -nE 's/.*(^|[ ._])((19|20)[0-9]{2})[A-Za-z].*/\2/p' <<< "$title")
+                  if [ -n "$tmdb" ] && [ "$tmdb" != 0 ]; then
+                    term="tmdb:$tmdb"
+                    found=$(call GET "/movie/lookup?term=$term" | jq -c '.[0] // empty')
+                  else
+                    term="$title${year:+ $year}"
+                    found=$(find_movie "$title" "$year")
+                  fi
+                  if [ -n "$found" ]; then
+                    # the quality and the languages of the name that matched: the folder says `BluRay`, the tag of the file does not
+                    [ "$src" = "$name" ] || parsed=$(jq -c '{quality: .parsedMovieInfo.quality, languages: .parsedMovieInfo.languages}' <<< "$srcinfo")
+                    break
+                  fi
+                done
                 if [ -z "$found" ]; then echo "no movie for \"$term\": $name"; continue; fi
                 id=$(jq -r '.tmdbId' <<< "$found")
                 movie=$(call GET "/movie?tmdbId=$id" | jq -c '.[0] // empty')
