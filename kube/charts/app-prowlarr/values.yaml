@@ -214,7 +214,7 @@ resources:
                   containers:
                     prowlarr:
                       name: prowlarr
-                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls172 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ /app/prowlarr/bin/Prowlarr, -nobrowser, -data=/config ] # not /init (s6): it needs /run owned by the user, an emptyDir is owned by root
                       ports:
                         http:
@@ -258,7 +258,7 @@ resources:
                     # registers the apps in Prowlarr, once it answers (the image has bash, curl and jq)
                     register:
                       name: register
-                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls171 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls172 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
                       command: [ bash, /scripts/register.sh ]
                       env:
                         PROWLARR_URL: http://prowlarr.prowlarr:9696 # the address Sonarr, Radarr and Lidarr call
