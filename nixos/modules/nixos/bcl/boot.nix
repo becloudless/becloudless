@@ -112,7 +112,6 @@ in {
       initrd = {
         verbose = !cfg.quiet;
         systemd = {
-          enable = true;
           network = config.systemd.network;
           users.root = {
             shell = "/bin/systemd-tty-ask-password-agent";
