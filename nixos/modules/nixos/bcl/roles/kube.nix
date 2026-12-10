@@ -277,8 +277,6 @@ in
         imageGCLowThresholdPercent: 97
         allowedUnsafeSysctls:
         - net.core.rmem_max
-        featureGates:
-          SidecarContainers: true
         ---
         apiVersion: kubeadm.k8s.io/v1beta4
         kind: ClusterConfiguration
@@ -317,7 +315,6 @@ in
           extraArgs:
           - {name: advertise-address, value: "${myIp}"}
           - {name: etcd-servers, value: "${lib.concatMapStringsSep "," (n: "https://${nodeIp n}:2379") (lib.genList (n: n + 1) cfg.masterNodeCount)}"}
-          - {name: feature-gates, value: "SidecarContainers=true"}
           ${lib.optionalString cfg.oidc.enable "- {name: authentication-config, value: \"${authenticationConfigPath}\"}"}
           ${lib.optionalString cfg.oidc.enable oidcApiServerExtraVolumes}
           certSANs:
@@ -341,7 +338,6 @@ in
         controllerManager:
           extraArgs:
           - {name: bind-address, value: "0.0.0.0"}
-          - {name: feature-gates, value: "SidecarContainers=true"}
           # The etcd of the VMs (consumer NVMe shared with Longhorn) stalls for several seconds during a rebuild: with the defaults
           # (15s / 10s / 2s) the renewal of the lease times out and the process exits ("leaderelection lost", dozens of restarts).
           # A failover of the leader now takes up to 60s, but a stall of the storage no longer restarts it.
@@ -351,7 +347,6 @@ in
         scheduler:
           extraArgs:
           - {name: bind-address, value: "0.0.0.0"}
-          - {name: feature-gates, value: "SidecarContainers=true"}
           # same as the controller-manager
           - {name: leader-elect-lease-duration, value: "60s"}
           - {name: leader-elect-renew-deadline, value: "40s"}

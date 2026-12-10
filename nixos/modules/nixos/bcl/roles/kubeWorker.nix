@@ -56,8 +56,6 @@ in
       imageGCLowThresholdPercent: 97
       allowedUnsafeSysctls:
       - net.core.rmem_max
-      featureGates:
-        SidecarContainers: true
     '';
 
     systemd.services."kube-worker-kubeconfig" = {
