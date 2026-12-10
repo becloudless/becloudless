@@ -8,11 +8,19 @@
       identity. The secrets of the group file (`bcl.role.secretFile`) are `nfs_ca_crt`, `nfs_tls_crt` and `nfs_tls_key` (the certificate of the
       server, its name is the one the clients mount)
     '';
+    root = lib.mkOption {
+      type = lib.types.str;
+      default = "/srv/nfs";
+      description = ''
+        The root of the NFSv4 pseudo-filesystem (`fsid=0`, read-only, empty). Every export is a bind mount of its `path` at `<root>/<name>`, and a
+        client mounts `/<name>`: the real paths of the server (the pool, the disks) are never seen nor needed by the clients.
+      '';
+    };
     exports = lib.mkOption {
       default = { };
       description = ''
-        The exported folders, by name. Each one is its own export (and its own `fsid`): a client mounts one of them, never the pool above it, and
-        sees nothing of the others. A move between two exports is not a rename (another mount: `EXDEV`), the tool copies, and NFS 4.2 does the copy
+        The exported folders, by name (the clients mount `/<name>`). Each one is its own export (and its own `fsid`): a client mounts one of them,
+        never the pool above it, and sees nothing of the others. A move between two exports is not a rename (another mount: `EXDEV`), the tool copies, and NFS 4.2 does the copy
         on the server (`copy_file_range`): nothing goes through the network, the data is read and written by the server only. Only a move in
         one export is instant.
       '';
@@ -23,7 +31,7 @@
         options = {
           path = lib.mkOption {
             type = lib.types.str;
-            description = "The exported folder. It can be a folder of a mergerfs pool: only this folder is exported, not the pool.";
+            description = "The real folder exported (bound at `<root>/<name>`, the clients never see this path). It can be a folder of a mergerfs pool or of a disk: only this folder is exported, not the pool.";
           };
           fsid = lib.mkOption {
             type = lib.types.str;
@@ -133,7 +141,10 @@
             "x509.private_key" = "${credentials}/tls.key";
           };
         });
+        # the folder of an export in the pseudo-filesystem (what the clients mount, as `/<name>`)
+        bindPath = name: "${cfg.root}/${name}";
         exportPaths = lib.mapAttrsToList (_: e: e.path) cfg.exports;
+        bindPaths = lib.mapAttrsToList (name: _: bindPath name) cfg.exports;
         exportFsids = lib.mapAttrsToList (_: e: e.fsid) cfg.exports;
       in {
         assertions = [
@@ -162,14 +173,36 @@
         # `fsid`: required by nfsd for a FUSE filesystem (mergerfs): without it `exportfs` refuses the export ("requires fsid= for NFS export"),
         # which was hidden while the export was the empty folder under the mount. Any value but 0 (the root of NFSv4), fixed: it is the
         # identity of the export in the handles of the clients.
+        #
+        # The root of the pseudo-filesystem (`fsid=0`) is an empty folder, and every export is a bind mount under it: a client mounts `/<name>`, not
+        # the path of the folder on the server (NFSv4 shows the paths of the exports from the root of the server when there is no `fsid=0`).
         services.nfs.server = {
           enable = true;
-          exports = lib.concatMapStringsSep "\n" (e:
-            "${e.path} " + lib.concatMapStringsSep " " (client:
-              "${client}(rw,sync,no_subtree_check,fsid=${e.fsid},all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
-            ) cfg.allowedClients
-          ) (lib.attrValues cfg.exports);
+          exports = lib.concatStringsSep "\n" (
+            [ ("${cfg.root} " + lib.concatMapStringsSep " " (client:
+              "${client}(ro,sync,no_subtree_check,fsid=0,all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+            ) cfg.allowedClients) ]
+            ++ lib.mapAttrsToList (name: e:
+              "${bindPath name} " + lib.concatMapStringsSep " " (client:
+                "${client}(rw,sync,no_subtree_check,fsid=${e.fsid},all_squash,anonuid=${toString cfg.uid},anongid=${toString cfg.uid},sec=sys,xprtsec=mtls)"
+              ) cfg.allowedClients
+            ) cfg.exports
+          );
         };
+
+        systemd.tmpfiles.rules = [ "d ${cfg.root} 0555 root root -" ];
+
+        # The bind mounts of the exports (the folder must exist: made by `nas-nfs-folders` first, after the mounts of the pool and the disks,
+        # that systemd orders itself from the source of the bind)
+        systemd.mounts = lib.mapAttrsToList (name: e: {
+          what = e.path;
+          where = bindPath name;
+          type = "none";
+          options = "bind";
+          requires = [ "nas-nfs-folders.service" ];
+          after = [ "nas-nfs-folders.service" ];
+          before = [ "nfs-server.service" ];
+        }) cfg.exports;
 
         services.nfs.settings.nfsd = {
           vers2 = "n";
@@ -218,7 +251,7 @@
         # The export is a mount (mergerfs of the disks): nfsd must not start before it, or it exports the empty folder under the mount and
         # every handle of the clients is stale ("Stale file handle") once the mount appears (seen when the VM restarted: the disks are slow
         # to come up). A failed mount keeps the export down.
-        systemd.services.nfs-server.unitConfig.RequiresMountsFor = exportPaths;
+        systemd.services.nfs-server.unitConfig.RequiresMountsFor = bindPaths;
 
         # The folders are created after the mount: systemd-tmpfiles-setup runs at the start of the boot, before it, and the folders then
         # stay hidden under the mount (the clients found no folder). The folders of a disk (`/disks/...`) are made on this disk only.

@@ -13,7 +13,7 @@
 #    asks for the API key.
 # The volume `sonarr-config` has the images of the series (`MediaCover`, they are downloaded again when lost) and the data protection keys.
 #  - the downloads of qBittorrent (claim `sonarr-downloads`, StorageClass `nfs-downloads`, app-csi-nfs) are mounted at `/data/downloads`, the same
-#    path as qBittorrent: the completed files are read there. The library (claim `sonarr-library`, StorageClass `nfs-library`) is mounted at
+#    path as qBittorrent: the completed files are read there. The library (claim `sonarr-library`, StorageClass `nfs-media`) is mounted at
 #    `/data/Media`, the same path as jellyfin. They are two exports: an import is a move to another mount, so the tool copies and the server makes
 #    the copy (NFS 4.2 `copy_file_range`, nothing goes through the network), the torrent keeps seeding from the downloads;
 #  - the `connect` container sets the root folders and the download client (qBittorrent, the category `sonarr`), once Sonarr answers (see
@@ -156,7 +156,7 @@ resources:
                   storage: 1Gi
 
             sonarr-library:
-              storageClassName: nfs-library
+              storageClassName: nfs-media
               accessModes: [ReadWriteMany]
               resources:
                 requests:
