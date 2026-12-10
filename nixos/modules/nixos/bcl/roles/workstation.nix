@@ -64,7 +64,7 @@ in
 
       # Shell
       powerline-go pay-respects
-      tig tk silver-searcher 
+      tig tk 
       # quicktile-git
       # oh-my-zsh-git
       tmux tmux-cssh xsel expect
