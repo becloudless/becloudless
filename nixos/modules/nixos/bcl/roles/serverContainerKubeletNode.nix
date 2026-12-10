@@ -134,7 +134,7 @@ let
     };
     files = netrenameFiles // cniBinDirsFile // nodeLabelsFile // {
       "etc/kubernetes/kubeadm-worker.yaml" = ''
-        apiVersion: kubeadm.k8s.io/v1beta3
+        apiVersion: kubeadm.k8s.io/v1beta4
         kind: ClusterConfiguration
         controlPlaneEndpoint: ${kn.controlPlaneEndpoint}
       '';
@@ -169,7 +169,7 @@ let
       # and copied to a real, writable path inside the container's own
       # (ephemeral) rootfs first.
       "etc/kubernetes/kubeadm.yaml.template" = ''
-        apiVersion: kubeadm.k8s.io/v1beta3
+        apiVersion: kubeadm.k8s.io/v1beta4
         kind: ClusterConfiguration
         kubernetesVersion: stable
         controlPlaneEndpoint: ${kn.controlPlaneEndpoint}
@@ -182,22 +182,24 @@ let
             - "${cp.address}"
             peerCertSANs:
             - "${cp.address}"
+            # v1beta4: `extraArgs` is a list of name/value, `initial-cluster` and `initial-cluster-state` stay on one line each (rewritten
+            # by `sed`, see `etcdJoinExistingClusterScript`).
             extraArgs:
-              initial-cluster: ${lib.concatStringsSep "," (lib.mapAttrsToList (n: m: "${n}=https://${m.address}:2380") etcdMasters)}
-              initial-cluster-state: new
-              name: ${name}
-              listen-peer-urls: https://${cp.address}:2380
-              listen-client-urls: https://${cp.address}:2379
-              advertise-client-urls: https://${cp.address}:2379
-              initial-advertise-peer-urls: https://${cp.address}:2380
-              # Same as kube.nix: must be the same on every member of the etcd cluster.
-              heartbeat-interval: "250"
-              election-timeout: "2500"
+            - {name: initial-cluster, value: "${lib.concatStringsSep "," (lib.mapAttrsToList (n: m: "${n}=https://${m.address}:2380") etcdMasters)}"}
+            - {name: initial-cluster-state, value: "new"}
+            - {name: name, value: "${name}"}
+            - {name: listen-peer-urls, value: "https://${cp.address}:2380"}
+            - {name: listen-client-urls, value: "https://${cp.address}:2379"}
+            - {name: advertise-client-urls, value: "https://${cp.address}:2379"}
+            - {name: initial-advertise-peer-urls, value: "https://${cp.address}:2380"}
+            # Same as kube.nix: must be the same on every member of the etcd cluster.
+            - {name: heartbeat-interval, value: "250"}
+            - {name: election-timeout, value: "2500"}
         apiServer:
           extraArgs:
-            advertise-address: ${cp.address}
-            etcd-servers: ${lib.concatStringsSep "," (lib.mapAttrsToList (n: m: "https://${m.address}:2379") etcdMasters)}
-            feature-gates: "SidecarContainers=true"
+          - {name: advertise-address, value: "${cp.address}"}
+          - {name: etcd-servers, value: "${lib.concatStringsSep "," (lib.mapAttrsToList (n: m: "https://${m.address}:2379") etcdMasters)}"}
+          - {name: feature-gates, value: "SidecarContainers=true"}
           certSANs:
           - ${controlPlaneHost}
           ${lib.concatMapStringsSep "\n" (s: "  - ${s}") (
@@ -208,15 +210,15 @@ let
           )}
         controllerManager:
           extraArgs:
-            bind-address: 0.0.0.0
-            feature-gates: "SidecarContainers=true"
+          - {name: bind-address, value: "0.0.0.0"}
+          - {name: feature-gates, value: "SidecarContainers=true"}
         scheduler:
           extraArgs:
-            bind-address: 0.0.0.0
-            feature-gates: "SidecarContainers=true"
+          - {name: bind-address, value: "0.0.0.0"}
+          - {name: feature-gates, value: "SidecarContainers=true"}
 
         ---
-        apiVersion: kubeadm.k8s.io/v1beta3
+        apiVersion: kubeadm.k8s.io/v1beta4
         kind: InitConfiguration
         localAPIEndpoint:
           advertiseAddress: "${cp.address}"

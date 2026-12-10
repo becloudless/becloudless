@@ -102,9 +102,10 @@ in
             fi
           fi
         ''}
-        sed "s/initial-cluster-state: new/initial-cluster-state: $initialClusterState/" ${staticConfigPath} > ${initConfigPath}
+        # kubeadm v1beta4: the etcd `extraArgs` are a list of `{name: ..., value: "..."}`, one entry by line
+        sed "s/{name: initial-cluster-state, value: \"new\"}/{name: initial-cluster-state, value: \"$initialClusterState\"}/" ${staticConfigPath} > ${initConfigPath}
         if [ -n "$initialCluster" ]; then
-          sed -i "s|initial-cluster: .*|initial-cluster: $initialCluster|" ${initConfigPath}
+          sed -i "s|{name: initial-cluster, value: \"[^\"]*\"}|{name: initial-cluster, value: \"$initialCluster\"}|" ${initConfigPath}
         fi
       '';
 

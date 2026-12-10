@@ -19,7 +19,7 @@ in
     };
 
     environment.etc."kubernetes/kubeadm-worker.yaml".text = ''
-      apiVersion: kubeadm.k8s.io/v1beta3
+      apiVersion: kubeadm.k8s.io/v1beta4
       kind: ClusterConfiguration
       kubernetesVersion: ${pkgs.kubernetes.version}
       controlPlaneEndpoint: ${endpoint}
