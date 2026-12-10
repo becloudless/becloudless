@@ -110,7 +110,6 @@ in {
         efi.canTouchEfiVariables = lib.mkIf (cfg.loader != "uboot") ((builtins.length config.bcl.diskSystem.devices) <= 1);
       };
       initrd = {
-        verbose = !cfg.quiet;
         systemd = {
           network = config.systemd.network;
           users.root = {
