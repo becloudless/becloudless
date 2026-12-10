@@ -16,7 +16,7 @@ let
     inherit version src;
     pnpm = final.pnpm_11;
     fetcherVersion = 4;
-    hash = "sha256-k3qbss9XZRg+jiJMu+ZWX3v3i9ZcOS/91Uy5ceGSTfA=";
+    hash = "sha256-+vDpUucpvUcg8GeCwSccEQFIX1TVfwXBU/L/O+6Y5wA=";
   };
 in
 {
