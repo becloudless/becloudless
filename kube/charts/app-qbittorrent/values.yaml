@@ -28,7 +28,8 @@
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
 #      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
-#      the TCP one with `proxyProtocol: false`; `bcl.edge.upstream.tcpPorts` and `udpPorts` of the node have 6881);
+#      the TCP one with `proxyProtocol: false`; `bcl.edge.upstream.tcpPorts` and `udpPorts` of the node have 6881). All the peers come from the
+#      address of `edge`: `Session\MultiConnectionsPerIp` lets in more than one of them for each torrent;
 #    - out: the container `tun2socks` sends all that leaves the pod (peers, trackers, DHT) to the SOCKS5 proxy of `edge` (`edge-egress.edge`, TCP and
 #      UDP) through a tun device, which leaves by the tunnel and the NAT of the edge node (`bcl.edge.egress.enable`): from the same public address as the
 #      port above. qBittorrent has no proxy set (with one it opens no TCP listener, the peers could not connect in): it listens on TCP and UDP 6881.
@@ -91,6 +92,7 @@ resources:
 
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
+                  Session\MultiConnectionsPerIp=true
                   Session\Port=6881
                   Session\ProxyPeerConnections=false
                   Session\TempPath=/data/downloads/temp
