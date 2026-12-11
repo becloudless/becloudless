@@ -1,5 +1,5 @@
 {{- /* `connect.sh` sets the root folder and the download client of radarr (the API is the one of the pod, `127.0.0.1`), see the header of values.yaml;
-       `fix-media-info.sh` is run by `connect.sh` every hour, `fix-quality.sh` is run by hand in the same container */}}
-{{- include "app.files.configMap" (dict "rootContext" $ "release" "radarr" "configMap" "radarr-scripts" "files" (list "connect.sh" "fix-media-info.sh" "fix-quality.sh")) }}
+       `fix-media-info.sh` is run by `connect.sh` every hour (and by hand in the same container) */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "radarr" "configMap" "radarr-scripts" "files" (list "connect.sh" "fix-media-info.sh")) }}
 
 {{- include "app.loader.all" $ }}

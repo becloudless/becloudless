@@ -1,6 +1,7 @@
 #!/bin/bash
-# Gives a language and a quality to the files of the library that have them `Unknown`: Radarr and Sonarr take them from the name of the file, and
-# `{Original Filename}` keeps names without any tag (`MULTi` is not a language). Radarr takes any release for an upgrade of such a file and downloads it again.
+# Gives a language and a quality to the files of the library that have them `Unknown`. The same script for Radarr and Sonarr ($CATEGORY says which one
+# it runs in): the apps take them from the name of the file, and `{Original Filename}` keeps names without any tag (`MULTi` is not a language).
+# The app takes any release for an upgrade of such a file and downloads it again.
 #  - the languages are the audio tracks of the file (`mediaInfo`, read by the app on import);
 #  - the quality is the one the app parses from the name (as for a download), else the resolution of the video with the source $GUESS_SOURCE
 #    (`Bluray`: the name gives none, the file has no other trace of it; empty: the quality is not guessed).
