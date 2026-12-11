@@ -17,14 +17,17 @@
 #    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
 #    from here. They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
 #  - the SSD holds everything that seeds: the container `free-space` (`files/free-space.py`) removes the oldest finished torrents, with their files,
-#    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them);
+#    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them).
+#    `Session\MaxActiveDownloads` keeps the downloads in progress (the whole size of each one is on the SSD) from filling it before anything is old enough;
 #  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
 #    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
 #    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
 #    (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let in on `127.0.0.1`), not on the disk: the torrent goes on
 #    seeding. The torrent is in the category `<category>-hashing` while it is done: radarr and sonarr do not see it complete before. They keep
 #    the name of the file when they import it (their naming is `{Original Filename}`, see `connect` of app-radarr and app-sonarr). Not summed: the files that
-#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`);
+#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`).
+#    The container `fim-sweep` (`fim-finished.py --sweep`) does the same every `SWEEP_INTERVAL_SECONDS` for the finished torrents the hook missed (it failed,
+#    or the pod stopped while it ran), and puts back the torrents that a killed hook left in `<category>-hashing`;
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
 #      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
@@ -92,6 +95,7 @@ resources:
 
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
+                  Session\MaxActiveDownloads=2
                   Session\MultiConnectionsPerIp=true
                   Session\Port=6881
                   Session\ProxyPeerConnections=false
@@ -235,7 +239,7 @@ resources:
                       env:
                         PYTHONUNBUFFERED: "1"
                         MIN_FREE_GB: "50"
-                        MIN_AGE_HOURS: "24" # the time for radarr and sonarr to import a finished torrent
+                        MIN_AGE_HOURS: "4" # the time for radarr and sonarr to import a finished torrent
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -243,6 +247,32 @@ resources:
                           drop:
                             all: ALL
                       volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                    # sums the video files of the finished torrents that the hook did not (see the header)
+                    fim-sweep:
+                      name: fim-sweep
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      command: [ python3, /scripts/fim-finished.py, --sweep ]
+                      env:
+                        PYTHONUNBUFFERED: "1"
+                        CATEGORIES: radarr sonarr # the same as the one of the hook
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                          readOnly: true
+                        fim:
+                          name: fim
+                          mountPath: /fim
                         scripts:
                           name: scripts
                           mountPath: /scripts

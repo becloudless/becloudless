@@ -11,7 +11,7 @@ import urllib.request
 
 API = "http://127.0.0.1:8080/api/v2"  # the pod is let in without a login (`AuthSubnetWhitelist`)
 MIN_FREE_BYTES = int(float(os.environ.get("MIN_FREE_GB", "50")) * 1024**3)
-MIN_AGE_SECONDS = int(float(os.environ.get("MIN_AGE_HOURS", "24")) * 3600)  # time for radarr and sonarr to import a torrent
+MIN_AGE_SECONDS = int(float(os.environ.get("MIN_AGE_HOURS", "4")) * 3600)  # time for radarr and sonarr to import a torrent
 CHECK_INTERVAL_SECONDS = int(os.environ.get("CHECK_INTERVAL_SECONDS", "120"))
 DELETE_SETTLE_SECONDS = 10  # the files are removed after the API answers
 HASHING_SUFFIX = "-hashing"  # the category of a torrent that fim is renaming the files of, see fim-finished.py
