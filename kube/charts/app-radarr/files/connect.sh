@@ -91,8 +91,10 @@ unparsed() {
   done < <(jq -c '.records[] | select(.movieId != null and .downloadId != null and any(.statusMessages[]?.messages[]?; . == "Unable to parse file")) | {title, movieId, downloadId, quality, languages}' <<< "$queue")
 }
 
-# the root folders, the download client and the naming are checked every 10 minutes (every 30 seconds until they are set), the queue every minute
+# the root folders, the download client and the naming are checked every 10 minutes (every 30 seconds until they are set), the queue every minute,
+# the languages and the qualities of the files every hour (see `fix-media-info.sh`)
 n=0
+next_media_info=$SECONDS
 while true; do
   failed=0
   if [ $n = 0 ]; then
@@ -101,5 +103,9 @@ while true; do
     naming || { echo "naming: not set"; failed=1; }
   fi
   [ $failed = 1 ] || unparsed || echo "unparsed: the queue is not read"
+  if [ $failed = 0 ] && [ $SECONDS -ge $next_media_info ]; then
+    bash /scripts/fix-media-info.sh || echo "media info: failed"
+    next_media_info=$((SECONDS + 3600))
+  fi
   if [ $failed = 1 ]; then n=0; sleep 30; else n=$(( (n + 1) % 10 )); sleep 60; fi
 done

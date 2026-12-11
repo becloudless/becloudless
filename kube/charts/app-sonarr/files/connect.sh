@@ -64,10 +64,16 @@ naming() {
   call PUT "/config/naming/$(jq -r '.id' <<< "$existing")" "$wanted" > /dev/null && echo "the naming is updated"
 }
 
+next_media_info=$SECONDS
 while true; do
   failed=0
   root_folders || { echo "root folders: not all set"; failed=1; }
   download_client || { echo "download client: not set"; failed=1; }
   naming || { echo "naming: not set"; failed=1; }
+  # the languages and the qualities of the files every hour (see `fix-media-info.sh`)
+  if [ $failed = 0 ] && [ $SECONDS -ge $next_media_info ]; then
+    bash /scripts/fix-media-info.sh || echo "media info: failed"
+    next_media_info=$((SECONDS + 3600))
+  fi
   if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
 done
