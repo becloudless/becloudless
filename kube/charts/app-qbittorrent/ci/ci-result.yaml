@@ -310,7 +310,7 @@ spec:
               [BitTorrent]
               Session\DefaultSavePath=/data/downloads
               Session\Port=6881
-              Session\ProxyPeerConnections=true
+              Session\ProxyPeerConnections=false
               Session\TempPath=/data/downloads/temp
               Session\TempPathEnabled=true
 
@@ -322,13 +322,7 @@ spec:
 
               [Network]
               PortForwardingEnabled=false
-              Proxy\HostnameLookupEnabled=true
-              Proxy\IP=edge-egress.edge.svc.cluster.local
-              Proxy\Port=1080
-              Proxy\Profiles\BitTorrent=true
-              Proxy\Profiles\Misc=true
-              Proxy\Profiles\RSS=true
-              Proxy\Type=SOCKS5
+              Proxy\Type=None
 
               [WebUI]
               AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
@@ -342,7 +336,10 @@ spec:
           template:
             metadata:
               annotations:
+                io.kubernetes.cri-o.Devices: /dev/net/tun
+                policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
                 policy.bcl.tf/skipPodSetHostUsers: "true"
+                workload.bcl.tf/tun: ""
             spec:
               containers:
                 qbittorrent:
@@ -390,6 +387,22 @@ spec:
                       mountPath: /scripts
                       name: scripts
                       readOnly: true
+                tun2socks:
+                  env:
+                    LOGLEVEL: warn
+                    MTU: "1380"
+                    PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
+                    TUN_EXCLUDED_ROUTES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+                  image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
+                  name: tun2socks
+                  securityContext:
+                    capabilities:
+                      add:
+                        admin: NET_ADMIN
+                      drop:
+                        all: ALL
+                    runAsNonRoot: false
+                    runAsUser: 0
               initContainers:
                 config:
                   command:

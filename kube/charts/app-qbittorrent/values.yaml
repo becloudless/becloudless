@@ -28,10 +28,12 @@
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
 #      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
 #      the TCP one with `proxyProtocol: false`; `bcl.edge.upstream.tcpPorts` and `udpPorts` of the node have 6881);
-#    - out: the peers, the trackers and the DHT go by the SOCKS5 proxy of `edge` (`edge-egress.edge`, TCP and UDP, `Proxy\*` of the file below), which
-#      leaves by the tunnel and the NAT of the edge node (`bcl.edge.egress.enable`): from the same public address as the port above. The policy of
-#      the pod has no other way out (nothing leaves by the address of the cluster: if the proxy is down the client has no connection, it is not
-#      a leak); the web UI and the apps keep their own flows.
+#    - out: the container `tun2socks` sends all that leaves the pod (peers, trackers, DHT) to the SOCKS5 proxy of `edge` (`edge-egress.edge`, TCP and
+#      UDP) through a tun device, which leaves by the tunnel and the NAT of the edge node (`bcl.edge.egress.enable`): from the same public address as the
+#      port above. qBittorrent has no proxy set (with one it opens no TCP listener, the peers could not connect in): it listens on TCP and UDP 6881.
+#      The private ranges (`TUN_EXCLUDED_ROUTES`) keep the network of the cluster (the web UI, the apps, the replies to the edge pod, the DNS). The policy
+#      of the pod has no other way out (nothing leaves by the address of the cluster: if the proxy or the tun device is down the client has no
+#      connection, it is not a leak), but the names of the trackers are resolved by the DNS of the cluster.
 
 resources:
 
@@ -59,7 +61,7 @@ resources:
                 tcp: {port: "6881", protocol: TCP}
                 udp: {port: "6881", protocol: UDP}
       egress:
-        edge: # all that leaves: the SOCKS5 proxy of `edge` and its UDP relay (the port is chosen by the proxy for each association)
+        edge: # all that leaves, by the container `tun2socks`: the SOCKS5 proxy of `edge` and its UDP relay (the port is chosen by the proxy for each association)
           toEndpoints:
             edge:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
@@ -89,7 +91,7 @@ resources:
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
                   Session\Port=6881
-                  Session\ProxyPeerConnections=true
+                  Session\ProxyPeerConnections=false
                   Session\TempPath=/data/downloads/temp
                   Session\TempPathEnabled=true
 
@@ -101,13 +103,7 @@ resources:
 
                   [Network]
                   PortForwardingEnabled=false
-                  Proxy\HostnameLookupEnabled=true
-                  Proxy\IP=edge-egress.edge.svc.cluster.local
-                  Proxy\Port=1080
-                  Proxy\Profiles\BitTorrent=true
-                  Proxy\Profiles\Misc=true
-                  Proxy\Profiles\RSS=true
-                  Proxy\Type=SOCKS5
+                  Proxy\Type=None
 
                   [WebUI]
                   AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
@@ -138,6 +134,9 @@ resources:
                 metadata:
                   annotations:
                     policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
+                    policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true" # `tun2socks` needs NET_ADMIN, run as root
+                    workload.bcl.tf/tun: "" # CRI-O gives `/dev/net/tun` (`tun2socks`) to the pods that ask for it
+                    io.kubernetes.cri-o.Devices: /dev/net/tun
                 spec:
                   securityContext:
                     fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
@@ -225,6 +224,24 @@ resources:
                           name: scripts
                           mountPath: /scripts
                           readOnly: true
+                    # Routes the pod to the SOCKS5 proxy of `edge` through a tun device (the entrypoint sets the device, and the policy routing: its own
+                    # sockets are marked and keep the main table, the private ranges too)
+                    tun2socks:
+                      name: tun2socks
+                      image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
+                      env:
+                        PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
+                        LOGLEVEL: warn
+                        MTU: "1380" # the one of the tunnel of `edge`
+                        TUN_EXCLUDED_ROUTES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+                      securityContext:
+                        runAsNonRoot: false
+                        runAsUser: 0
+                        capabilities:
+                          drop:
+                            all: ALL
+                          add:
+                            admin: NET_ADMIN
                   volumes:
                     config:
                       name: config

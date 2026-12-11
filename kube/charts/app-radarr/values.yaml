@@ -17,7 +17,8 @@
 #    `/data/Media`, the same path as jellyfin. They are two exports: an import is a move to another mount, so the tool copies and the server makes
 #    the copy (NFS 4.2 `copy_file_range`, nothing goes through the network), the torrent keeps seeding from the downloads;
 #  - the `connect` container sets the root folders and the download client (qBittorrent, the category `radarr`), once Radarr answers (see
-#    `files/connect.sh`). The folder of a movie is chosen when it is added, among the root folders `/data/Media/Movies` (the first, the default one)
+#    `files/connect.sh`). It also imports the downloads Radarr can not parse (`Unable to parse file`: a release of a single file named without
+#    a year or a quality, `BASIC INSTINCT_remux.mkv`), with the movie and the quality of the grab. The folder of a movie is chosen when it is added, among the root folders `/data/Media/Movies` (the first, the default one)
 #    and `/data/Media/Anime-Movies`: in the UI of Radarr, or in the advanced options of the request in seerr;
 # Not configured here: the quality profiles (the UI).
 
