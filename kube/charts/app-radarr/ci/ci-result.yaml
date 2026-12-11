@@ -536,20 +536,31 @@ spec:
                 done
               }
 
-              # 1. the movies of the files that match none of the library: found by TMDB (added when not in the library yet), and remembered for the
-              # import: the title of the file is often not the one of the library (`Stalingrad.2001...` is `Stalingrad, la plus grande bataille...`),
-              # Radarr does not match such a file by itself. The mapping is kept in a variable (no temp file: the image of the container has a $TMPDIR
-              # that does not exist), the loop is not in a subshell for that.
-              # The files whose listing has the quality `Unknown` are in the loop too, with their movie: the import would keep it, and Radarr would
-              # grab any release as an upgrade of it, whatever its quality. Their quality and languages are the ones parsed from the name of the file.
+              # 1. the movie of each file: the one Radarr parses from its name, else found by TMDB (added when not in the library yet), and remembered for the
+              # import: the title of the file is often not the one of the library (`Stalingrad.2001...` is `Stalingrad, la plus grande bataille...`).
+              # The mapping is kept in a variable (no temp file: the image of the container has a $TMPDIR that does not exist), the loop is not in a
+              # subshell for that. The quality and the languages of a file are the ones parsed from its name when the listing has the quality `Unknown`: the
+              # import would keep it, and Radarr would grab any release as an upgrade of it, whatever its quality.
+              # The movie of a file is the one Radarr parses from its NAME or the one found on TMDB, never the one of the listing of the folder (Radarr parses the
+              # name of the folder: every file of a folder called `OLD` was the movie `Old (2021)`, each one replacing the previous one). A movie that has a file
+              # already is left (REPLACE=1 replaces it, the old file is deleted: the recycle bin is not set), and so is a second file of the same movie in a run.
               ids='{}'
+              assigned=
+              claim() { # tmdb id, has a file, name: 1 when the movie must not get this file
+                if [ "$2" = true ] && [ "${REPLACE:-}" != 1 ]; then echo "the movie has a file already, left (REPLACE=1 replaces it): $3"; return 1; fi
+                case " $assigned " in *" $1 "*) echo "another file of this run is the movie, left: $3"; return 1 ;; esac
+                assigned="$assigned $1"
+              }
               while read -r entry; do
                 file=$(jq -r .path <<< "$entry")
-                known=$(jq -r '.movieId // empty' <<< "$entry")
                 name=$(basename "$file")
                 info=$(call GET "/parse?title=$(jq -rn --arg n "$name" '$n|@uri')") || continue
                 parsed=$(jq -c '{quality: .parsedMovieInfo.quality, languages: .parsedMovieInfo.languages}' <<< "$info")
+                known=$(jq -r '.movie.id // empty' <<< "$info")
                 if [ -n "$known" ]; then
+                  movie=$(call GET "/movie/$known") || continue
+                  claim "$(jq -r .tmdbId <<< "$movie")" "$(jq -r '.hasFile // false' <<< "$movie")" "$name" || continue
+                  echo "$(jq -r '"\(.title) (\(.year))"' <<< "$movie") <- $name"
                   ids=$(jq -c --arg p "$file" --argjson i "$known" --argjson q "$parsed" '.[$p] = $q + {id: $i}' <<< "$ids")
                   continue
                 fi
@@ -587,6 +598,7 @@ spec:
                 if [ -z "$found" ]; then echo "no movie for \"$term\": $name"; continue; fi
                 id=$(jq -r '.tmdbId' <<< "$found")
                 movie=$(call GET "/movie?tmdbId=$id" | jq -c '.[0] // empty')
+                claim "$id" "$(jq -r '.hasFile // false' <<< "${movie:-null}")" "$name" || continue
                 if [ -z "$movie" ]; then
                   echo "add $(jq -r '"\(.title) (\(.year)) tmdb \(.tmdbId)"' <<< "$found") <- $name"
                   [ "${DRY_RUN:-}" = 1 ] && continue
@@ -595,18 +607,18 @@ spec:
                   echo "$(jq -r '"\(.title) (\(.year))"' <<< "$movie") <- $name"
                 fi
                 ids=$(jq -c --arg p "$file" --argjson i "$(jq -c .id <<< "$movie")" --argjson q "$parsed" '.[$p] = $q + {id: $i}' <<< "$ids")
-              done < <(list | jq -c '.[] | select(.movie == null or .quality.quality.id == 0) | {path, movieId: .movie.id}')
+              done < <(list | jq -c '.[] | {path}')
 
               # 2. the import of the files whose movie is known: by Radarr, or found above
               [ "${DRY_RUN:-}" = 1 ] && exit 0
-              files=$(list | jq -c --slurpfile ids <(printf '%s' "$ids") '[.[] | ($ids[0][.path] // {}) as $m | (.movie.id // $m.id) as $id | select($id != null and (.movie == null or (.rejections | length == 0))) | {path, movieId: $id, quality: (if .quality.quality.id == 0 then ($m.quality // .quality) else .quality end), languages: (if (.languages | length) == 0 or .quality.quality.id == 0 then ($m.languages // .languages) else .languages end), releaseGroup, indexerFlags}]')
+              files=$(list | jq -c --slurpfile ids <(printf '%s' "$ids") '[.[] | ($ids[0][.path]) as $m | select($m != null) | {path, movieId: $m.id, quality: (if .quality.quality.id == 0 then ($m.quality // .quality) else .quality end), languages: (if (.languages | length) == 0 or .quality.quality.id == 0 then ($m.languages // .languages) else .languages end), releaseGroup, indexerFlags}]')
               echo "$(jq length <<< "$files") files to import"
               if [ "$(jq length <<< "$files")" != 0 ]; then
                 id=$(call POST /command "$(jq -c --arg m "$mode" '{name: "ManualImport", importMode: $m, files: .}' <<< "$files")" | jq -r .id)
                 until [[ "$(call GET "/command/$id" | jq -r .status)" =~ ^(completed|failed|aborted|cancelled|orphaned)$ ]]; do sleep 5; done
                 echo "command $id: $(call GET "/command/$id" | jq -r '"\(.status) \(.result)"')"
               fi
-              list | jq -r '.[] | "left: \(.path) (\(if .movie then (.rejections | map(.reason) | join(", ")) else "no movie" end))"'
+              list | jq -r '.[] | "left: \(.path)"'
       deployments:
         radarr:
           replicas: 1
