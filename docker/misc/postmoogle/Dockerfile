@@ -2,7 +2,7 @@
 # with one change: the bot refuses the unauthenticated emails whose envelope sender is on one of its domains, which also refuses the forwards of the mail
 # server of the cluster for a domain shared with the bot (the envelope sender of a forward is rewritten by mailu to `SRS0=...@<its domain>`). The SRS
 # addresses are accepted (the sender of the emails, `From`, is still the one that the bot shows and answers to).
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
