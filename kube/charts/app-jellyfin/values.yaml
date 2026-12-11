@@ -9,7 +9,7 @@
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
 # The library of the NAS (claim `jellyfin-library` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data/Media`, the
-# same path as Radarr and Sonarr: add the libraries in the UI (`/data/Media/Movies`, `/data/Media/Shows`, ...). Any node can run the pod. When the
+# same path as Radarr and Sonarr: add the libraries in the UI (`/data/Media/Movies`, `/data/Media/Series`, ...). Any node can run the pod. When the
 # mount goes stale (the NAS restarted with other file handles) the liveness probe fails, and as the container has `restartPolicy: Never` the pod fails
 # and is replaced, with a new mount.
 # The ffmpeg-over-ip server (https://github.com/steelbrain/ffmpeg-over-ip) runs on the nodes that have a GPU and does the hardware

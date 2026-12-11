@@ -17,8 +17,8 @@
 #    `/data/Media`, the same path as jellyfin. They are two exports: an import is a move to another mount, so the tool copies and the server makes
 #    the copy (NFS 4.2 `copy_file_range`, nothing goes through the network), the torrent keeps seeding from the downloads;
 #  - the `connect` container sets the root folders and the download client (qBittorrent, the category `sonarr`), once Sonarr answers (see
-#    `files/connect.sh`). The folder of a series is chosen when it is added, among the root folders `/data/Media/Shows` (the first, the default one)
-#    and `/data/Media/Anime-Shows`: in the UI of Sonarr, or in seerr (the animes are sent to `Anime-Shows`, the others to the default one);
+#    `files/connect.sh`). The folder of a series is chosen when it is added, among the root folders `/data/Media/Series` (the first, the default one)
+#    and `/data/Media/Anime-Series`: in the UI of Sonarr, or in seerr (the animes are sent to `Anime-Series`, the others to the default one);
 # Not configured here: the quality profiles (the UI).
 
 resources:
@@ -254,7 +254,7 @@ resources:
                           secretKeyRef:
                             name: ref:sonarr-api
                             key: api-key
-                        ROOT_FOLDERS: /data/Media/Shows /data/Media/Anime-Shows # the first is the default one
+                        ROOT_FOLDERS: /data/Media/Series /data/Media/Anime-Series # the first is the default one
                         QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
                         CATEGORY: sonarr
                         CATEGORY_FIELD: tvCategory
