@@ -15,8 +15,9 @@
 #    folder, at the same path, as for radarr and sonarr (they read it): the paths that qBittorrent gives for a torrent are theirs. The folder is
 #    on the SSD of the NAS. The library is another export (`nfs-media`), that qBittorrent does not mount: radarr and sonarr import the
 #    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
-#    from here. Set a limit to the seeding (ratio or time, remove the torrent and its files): the SSD holds everything that seeds.
-#    They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#    from here. They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#  - the SSD holds everything that seeds: the container `free-space` (`files/free-space.py`) removes the oldest finished torrents, with their files,
+#    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them);
 #  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
 #    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
 #    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
@@ -220,6 +221,26 @@ resources:
                         fim:
                           name: fim
                           mountPath: /fim
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                    # removes the oldest finished torrents (with their files) while the free space of the downloads is under `MIN_FREE_GB`
+                    free-space:
+                      name: free-space
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      command: [ python3, /scripts/free-space.py ]
+                      env:
+                        PYTHONUNBUFFERED: "1"
+                        MIN_FREE_GB: "50"
+                        MIN_AGE_HOURS: "24" # the time for radarr and sonarr to import a finished torrent
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
                         scripts:
                           name: scripts
                           mountPath: /scripts

@@ -1,5 +1,5 @@
 {{- /* `fim-finished.py` is run by qBittorrent when a torrent finishes (the `[AutoRun]` of its configuration), `merge-conf.py` makes its
-       configuration file at each start (init container `config`), see the header of values.yaml */}}
-{{- include "app.files.configMap" (dict "rootContext" $ "release" "qbittorrent" "configMap" "qbittorrent-scripts" "files" (list "fim-finished.py" "merge-conf.py")) }}
+       configuration file at each start (init container `config`), `free-space.py` is the container `free-space`, see the header of values.yaml */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "qbittorrent" "configMap" "qbittorrent-scripts" "files" (list "fim-finished.py" "free-space.py" "merge-conf.py")) }}
 
 {{- include "app.loader.all" $ }}
