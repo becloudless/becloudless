@@ -197,20 +197,33 @@ spec:
                   return [f for f in files if FILES.search(f) and not SUM.search(os.path.splitext(f)[0])]
 
 
-              def main(torrent_id):
+              def torrent_info(torrent_id):
                   torrents = json.loads(api("torrents/info", {"hashes": torrent_id}))
-                  if not torrents or torrents[0]["category"] not in CATEGORIES:
+                  return torrents[0] if torrents else None
+
+
+              def base_category(category):
+                  return category[: -len(HOLD)] if category.endswith(HOLD) else category
+
+
+              def main(torrent_id):
+                  torrent = torrent_info(torrent_id)
+                  if torrent is None or base_category(torrent["category"]) not in CATEGORIES:
                       return
-                  torrent = torrents[0]
-                  category = torrent["category"]
-                  if not files_to_sum(torrent_id):
+                  # in a hold category it is hashed by another run, or was left there by one that was killed: only the lock tells
+                  if not torrent["category"].endswith(HOLD) and not files_to_sum(torrent_id):
                       return
 
                   # one torrent at a time, the files are read over the network
                   with open(LOCK_PATH, "w") as lock:
                       fcntl.flock(lock, fcntl.LOCK_EX)
-                      todo = files_to_sum(torrent_id)  # the hook or the sweep may have done them while this one waited
+                      torrent = torrent_info(torrent_id)  # what the run that held the lock did
+                      category = base_category(torrent["category"])
+                      todo = files_to_sum(torrent_id)
                       if not todo:
+                          if torrent["category"] != category:
+                              api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
+                              log(f"{torrent['name']}: released from {torrent['category']}")
                           return
                       try:
                           api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
@@ -232,24 +245,9 @@ spec:
                           api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
 
 
-              def release_stuck_torrents():
-                  # no hook hashes while this holds the lock: a torrent still in a hold category was left there by one that was killed
-                  with open(LOCK_PATH, "w") as lock:
-                      try:
-                          fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                      except BlockingIOError:
-                          return
-                      held_categories = [category + HOLD for category in CATEGORIES]
-                      for torrent in json.loads(api("torrents/info", {})):
-                          if torrent["category"] in held_categories:
-                              api("torrents/setCategory", {"hashes": torrent["hash"], "category": torrent["category"][: -len(HOLD)]}, post=True)
-                              log(f"{torrent['name']}: released from {torrent['category']}")
-
-
               def sweep():
-                  release_stuck_torrents()
                   for torrent in json.loads(api("torrents/info", {"filter": "completed"})):
-                      if torrent["category"] not in CATEGORIES:
+                      if base_category(torrent["category"]) not in CATEGORIES:
                           continue
                       try:
                           main(torrent["hash"])
