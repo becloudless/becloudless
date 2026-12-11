@@ -272,6 +272,7 @@ spec:
               #!/usr/bin/env python3
               # Run by the container `free-space` of the pod, see the header of the values of the chart app-qbittorrent.
               # When the free space of the save path is under `MIN_FREE_GB`, removes the oldest finished torrents with their files until it is over it again.
+              # A torrent that uploads is left (a peer would lose the file): a later check removes it once its upload has stopped.
               import json
               import os
               import sys
@@ -303,6 +304,10 @@ spec:
                   return json.loads(api("sync/maindata"))["server_state"]["free_space_on_disk"]
 
 
+              def is_uploading(torrent):
+                  return torrent["upspeed"] > 0
+
+
               def removable_torrents_oldest_first():
                   now = time.time()
                   finished_torrents = json.loads(api("torrents/info", {"filter": "completed"}))
@@ -311,6 +316,7 @@ spec:
                       if torrent["completion_on"] > 0
                       and now - torrent["completion_on"] >= MIN_AGE_SECONDS
                       and not torrent["category"].endswith(HASHING_SUFFIX)
+                      and not is_uploading(torrent)
                   ]
                   return sorted(removable_torrents, key=lambda torrent: torrent["completion_on"])
 
@@ -321,6 +327,9 @@ spec:
                       return
                   log(f"{free / 1024**3:.1f} GB free, under {MIN_FREE_BYTES / 1024**3:.1f} GB")
                   for torrent in removable_torrents_oldest_first():
+                      current = json.loads(api("torrents/info", {"hashes": torrent["hash"]}))
+                      if not current or is_uploading(current[0]):  # it may have started to upload since the list
+                          continue
                       api("torrents/delete", {"hashes": torrent["hash"], "deleteFiles": "true"}, post=True)
                       log(f"removed {torrent['name']} ({torrent['size'] / 1024**3:.1f} GB, finished {time.strftime('%Y-%m-%d %H:%M', time.localtime(torrent['completion_on']))})")
                       time.sleep(DELETE_SETTLE_SECONDS)
