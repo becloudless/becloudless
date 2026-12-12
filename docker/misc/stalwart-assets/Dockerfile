@@ -4,7 +4,7 @@
 #  - spam-filter-rules.json.gz: the rules of the spam filter (`spamFilterRulesUrl`);
 #  - origin-asn-*.csv, user-country-*.csv: the ASN and country tables of the IPs (`asnUrls` and `geoUrls`), the default source of Stalwart. They change every
 #    day, the image is built again every week (.github/workflows/docker-assets.yaml).
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS fetch
+FROM --platform=$BUILDPLATFORM alpine:3.25.0 AS fetch
 
 RUN apk add --no-cache curl unzip
 
@@ -34,6 +34,6 @@ RUN set -eu; \
     done; \
     chmod 0444 /assets/*
 
-FROM alpine:3.24.4
+FROM alpine:3.25.0
 
 COPY --from=fetch /assets /assets
