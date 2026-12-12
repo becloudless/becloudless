@@ -1,6 +1,9 @@
 { config, lib, pkgs, utils, ... }:
 let
   cfg = config.bcl.vm;
+  # What the domains attach as the install CDROM, a symlink to `defaultIso`: a new ISO does not change the domains, which would pin
+  # a 1.7G copy of every ISO in the store each.
+  defaultIsoLink = "/var/lib/libvirt/bcl-install.iso";
   # VMs whose running definition is kept in sync with the declared one, see `restartOnChange`.
   restartVms = lib.filterAttrs (_: vm: vm.restartOnChange && vm.active) cfg.vms;
   # .device units of the block devices passed through to the VMs.
@@ -231,6 +234,8 @@ in
     virtualisation.libvirt.enable = true; # also enables virtualisation.libvirtd
     virtualisation.libvirt.swtpm.enable = true; # emulated TPM, needed for windows template
 
+    systemd.tmpfiles.rules = lib.optional (cfg.defaultIso != null) "L+ ${defaultIsoLink} - - - - ${cfg.defaultIso}";
+
 
     # Never save the VMs when the host stops (libvirt-guests defaults to `suspend`, a managed save restored at the boot): a restored
     # VM keeps the definition it was running with (a changed one would never apply on a host reboot), and the save records the qemu
@@ -286,7 +291,7 @@ in
               memory = parseMemory vm.memory;
               vcpu = { count = vm.vcpu; };
               storage_vol = null; # root disk attached below as a raw LVM block device
-              install_vol = if vm.installIso != null then vm.installIso else cfg.defaultIso;
+              install_vol = if vm.installIso != null then vm.installIso else if cfg.defaultIso != null then defaultIsoLink else null;
               bridge_name = vm.bridge;
               net_iface_mac = mkStableMac "${config.networking.hostName}-${name}";
               # virtio-gpu (no 3D) with SPICE listening on 127.0.0.1. Not QXL: its DRM driver wedges after a few minutes
@@ -489,7 +494,6 @@ in
         # any other definition change that genuinely needs a restart
         # (e.g. memory/vcpu) can be applied by manually stopping/starting
         # the VM.
-        # TODO: switch to PXE install to not having the iso attached?
         restart = false;
       }) cfg.vms;
 

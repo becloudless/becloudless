@@ -26,7 +26,7 @@ in
     bcl.role.autoUpgrade.useHostNumber = lib.mkDefault true; # the servers upgrade on different days
 
     bcl.diskSystem.encrypted = true;
-    bcl.diskSystem.nixSize = "100G"; # enough space for nix store
+    bcl.diskSystem.nixSize = "70G"; # enough space for nix store
 
     bcl.boot.ssh = true; # give password for disk encryption on boot
 
