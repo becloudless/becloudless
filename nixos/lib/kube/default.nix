@@ -31,6 +31,7 @@ in
       , initConfigPath
       , etcdDataDirectory ? "/var/lib/etcd"
       , joinAsLearner ? false
+      , snapshotDirectory ? null
       }: ''
         initialClusterState=new
         initialCluster=""
@@ -98,6 +99,14 @@ in
               initialCluster=$(cat "$addedMarker")
               initialClusterState=existing
             else
+              # With the data in memory a cluster that is not found may be all the masters that lost it together: a new cluster would
+              # be empty while the snapshots have the state. Restore (see `kubeEtcdSnapshot.nix`) or remove the snapshots to bootstrap.
+              ${lib.optionalString (snapshotDirectory != null) ''
+              if ls ${snapshotDirectory}/etcd-*.db.zst > /dev/null 2>&1; then
+                echo "No running etcd cluster found but there are snapshots in ${snapshotDirectory}: not starting a new cluster" >&2
+                exit 1
+              fi
+              ''}
               echo "No running etcd cluster found, bootstrapping a new one"
             fi
           fi

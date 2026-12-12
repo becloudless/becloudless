@@ -6,7 +6,7 @@ let
   snapshotDir = "/var/lib/etcd-snapshots";
 in
 {
-  options.bcl.role.kube.etcdSnapshots = {
+  options.bcl.role.kube.etcd.snapshots = {
     interval = lib.mkOption {
       type = lib.types.str;
       default = "00/6";
@@ -67,7 +67,7 @@ in
         sync -f .
 
         # the newest ones are kept
-        ls -1t etcd-*.db.zst | tail -n +$((${toString cfg.etcdSnapshots.keep} + 1)) | xargs -r rm -v --
+        ls -1t etcd-*.db.zst | tail -n +$((${toString cfg.etcd.snapshots.keep} + 1)) | xargs -r rm -v --
         echo "snapshot $name.db.zst done ($(du -h "$name.db.zst" | cut -f1)), $(ls -1 etcd-*.db.zst | wc -l) kept"
       '';
     };
@@ -75,7 +75,7 @@ in
     systemd.timers."etcd-snapshot" = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "*-*-* ${cfg.etcdSnapshots.interval}:${lib.fixedWidthNumber 2 (nodeNumber * 10)}:00"; # node 1 at :10, node 2 at :20, ...
+        OnCalendar = "*-*-* ${cfg.etcd.snapshots.interval}:${lib.fixedWidthNumber 2 (nodeNumber * 10)}:00"; # node 1 at :10, node 2 at :20, ...
         Persistent = true;
       };
     };

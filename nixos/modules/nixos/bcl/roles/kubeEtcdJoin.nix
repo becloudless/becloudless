@@ -18,6 +18,7 @@ let
       staticConfigPath = lib.bcl.kube.kubeadmStaticConfigPath;
       initConfigPath = lib.bcl.kube.kubeadmInitConfigPath;
       joinAsLearner = true;
+      snapshotDirectory = if cfg.etcd.inMemory.enable then "/var/lib/etcd-snapshots" else null;
     };
   };
 

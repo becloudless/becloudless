@@ -86,6 +86,22 @@ in
         the nodes after the `masterNodeCount` first ones (the node number is the last digits of the hostname).
       '';
     };
+    etcd.inMemory = {
+      enable = lib.mkEnableOption ''
+        the data directory of etcd (`/var/lib/etcd`) in memory (tmpfs) on the masters: no write of etcd reaches the disk, so the disk of
+        the VM (shared with the replicas of Longhorn and the controllers of Flux) can not delay it, even without fsync (`unsafe-no-fsync`
+        still writes to the page cache, and the writes are throttled when the disk is busy). A master has no data after a reboot: it
+        joins the running cluster as a learner and gets a copy from the leader (see `etcdJoinExistingClusterScript`). When all the
+        masters lose their memory together (power loss), the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`): a node
+        refuses to start a new cluster when it has snapshots. Enable it one master at a time (reboot, wait for the promotion of the
+        learner, then the next one), the snapshots interval is the data that a loss of all the masters costs
+      '';
+      size = lib.mkOption {
+        type = lib.types.str;
+        default = "3G";
+        description = "Size of the tmpfs of the data directory, the memory is used when etcd writes (the database, the WAL, the snapshot sent to a learner). `quota-backend-bytes` is 1 GiB.";
+      };
+    };
     oidc = {
       enable = lib.mkEnableOption ''
         the OIDC authentication of the apiserver (the users log in with authelia, `kubectl oidc-login`). The username is the claim
@@ -311,6 +327,7 @@ in
             # but what the OS did not flush is lost when a node crashes or loses power: the member can be corrupted (remove it and let it
             # join again), and when the 5 crash together the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`).
             - {name: unsafe-no-fsync, value: "true"}
+            ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: quota-backend-bytes, value: "1073741824"}''}
         apiServer:
           extraArgs:
           - {name: advertise-address, value: "${myIp}"}
@@ -373,9 +390,16 @@ in
         { directory = "/var/lib/kubelet"; mode = "u=rwx,g=,o="; }
         { directory = "/var/lib/longhorn"; mode = "u=rwx,g=,o="; }
       ] ++ lib.optionals (!cfg.worker) [
-        { directory = "/var/lib/etcd"; mode = "u=rwx,g=,o="; }
         { directory = "/var/lib/etcd-snapshots"; mode = "u=rwx,g=,o="; } # see `kubeEtcdSnapshot.nix`
+      ] ++ lib.optionals (!cfg.worker && !cfg.etcd.inMemory.enable) [
+        { directory = "/var/lib/etcd"; mode = "u=rwx,g=,o="; }
       ];
+    };
+
+    fileSystems."/var/lib/etcd" = lib.mkIf (!cfg.worker && cfg.etcd.inMemory.enable) {
+      device = "tmpfs";
+      fsType = "tmpfs";
+      options = [ "size=${cfg.etcd.inMemory.size}" "mode=0700" "nosuid" "nodev" ];
     };
   })
   ];
