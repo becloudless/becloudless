@@ -259,7 +259,12 @@
           description = "Folders of the NFS exports";
           wantedBy = [ "multi-user.target" ];
           before = [ "nfs-server.service" ];
-          unitConfig.RequiresMountsFor = exportPaths ++ lib.concatMap (e: e.folders) (lib.attrValues cfg.exports);
+          # No default dependencies (after basic.target): the bind mounts, before local-fs.target, require this unit: it would be a cycle
+          # (systemd then deletes jobs at boot: no tmpfiles, sshd down)
+          unitConfig = {
+            DefaultDependencies = false;
+            RequiresMountsFor = exportPaths ++ lib.concatMap (e: e.folders) (lib.attrValues cfg.exports);
+          };
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
