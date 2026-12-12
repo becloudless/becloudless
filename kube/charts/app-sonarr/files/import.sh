@@ -68,17 +68,50 @@ title_and_year() { # name: "year|title"
   printf '%s|%s\n' "$year" "$title"
 }
 
-# the series of TheTVDB that is called like the title (its name or an alternative one), of that year (+-1) when there is one, the best rated first
-find_series() { # title year
-  call GET "/series/lookup?term=$(uri "$1${2:+ $2}")" | jq -c --arg t "$1" --arg y "$2" '
-    def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
-    def named($n): ((.title | norm) == ($n | norm)) or ([.alternateTitles[]?.title | norm] | index($n | norm) != null);
-    [.[] | select(named($t)) | select($y == "" or (((.year - ($y | tonumber)) | fabs) <= 1))]
+# the highest season in the names of an entry (its folders and files): the show of that name that has fewer seasons is another one (`Bull` 2000)
+max_season() { # entry
+  { basename "$1"; [ -d "$1" ] && find "$1" -type f -printf '%f\n'; } | grep -oiE '(^|[^a-z0-9])s[0-9]{1,2}([ex][0-9]+|[^a-z0-9]|$)' | grep -oE '[0-9]+' | sed -E 's/^0+//' | sort -n | tail -1
+}
+
+# the series of TheTVDB that is called like the title (its name or an alternative one, with or without its year, or the title is the end of its name:
+# `Agent Carter` is `Marvel's Agent Carter`), of that year (+-1) when there is one, with the seasons of the files, the best rated first
+find_series() { # title year max-season
+  call GET "/series/lookup?term=$(uri "$1${2:+ $2}")" | jq -c --arg t "$1" --arg y "$2" --arg s "${3:-0}" '
+    def norm: ascii_downcase | gsub("[&+]"; "and") | gsub("[^a-z0-9]"; "") | sub("(19|20)[0-9]{2}$"; "");
+    def names: [.title] + [.alternateTitles[]?.title];
+    def named($n): (names | map(norm) | index($n | norm)) != null;
+    def ends($n): ($n | norm | length) >= 6 and (.title | norm | endswith($n | norm)) and ((.title | norm | length) - ($n | norm | length) <= 12);
+    def seasons: [.seasons[]?.seasonNumber] | max // 0;
+    def begins($n): ($n | norm | length) >= 6 and (.title | norm | startswith($n | norm)) and ((.title | norm | length) - ($n | norm | length) <= 20);
+    . as $all
+    | ([$all[] | select(named($t))] | if length > 0 then . else [$all[] | select(ends($t))] end | if length > 0 then . else [$all[] | select(begins($t))] end)
+    | map(select($y == "" or (((.year - ($y | tonumber)) | fabs) <= 1)))
+    | . as $c | ($c | map(select(seasons >= ($s | tonumber)))) as $f | (if ($f | length) > 0 then $f else $c end)
     | sort_by(-(.ratings.votes // 0))[0] // empty'
 }
 
 # the library, as a map tvdb id => id, to not add a series twice
 library=$(call GET /series | jq -c 'map({key: (.tvdbId | tostring), value: .id}) | from_entries') || exit 1
+
+# the season and the episodes of a file name that Sonarr does not parse to an episode of the series (it just got added, its episodes are not there yet,
+# or the name has `Livre IV - Ep97` or `Part01`): `S01E01.E02` is season 1, episodes 1 and 2; `Livre IV ... Ep97` is season 4, episode 97
+season_episodes() { # file name: "season|episode episode..."
+  local base=$1 s season eps roman
+  s=$(grep -oiE 's[0-9]{1,2}(e[0-9]+|[ ._-]e[0-9]+)+' <<< "$base" | head -1)
+  if [ -n "$s" ]; then
+    season=$(sed -E 's/^[sS]0*([0-9]+).*/\1/' <<< "$s")
+    eps=$(grep -oiE 'e[0-9]+' <<< "$s" | sed -E 's/^[eE]0*//' | tr '\n' ' ')
+  else
+    roman=$(grep -oiE '(livre|book|saison|season)[ ._-]*([ivx]+|[0-9]+)' <<< "$base" | head -1 | sed -E 's/^[a-zA-Z]+[ ._-]*//')
+    eps=$(grep -oiE '(ep|episode|part|partie)[ ._-]*[0-9]+' <<< "$base" | head -1 | grep -oE '[0-9]+$' | sed -E 's/^0+//')
+    [ -n "$roman" ] && [ -n "$eps" ] || return 1
+    case ${roman^^} in
+      I) season=1 ;; II) season=2 ;; III) season=3 ;; IV) season=4 ;; V) season=5 ;; VI) season=6 ;; VII) season=7 ;; VIII) season=8 ;; IX) season=9 ;; X) season=10 ;;
+      *[!0-9]*) return 1 ;; *) season=$((10#$roman)) ;;
+    esac
+  fi
+  printf '%s|%s\n' "$season" "$eps"
+}
 
 assigned=
 imported=0 skipped=0 unknown=0 count=0
@@ -90,7 +123,11 @@ while read -r entry; do
   [ -z "${LIMIT:-}" ] || [ $count -le "$LIMIT" ] || break
 
   IFS='|' read -r year title < <(title_and_year "$name")
-  found=$(find_series "$title" "$year")
+  if [ -z "$year" ] && [ -d "$entry" ]; then # `Doctor.Who` has the year in the names of its files
+    first=$(find "$entry" -type f \( -iname '*.mkv' -o -iname '*.mp4' -o -iname '*.avi' -o -iname '*.m4v' \) -printf '%f\n' | sort | head -1)
+    [ -z "$first" ] || IFS='|' read -r year _ < <(title_and_year "$first")
+  fi
+  found=$(find_series "$title" "$year" "$(max_season "$entry")")
   if [ -z "$found" ]; then echo "no series for \"$title\"${year:+ ($year)}: $name"; unknown=$((unknown + 1)); continue; fi
   tvdb=$(jq -r .tvdbId <<< "$found")
   label=$(jq -r '"\(.title) (\(.year)) tvdb \(.tvdbId)"' <<< "$found")
@@ -117,6 +154,20 @@ while read -r entry; do
       attempt=$(call GET "/parse?title=$(uri "$candidate")") || continue
       if [ "$(jq -r '.series.id // empty' <<< "$attempt")" = "$id" ] && [ "$(jq '.episodes | length' <<< "$attempt")" != 0 ]; then parsed=$attempt; break; fi
     done
+    if [ -z "$parsed" ] && se=$(season_episodes "$base"); then
+      if [ -z "${eplist:-}" ] || [ "${eplist_id:-}" != "$id" ]; then
+        eplist=
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do # a series just added gets its episodes from TheTVDB a little later
+          eplist=$(call GET "/episode?seriesId=$id") || eplist=
+          [ "$(jq 'length' <<< "${eplist:-[]}")" != 0 ] && break
+          sleep 5
+        done
+        eplist_id=$id
+      fi
+      matching=$(jq -c --argjson s "${se%%|*}" --arg n "${se#*|}" '($n | split(" ") | map(select(. != "") | tonumber)) as $e | [.[] | select(.seasonNumber == $s and (.episodeNumber as $x | $e | index($x) != null))]' <<< "${eplist:-[]}")
+      attempt=$(call GET "/parse?title=$(uri "$base")") || attempt=
+      if [ -n "$attempt" ] && [ "$(jq length <<< "$matching")" != 0 ]; then parsed=$(jq -c --argjson e "$matching" '.episodes = $e' <<< "$attempt"); fi
+    fi
     if [ -z "$parsed" ]; then
       echo "  no episode: $base"
       skipped=$((skipped + 1))
