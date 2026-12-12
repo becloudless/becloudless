@@ -2,7 +2,7 @@ module github.com/becloudless/becloudless
 
 go 1.26.8
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Mic92/ssh-to-age v1.3.0
