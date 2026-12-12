@@ -328,6 +328,9 @@ in
             # join again), and when the 5 crash together the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`).
             - {name: unsafe-no-fsync, value: "true"}
             ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: quota-backend-bytes, value: "1073741824"}''}
+            # Each WAL segment is 64 MB of memory: keep 2 instead of 5 (-192 MB per master)
+            ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: max-wals, value: "2"}''}
+            ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: max-snapshots, value: "1"}''}
         apiServer:
           extraArgs:
           - {name: advertise-address, value: "${myIp}"}
