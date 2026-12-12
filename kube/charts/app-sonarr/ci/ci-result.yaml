@@ -468,13 +468,18 @@ spec:
                   echo "$label (in the library) <- $name"
                 fi
 
-                # the files of the entry, one by one: the name of the file with the title of the series is parsed by Sonarr, that gives the episodes
+                # the files of the entry, one by one: Sonarr parses the name of the file, and when that gives no episode of the series (`S01x01 - Title.mkv` has no
+                # title) the name with the title of the series in front (the title twice makes no series for a name that has it)
                 files='[]'
                 while read -r file; do
                   [ -n "$file" ] || continue
                   base=$(basename "$file")
-                  parsed=$(call GET "/parse?title=$(uri "$(jq -r .title <<< "$found") $base")") || { echo "  not parsed: $base"; continue; }
-                  if [ "$(jq -r '.series.id // empty' <<< "$parsed")" != "$id" ] || [ "$(jq '.episodes | length' <<< "$parsed")" = 0 ]; then
+                  parsed=
+                  for candidate in "$base" "$(jq -r .title <<< "$found") $base"; do
+                    attempt=$(call GET "/parse?title=$(uri "$candidate")") || continue
+                    if [ "$(jq -r '.series.id // empty' <<< "$attempt")" = "$id" ] && [ "$(jq '.episodes | length' <<< "$attempt")" != 0 ]; then parsed=$attempt; break; fi
+                  done
+                  if [ -z "$parsed" ]; then
                     echo "  no episode: $base"
                     skipped=$((skipped + 1))
                     continue
