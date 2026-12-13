@@ -110,9 +110,7 @@ in {
         efi.canTouchEfiVariables = lib.mkIf (cfg.loader != "uboot") ((builtins.length config.bcl.diskSystem.devices) <= 1);
       };
       initrd = {
-        verbose = !cfg.quiet;
         systemd = {
-          enable = true;
           network = config.systemd.network;
           users.root = {
             shell = "/bin/systemd-tty-ask-password-agent";

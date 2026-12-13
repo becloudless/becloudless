@@ -74,6 +74,19 @@ resources:
       values:
         admissionController:
           replicas: "{{ .Values.app.scaling.replicas }}"
+        # The default limit (128Mi) is the working set: the controller runs at it and reads its pages from the disk again and again (230 MB/s on a node)
+        backgroundController:
+          resources:
+            limits: {memory: 384Mi}
+            requests: {memory: 192Mi}
+        reportsController:
+          resources:
+            limits: {memory: 384Mi}
+            requests: {memory: 192Mi}
+        cleanupController:
+          resources:
+            limits: {memory: 256Mi}
+            requests: {memory: 128Mi}
 
     # The ClusterPolicies (files/policies, see templates/_policies.tpl) need the Kyverno CRDs, so they are installed once kyverno is ready
     kyverno-post:

@@ -86,6 +86,22 @@ in
         the nodes after the `masterNodeCount` first ones (the node number is the last digits of the hostname).
       '';
     };
+    etcd.inMemory = {
+      enable = lib.mkEnableOption ''
+        the data directory of etcd (`/var/lib/etcd`) in memory (tmpfs) on the masters: no write of etcd reaches the disk, so the disk of
+        the VM (shared with the replicas of Longhorn and the controllers of Flux) can not delay it, even without fsync (`unsafe-no-fsync`
+        still writes to the page cache, and the writes are throttled when the disk is busy). A master has no data after a reboot: it
+        joins the running cluster as a learner and gets a copy from the leader (see `etcdJoinExistingClusterScript`). When all the
+        masters lose their memory together (power loss), the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`): a node
+        refuses to start a new cluster when it has snapshots. Enable it one master at a time (reboot, wait for the promotion of the
+        learner, then the next one), the snapshots interval is the data that a loss of all the masters costs
+      '';
+      size = lib.mkOption {
+        type = lib.types.str;
+        default = "3G";
+        description = "Size of the tmpfs of the data directory, the memory is used when etcd writes (the database, the WAL, the snapshot sent to a learner). `quota-backend-bytes` is 1 GiB.";
+      };
+    };
     oidc = {
       enable = lib.mkEnableOption ''
         the OIDC authentication of the apiserver (the users log in with authelia, `kubectl oidc-login`). The username is the claim
@@ -277,10 +293,8 @@ in
         imageGCLowThresholdPercent: 97
         allowedUnsafeSysctls:
         - net.core.rmem_max
-        featureGates:
-          SidecarContainers: true
         ---
-        apiVersion: kubeadm.k8s.io/v1beta3
+        apiVersion: kubeadm.k8s.io/v1beta4
         kind: ClusterConfiguration
         kubernetesVersion: stable
         controlPlaneEndpoint: ${cfg.apiServerPublicDomainName}:8443
@@ -293,24 +307,35 @@ in
             - "${myIp}"
             peerCertSANs:
             - "${myIp}"
+            # v1beta4: `extraArgs` is a list of name/value. `initial-cluster` and `initial-cluster-state` stay on one line each, they are
+            # rewritten by `sed` at boot (see `etcdJoinExistingClusterScript`).
             extraArgs:
-              initial-cluster: ${lib.concatMapStringsSep "," (n: "${nodeName n}=https://${nodeIp n}:2380") (lib.genList (n: n + 1) cfg.masterNodeCount)}
-              initial-cluster-state: new
-              name: ${nodeName nodeNumber}
-              listen-peer-urls: https://${myIp}:2380
-              listen-client-urls: https://${myIp}:2379
-              advertise-client-urls: https://${myIp}:2379
-              initial-advertise-peer-urls: https://${myIp}:2380
-              # The VM disks are consumer NVMe behind thin LVM (fsync 4-65 ms): the defaults (100 ms / 1000 ms) miss heartbeats and
-              # trigger elections. Must be the same on every member, the election timeout is 10 times the heartbeat.
-              heartbeat-interval: "250"
-              election-timeout: "2500"
+            - {name: initial-cluster, value: "${lib.concatMapStringsSep "," (n: "${nodeName n}=https://${nodeIp n}:2380") (lib.genList (n: n + 1) cfg.masterNodeCount)}"}
+            - {name: initial-cluster-state, value: "new"}
+            - {name: name, value: "${nodeName nodeNumber}"}
+            - {name: listen-peer-urls, value: "https://${myIp}:2380"}
+            - {name: listen-client-urls, value: "https://${myIp}:2379"}
+            - {name: advertise-client-urls, value: "https://${myIp}:2379"}
+            - {name: initial-advertise-peer-urls, value: "https://${myIp}:2380"}
+            # The VM disks are consumer NVMe behind thin LVM (fsync 4-65 ms): the defaults (100 ms / 1000 ms) miss heartbeats and
+            # trigger elections. Must be the same on every member, the election timeout is 10 times the heartbeat.
+            - {name: heartbeat-interval, value: "250"}
+            - {name: election-timeout, value: "2500"}
+            # No fsync of the WAL and of the backend: the fsync of the VM disks (a consumer NVMe shared with the replicas of Longhorn) is
+            # 4-65 ms, up to seconds during a rebuild, and made the leases of the controllers expire (leader election lost, API
+            # timeouts, all the HelmReleases stuck). The data is still written (a restart of etcd, of the node or a switch loses nothing),
+            # but what the OS did not flush is lost when a node crashes or loses power: the member can be corrupted (remove it and let it
+            # join again), and when the 5 crash together the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`).
+            - {name: unsafe-no-fsync, value: "true"}
+            ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: quota-backend-bytes, value: "1073741824"}''}
+            # Each WAL segment is 64 MB of memory: keep 2 instead of 5 (-192 MB per master)
+            ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: max-wals, value: "2"}''}
+            ${lib.optionalString cfg.etcd.inMemory.enable ''- {name: max-snapshots, value: "1"}''}
         apiServer:
           extraArgs:
-            advertise-address: ${myIp}
-            etcd-servers: ${lib.concatMapStringsSep "," (n: "https://${nodeIp n}:2379") (lib.genList (n: n + 1) cfg.masterNodeCount)}
-            feature-gates: "SidecarContainers=true"
-            ${lib.optionalString cfg.oidc.enable "authentication-config: ${authenticationConfigPath}"}
+          - {name: advertise-address, value: "${myIp}"}
+          - {name: etcd-servers, value: "${lib.concatMapStringsSep "," (n: "https://${nodeIp n}:2379") (lib.genList (n: n + 1) cfg.masterNodeCount)}"}
+          ${lib.optionalString cfg.oidc.enable "- {name: authentication-config, value: \"${authenticationConfigPath}\"}"}
           ${lib.optionalString cfg.oidc.enable oidcApiServerExtraVolumes}
           certSANs:
           - ${apiServerPublicDomainNamesYaml}
@@ -332,15 +357,23 @@ in
           - 127.0.0.2
         controllerManager:
           extraArgs:
-            bind-address: 0.0.0.0
-            feature-gates: "SidecarContainers=true"
+          - {name: bind-address, value: "0.0.0.0"}
+          # The etcd of the VMs (consumer NVMe shared with Longhorn) stalls for several seconds during a rebuild: with the defaults
+          # (15s / 10s / 2s) the renewal of the lease times out and the process exits ("leaderelection lost", dozens of restarts).
+          # A failover of the leader now takes up to 60s, but a stall of the storage no longer restarts it.
+          - {name: leader-elect-lease-duration, value: "60s"}
+          - {name: leader-elect-renew-deadline, value: "40s"}
+          - {name: leader-elect-retry-period, value: "5s"}
         scheduler:
           extraArgs:
-            bind-address: 0.0.0.0
-            feature-gates: "SidecarContainers=true"
+          - {name: bind-address, value: "0.0.0.0"}
+          # same as the controller-manager
+          - {name: leader-elect-lease-duration, value: "60s"}
+          - {name: leader-elect-renew-deadline, value: "40s"}
+          - {name: leader-elect-retry-period, value: "5s"}
 
         ---
-        apiVersion: kubeadm.k8s.io/v1beta3
+        apiVersion: kubeadm.k8s.io/v1beta4
         kind: InitConfiguration
         localAPIEndpoint:
           advertiseAddress: "${myIp}"
@@ -359,7 +392,17 @@ in
       directories = [
         { directory = "/var/lib/kubelet"; mode = "u=rwx,g=,o="; }
         { directory = "/var/lib/longhorn"; mode = "u=rwx,g=,o="; }
-      ] ++ lib.optional (!cfg.worker) { directory = "/var/lib/etcd"; mode = "u=rwx,g=,o="; };
+      ] ++ lib.optionals (!cfg.worker) [
+        { directory = "/var/lib/etcd-snapshots"; mode = "u=rwx,g=,o="; } # see `kubeEtcdSnapshot.nix`
+      ] ++ lib.optionals (!cfg.worker && !cfg.etcd.inMemory.enable) [
+        { directory = "/var/lib/etcd"; mode = "u=rwx,g=,o="; }
+      ];
+    };
+
+    fileSystems."/var/lib/etcd" = lib.mkIf (!cfg.worker && cfg.etcd.inMemory.enable) {
+      device = "tmpfs";
+      fsType = "tmpfs";
+      options = [ "size=${cfg.etcd.inMemory.size}" "mode=0700" "nosuid" "nodev" ];
     };
   })
   ];

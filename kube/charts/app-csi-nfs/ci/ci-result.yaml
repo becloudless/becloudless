@@ -109,8 +109,8 @@ spec:
           nfs-downloads:
             name: nfs-downloads
             namespace: default
-          nfs-library:
-            name: nfs-library
+          nfs-media:
+            name: nfs-media
             namespace: default
     resources:
       configMaps:
@@ -234,7 +234,7 @@ spec:
           provisioner: nfs.csi.k8s.io
           reclaimPolicy: Delete
           volumeBindingMode: Immediate
-        nfs-library:
+        nfs-media:
           annotations:
             storageclass.kubernetes.io/is-default-class: "false"
           mountOptions:
@@ -246,7 +246,7 @@ spec:
           parameters:
             onDelete: retain
             server: nas.test.com
-            share: /library
+            share: /media
             subDir: .
           provisioner: nfs.csi.k8s.io
           reclaimPolicy: Delete

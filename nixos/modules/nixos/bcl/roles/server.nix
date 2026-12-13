@@ -26,12 +26,12 @@ in
     bcl.role.autoUpgrade.useHostNumber = lib.mkDefault true; # the servers upgrade on different days
 
     bcl.diskSystem.encrypted = true;
+    bcl.diskSystem.nixSize = "70G"; # enough space for nix store
+
     bcl.boot.ssh = true; # give password for disk encryption on boot
 
     bcl.role.setAdminPassword = true; # being able to log in to console
     security.sudo.wheelNeedsPassword = false;
-
-    bcl.diskSystem.nixSize = "50G"; # enough space for nix store
 
     bcl.network = {
       bridge = true; # so VMs and containers can attach to the untagged network

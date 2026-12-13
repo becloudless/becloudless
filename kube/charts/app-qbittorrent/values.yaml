@@ -3,34 +3,42 @@
 # qBittorrent (https://www.qbittorrent.org): the BitTorrent download client (`qbittorrent-nox`, the web UI only).
 #
 # The image is the official one (`qbittorrentofficial/qbittorrent-nox`): it runs with a non root user and a read only root filesystem.
-# The configuration is the file `qBittorrent.conf`, made from a ConfigMap by the init container `config` at each start: the settings
-# changed in the web UI are lost at the next start, change them here (the torrents, their resume data and the categories are not
-# in this file and are kept in the volume `qbittorrent-config`).
+# The configuration is the file `qBittorrent.conf` of the volume `qbittorrent-config`: at each start the init container `config` merges the
+# keys of the ConfigMap below into it (`files/merge-conf.py`). The keys of the ConfigMap win (the file is what the chart says for them),
+# all the other settings (changed in the web UI, added by qBittorrent) are kept, as the torrents, their resume data and the categories.
+# A key removed from the ConfigMap stays in the file with its last value.
 #  - the authentication is the one of Authelia (forward auth, group `app_qbittorrent`): the web UI has no login of its own, the
 #    pods of the cluster (`10.42.0.0/16`, the Gateway has an address of it) are let in without one (`AuthSubnetWhitelist`), that is
 #    the web UI for the users and the API for the apps that will use the client. Only the Gateway can reach the pod (policy);
 #  - the downloads go in the export `downloads` of the NAS (claim `qbittorrent-downloads` of the StorageClass `nfs-downloads`, app-csi-nfs), at
 #    `/data/downloads`: the completed files in it (the save path), the temporary files in `/data/downloads/temp`. It is the same
 #    folder, at the same path, as for radarr and sonarr (they read it): the paths that qBittorrent gives for a torrent are theirs. The folder is
-#    on the SSD of the NAS. The library is another export (`nfs-library`), that qBittorrent does not mount: radarr and sonarr import the
+#    on the SSD of the NAS. The library is another export (`nfs-media`), that qBittorrent does not mount: radarr and sonarr import the
 #    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
-#    from here. Set a limit to the seeding (ratio or time, remove the torrent and its files): the SSD holds everything that seeds.
-#    They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#    from here. They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
+#  - the SSD holds everything that seeds: the container `free-space` (`files/free-space.py`) removes the oldest finished torrents, with their files,
+#    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them).
+#    `Session\MaxActiveDownloads` keeps the downloads in progress (the whole size of each one is on the SSD) from filling it before anything is old enough;
 #  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
 #    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
 #    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
 #    (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let in on `127.0.0.1`), not on the disk: the torrent goes on
 #    seeding. The torrent is in the category `<category>-hashing` while it is done: radarr and sonarr do not see it complete before. They keep
-#    the name of the file when they import it as their renaming is off (see `connect` of app-radarr and app-sonarr). Not summed: the files that
-#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`);
+#    the name of the file when they import it (their naming is `{Original Filename}`, see `connect` of app-radarr and app-sonarr). Not summed: the files that
+#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`).
+#    The container `fim-sweep` (`fim-finished.py --sweep`) does the same every `SWEEP_INTERVAL_SECONDS` for the finished torrents the hook missed (it failed,
+#    or the pod stopped while it ran), and sums the torrents that a killed hook left in `<category>-hashing` before the apps get them;
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
 #      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
-#      the TCP one with `proxyProtocol: false`; `bcl.edge.upstream.tcpPorts` and `udpPorts` of the node have 6881);
-#    - out: the peers, the trackers and the DHT go by the SOCKS5 proxy of `edge` (`edge-egress.edge`, TCP and UDP, `Proxy\*` of the file below), which
-#      leaves by the tunnel and the NAT of the edge node (`bcl.edge.egress.enable`): from the same public address as the port above. The policy of
-#      the pod has no other way out (nothing leaves by the address of the cluster: if the proxy is down the client has no connection, it is not
-#      a leak); the web UI and the apps keep their own flows.
+#      the TCP one with `proxyProtocol: false`; `bcl.edge.upstream.tcpPorts` and `udpPorts` of the node have 6881). All the peers come from the
+#      address of `edge`: `Session\MultiConnectionsPerIp` lets in more than one of them for each torrent;
+#    - out: the container `tun2socks` sends all that leaves the pod (peers, trackers, DHT) to the SOCKS5 proxy of `edge` (`edge-egress.edge`, TCP and
+#      UDP) through a tun device, which leaves by the tunnel and the NAT of the edge node (`bcl.edge.egress.enable`): from the same public address as the
+#      port above. qBittorrent has no proxy set (with one it opens no TCP listener, the peers could not connect in): it listens on TCP and UDP 6881.
+#      The private ranges (`TUN_EXCLUDED_ROUTES`) keep the network of the cluster (the web UI, the apps, the replies to the edge pod, the DNS). The policy
+#      of the pod has no other way out (nothing leaves by the address of the cluster: if the proxy or the tun device is down the client has no
+#      connection, it is not a leak), but the names of the trackers are resolved by the DNS of the cluster.
 
 resources:
 
@@ -58,7 +66,7 @@ resources:
                 tcp: {port: "6881", protocol: TCP}
                 udp: {port: "6881", protocol: UDP}
       egress:
-        edge: # all that leaves: the SOCKS5 proxy of `edge` and its UDP relay (the port is chosen by the proxy for each association)
+        edge: # all that leaves, by the container `tun2socks`: the SOCKS5 proxy of `edge` and its UDP relay (the port is chosen by the proxy for each association)
           toEndpoints:
             edge:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
@@ -87,8 +95,10 @@ resources:
 
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
+                  Session\MaxActiveDownloads=4
+                  Session\MultiConnectionsPerIp=true
                   Session\Port=6881
-                  Session\ProxyPeerConnections=true
+                  Session\ProxyPeerConnections=false
                   Session\TempPath=/data/downloads/temp
                   Session\TempPathEnabled=true
 
@@ -100,13 +110,7 @@ resources:
 
                   [Network]
                   PortForwardingEnabled=false
-                  Proxy\HostnameLookupEnabled=true
-                  Proxy\IP=edge-egress.edge.svc.cluster.local
-                  Proxy\Port=1080
-                  Proxy\Profiles\BitTorrent=true
-                  Proxy\Profiles\Misc=true
-                  Proxy\Profiles\RSS=true
-                  Proxy\Type=SOCKS5
+                  Proxy\Type=None
 
                   [WebUI]
                   AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
@@ -137,6 +141,9 @@ resources:
                 metadata:
                   annotations:
                     policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
+                    policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true" # `tun2socks` needs NET_ADMIN, run as root
+                    workload.bcl.tf/tun: "" # CRI-O gives `/dev/net/tun` (`tun2socks`) to the pods that ask for it
+                    io.kubernetes.cri-o.Devices: /dev/net/tun
                 spec:
                   securityContext:
                     fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
@@ -145,7 +152,7 @@ resources:
                     config:
                       name: config
                       image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
-                      command: [ sh, -c, "mkdir -p /config/qBittorrent/config && cp /template/qBittorrent.conf /config/qBittorrent/config/qBittorrent.conf" ]
+                      command: [ python3, /scripts/merge-conf.py, /template/qBittorrent.conf, /config/qBittorrent/config/qBittorrent.conf ]
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -160,10 +167,14 @@ resources:
                           name: template
                           mountPath: /template
                           readOnly: true
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
                     # the binary of fim for the hook of the finished torrents (the home of fim is in the same volume)
                     fim:
                       name: fim
-                      image: ghcr.io/becloudless/fim:0.0.0 # built from docker/misc/fim: replace it by the tag that CI publishes
+                      image: ghcr.io/becloudless/fim:1.261207.2115 # built from docker/misc/fim: replace it by the tag that CI publishes
                       command: [ sh, -c, "mkdir -p /fim/home && cp /usr/bin/fim /fim/fim" ]
                       securityContext:
                         runAsUser: 1000
@@ -220,6 +231,70 @@ resources:
                           name: scripts
                           mountPath: /scripts
                           readOnly: true
+                    # removes the oldest finished torrents (with their files) while the free space of the downloads is under `MIN_FREE_GB`
+                    free-space:
+                      name: free-space
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      command: [ python3, /scripts/free-space.py ]
+                      env:
+                        PYTHONUNBUFFERED: "1"
+                        MIN_FREE_GB: "50"
+                        MIN_AGE_HOURS: "2" # the time for radarr and sonarr to import a finished torrent
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                    # sums the video files of the finished torrents that the hook did not (see the header)
+                    fim-sweep:
+                      name: fim-sweep
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      command: [ python3, /scripts/fim-finished.py, --sweep ]
+                      env:
+                        PYTHONUNBUFFERED: "1"
+                        CATEGORIES: radarr sonarr # the same as the one of the hook
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                          readOnly: true
+                        fim:
+                          name: fim
+                          mountPath: /fim
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                    # Routes the pod to the SOCKS5 proxy of `edge` through a tun device (the entrypoint sets the device, and the policy routing: its own
+                    # sockets are marked and keep the main table, the private ranges too)
+                    tun2socks:
+                      name: tun2socks
+                      image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
+                      env:
+                        PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
+                        LOGLEVEL: warn
+                        MTU: "1380" # the one of the tunnel of `edge`
+                        TUN_EXCLUDED_ROUTES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+                      securityContext:
+                        runAsNonRoot: false
+                        runAsUser: 0
+                        capabilities:
+                          drop:
+                            all: ALL
+                          add:
+                            admin: NET_ADMIN
                   volumes:
                     config:
                       name: config

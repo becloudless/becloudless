@@ -48,6 +48,40 @@ spec:
     - ports:
       - port: "443"
         protocol: TCP
+  - toFQDNs:
+    - matchName: musicbrainz.org
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toFQDNs:
+    - matchName: www.omdbapi.com
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toFQDNs:
+    - matchName: github.com
+    - matchPattern: '*.githubusercontent.com'
+    - matchName: repo.jellyfin.org
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toFQDNs:
+    - matchName: api.themoviedb.org
+    - matchName: image.tmdb.org
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toFQDNs:
+    - matchName: api4.thetvdb.com
+    - matchName: artworks.thetvdb.com
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: jellyfin
@@ -532,7 +566,7 @@ spec:
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-library
+          storageClassName: nfs-media
       services:
         ffmpeg-over-ip:
           clusterIP: None

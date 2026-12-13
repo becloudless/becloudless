@@ -13,12 +13,12 @@
 #    asks for the API key.
 # The volume `sonarr-config` has the images of the series (`MediaCover`, they are downloaded again when lost) and the data protection keys.
 #  - the downloads of qBittorrent (claim `sonarr-downloads`, StorageClass `nfs-downloads`, app-csi-nfs) are mounted at `/data/downloads`, the same
-#    path as qBittorrent: the completed files are read there. The library (claim `sonarr-library`, StorageClass `nfs-library`) is mounted at
+#    path as qBittorrent: the completed files are read there. The library (claim `sonarr-library`, StorageClass `nfs-media`) is mounted at
 #    `/data/Media`, the same path as jellyfin. They are two exports: an import is a move to another mount, so the tool copies and the server makes
 #    the copy (NFS 4.2 `copy_file_range`, nothing goes through the network), the torrent keeps seeding from the downloads;
 #  - the `connect` container sets the root folders and the download client (qBittorrent, the category `sonarr`), once Sonarr answers (see
-#    `files/connect.sh`). The folder of a series is chosen when it is added, among the root folders `/data/Media/Shows` (the first, the default one)
-#    and `/data/Media/Anime-Shows`: in the UI of Sonarr, or in seerr (the animes are sent to `Anime-Shows`, the others to the default one);
+#    `files/connect.sh`). The folder of a series is chosen when it is added, among the root folders `/data/Media/Series` (the first, the default one)
+#    and `/data/Media/Anime-Series`: in the UI of Sonarr, or in seerr (the animes are sent to `Anime-Series`, the others to the default one);
 # Not configured here: the quality profiles (the UI).
 
 resources:
@@ -156,7 +156,7 @@ resources:
                   storage: 1Gi
 
             sonarr-library:
-              storageClassName: nfs-library
+              storageClassName: nfs-media
               accessModes: [ReadWriteMany]
               resources:
                 requests:
@@ -254,11 +254,11 @@ resources:
                           secretKeyRef:
                             name: ref:sonarr-api
                             key: api-key
-                        ROOT_FOLDERS: /data/Media/Shows /data/Media/Anime-Shows # the first is the default one
+                        ROOT_FOLDERS: /data/Media/Series /data/Media/Anime-Series # the first is the default one
                         QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
                         CATEGORY: sonarr
                         CATEGORY_FIELD: tvCategory
-                        RENAME_FIELD: renameEpisodes # the renaming of the files is off, see `files/connect.sh`
+                        NAMING: '{"renameEpisodes": true, "seriesFolderFormat": "{Series TitleYear}", "standardEpisodeFormat": "{Original Filename}", "dailyEpisodeFormat": "{Original Filename}", "animeEpisodeFormat": "{Original Filename}"}' # the imported file keeps its name, see `files/connect.sh`; the folder of a series has the year (`Title (2023)`), Jellyfin matches the show with it
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -270,6 +270,13 @@ resources:
                           name: scripts
                           mountPath: /scripts
                           readOnly: true
+                        # the same paths as Sonarr: `files/import.sh` lists the files to import and tests that their folders can be written
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                        library:
+                          name: library
+                          mountPath: /data/Media
                   volumes:
                     config:
                       name: config

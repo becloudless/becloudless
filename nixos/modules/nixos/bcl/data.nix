@@ -72,6 +72,11 @@ let
         # move current write file that cannot fit to next biggest space disk
         "moveonenospc=mfs"
         "minfreespace=4G"
+        # A folder exists on several branches (`Movies` on every disk): the default policy of `getattr` (`ff`, the first branch) gives the
+        # times of that one, so a folder created on another branch does not change the ones of its parent. NFS clients (the change attribute
+        # of nfsd is made of them) then keep the listing they cached and never see the new folder (`ls` and `stat` say it does not exist).
+        # The newest branch gives the real change.
+        "func.getattr=newest"
         # Wait up to 120s for every branch (incl. any sourceFoldersPattern glob
         # that matched zero disks, in which case mergerfs falls back to
         # treating the literal glob string as a single never-appearing

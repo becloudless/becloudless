@@ -166,7 +166,9 @@ resources:
                   fieldName: LLDAP_LDAP_USER_DN
                 user-pass:
                   fieldName: LLDAP_LDAP_USER_PASS
-            lldap: # TODO to backup
+            # the seed of the server key of lldap: the password hashes of the database can not be checked without it. Saved with the other
+            # generated secrets by the restore feature (the CronJob `secrets-backup`, as every `StringSecret`)
+            lldap:
               fields:
                 key-seed:
                   fieldName: LLDAP_KEY_SEED

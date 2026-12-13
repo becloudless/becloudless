@@ -143,7 +143,8 @@ spec:
           data:
             fim-finished.py: |-
               #!/usr/bin/env python3
-              # Run by qBittorrent when a torrent finishes (`[AutoRun]` of its configuration), see the header of the values of the chart app-qbittorrent.
+              # Run by qBittorrent when a torrent finishes (`[AutoRun]` of its configuration), and with `--sweep` by the container `fim-sweep` for the
+              # finished torrents the hook missed (it failed, or the pod stopped while it ran), see the header of the values of the chart app-qbittorrent.
               # Puts the checksum of the video files of the torrents of the categories of the apps in their names: `<name>-<sum>.<ext>`, the
               # `filename` strategy of fim (https://github.com/becloudless/file-integrity-manager). The files are renamed by qBittorrent (WebUI API), not
               # on the disk: the torrent goes on seeding them. The torrent is moved to the category `<category>-hashing` while it is done, the apps
@@ -154,6 +155,7 @@ spec:
               import re
               import subprocess
               import sys
+              import time
               import urllib.error
               import urllib.parse
               import urllib.request
@@ -165,6 +167,8 @@ spec:
               HOLD = "-hashing"
               CATEGORIES = os.environ.get("CATEGORIES", "").split()
               FILES = re.compile(os.environ.get("FILES", r"\.(mkv|mp4|m4v|avi|mov|wmv|mpg|mpeg|ts|m2ts|webm)$"), re.I)
+              SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "600"))
+              LOCK_PATH = "/fim/lock"
 
 
               def log(message):
@@ -188,20 +192,39 @@ spec:
                   return result.stdout.split()[0]
 
 
-              def main(torrent_id):
-                  torrents = json.loads(api("torrents/info", {"hashes": torrent_id}))
-                  if not torrents or torrents[0]["category"] not in CATEGORIES:
-                      return
-                  torrent = torrents[0]
-                  category = torrent["category"]
+              def files_to_sum(torrent_id):
                   files = [f["name"] for f in json.loads(api("torrents/files", {"hash": torrent_id}))]
-                  todo = [f for f in files if FILES.search(f) and not SUM.search(os.path.splitext(f)[0])]
-                  if not todo:
+                  return [f for f in files if FILES.search(f) and not SUM.search(os.path.splitext(f)[0])]
+
+
+              def torrent_info(torrent_id):
+                  torrents = json.loads(api("torrents/info", {"hashes": torrent_id}))
+                  return torrents[0] if torrents else None
+
+
+              def base_category(category):
+                  return category[: -len(HOLD)] if category.endswith(HOLD) else category
+
+
+              def main(torrent_id):
+                  torrent = torrent_info(torrent_id)
+                  if torrent is None or base_category(torrent["category"]) not in CATEGORIES:
+                      return
+                  # in a hold category it is hashed by another run, or was left there by one that was killed: only the lock tells
+                  if not torrent["category"].endswith(HOLD) and not files_to_sum(torrent_id):
                       return
 
                   # one torrent at a time, the files are read over the network
-                  with open("/fim/lock", "w") as lock:
+                  with open(LOCK_PATH, "w") as lock:
                       fcntl.flock(lock, fcntl.LOCK_EX)
+                      torrent = torrent_info(torrent_id)  # what the run that held the lock did
+                      category = base_category(torrent["category"])
+                      todo = files_to_sum(torrent_id)
+                      if not todo:
+                          if torrent["category"] != category:
+                              api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
+                              log(f"{torrent['name']}: released from {torrent['category']}")
+                          return
                       try:
                           api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
                       except urllib.error.HTTPError as e:
@@ -222,12 +245,178 @@ spec:
                           api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
 
 
+              def sweep():
+                  for torrent in json.loads(api("torrents/info", {"filter": "completed"})):
+                      if base_category(torrent["category"]) not in CATEGORIES:
+                          continue
+                      try:
+                          main(torrent["hash"])
+                      except Exception as e:  # the next torrent is still done
+                          log(f"{torrent['name']}: {e!r}")
+
+
               if __name__ == "__main__":
+                  if sys.argv[1:] == ["--sweep"]:
+                      while True:
+                          try:
+                              sweep()
+                          except Exception as e:  # qBittorrent is not up yet, or restarts
+                              log(f"sweep: {e!r}")
+                          time.sleep(SWEEP_INTERVAL_SECONDS)
                   try:
                       main(sys.argv[1])
                   except Exception as e:  # nothing reads the status of the program
                       log(f"{sys.argv[1:]}: {e!r}")
                       sys.exit(1)
+            free-space.py: |-
+              #!/usr/bin/env python3
+              # Run by the container `free-space` of the pod, see the header of the values of the chart app-qbittorrent.
+              # When the free space of the save path is under `MIN_FREE_GB`, removes the oldest finished torrents with their files until it is over it again.
+              # A torrent that uploads is left (a peer would lose the file): a later check removes it once its upload has stopped.
+              import json
+              import os
+              import sys
+              import time
+              import urllib.error
+              import urllib.parse
+              import urllib.request
+
+              API = "http://127.0.0.1:8080/api/v2"  # the pod is let in without a login (`AuthSubnetWhitelist`)
+              MIN_FREE_BYTES = int(float(os.environ.get("MIN_FREE_GB", "50")) * 1024**3)
+              MIN_AGE_SECONDS = int(float(os.environ.get("MIN_AGE_HOURS", "2")) * 3600)  # time for radarr and sonarr to import a torrent
+              CHECK_INTERVAL_SECONDS = int(os.environ.get("CHECK_INTERVAL_SECONDS", "120"))
+              DELETE_SETTLE_SECONDS = 10  # the files are removed after the API answers
+              HASHING_SUFFIX = "-hashing"  # the category of a torrent that fim is renaming the files of, see fim-finished.py
+
+
+              def log(message):
+                  print(f"free-space: {message}", flush=True)
+
+
+              def api(path, params=None, post=False):
+                  query = urllib.parse.urlencode(params or {})
+                  request = urllib.request.Request(f"{API}/{path}" if post else f"{API}/{path}?{query}", data=query.encode() if post else None)
+                  with urllib.request.urlopen(request, timeout=60) as response:
+                      return response.read()
+
+
+              def free_bytes():
+                  return json.loads(api("sync/maindata"))["server_state"]["free_space_on_disk"]
+
+
+              def is_uploading(torrent):
+                  return torrent["upspeed"] > 0
+
+
+              def removable_torrents_oldest_first():
+                  now = time.time()
+                  finished_torrents = json.loads(api("torrents/info", {"filter": "completed"}))
+                  removable_torrents = [
+                      torrent for torrent in finished_torrents
+                      if torrent["completion_on"] > 0
+                      and now - torrent["completion_on"] >= MIN_AGE_SECONDS
+                      and not torrent["category"].endswith(HASHING_SUFFIX)
+                      and not is_uploading(torrent)
+                  ]
+                  return sorted(removable_torrents, key=lambda torrent: torrent["completion_on"])
+
+
+              def free_space_once():
+                  free = free_bytes()
+                  if free >= MIN_FREE_BYTES:
+                      return
+                  log(f"{free / 1024**3:.1f} GB free, under {MIN_FREE_BYTES / 1024**3:.1f} GB")
+                  for torrent in removable_torrents_oldest_first():
+                      current = json.loads(api("torrents/info", {"hashes": torrent["hash"]}))
+                      if not current or is_uploading(current[0]):  # it may have started to upload since the list
+                          continue
+                      api("torrents/delete", {"hashes": torrent["hash"], "deleteFiles": "true"}, post=True)
+                      log(f"removed {torrent['name']} ({torrent['size'] / 1024**3:.1f} GB, finished {time.strftime('%Y-%m-%d %H:%M', time.localtime(torrent['completion_on']))})")
+                      time.sleep(DELETE_SETTLE_SECONDS)
+                      if free_bytes() >= MIN_FREE_BYTES:
+                          return
+                  log("nothing more to remove")
+
+
+              if __name__ == "__main__":
+                  while True:
+                      try:
+                          free_space_once()
+                      except (urllib.error.URLError, OSError, KeyError, ValueError) as error:  # qBittorrent is not up yet, or restarts
+                          log(f"failed: {error!r}")
+                      time.sleep(CHECK_INTERVAL_SECONDS)
+            merge-conf.py: |-
+              #!/usr/bin/env python3
+              # Merges the configuration of the chart into the file of qBittorrent (init container `config`, see the header of values.yaml):
+              #   merge-conf.py <template> <conf>
+              # The keys of the template are set in the file (the chart wins), the other keys of the file (the settings changed in the web UI, what
+              # qBittorrent adds itself) are kept as they are. The file is made from the template when it does not exist yet.
+              import os
+              import re
+              import sys
+
+              SECTION = re.compile(r"^\[(.+)\]\s*$")
+
+
+              def parse(text):
+                  # the sections in order: [name, [lines]] (the lines before the first section are the section "")
+                  sections = [["", []]]
+                  for line in text.splitlines():
+                      m = SECTION.match(line)
+                      if m:
+                          sections.append([m.group(1), []])
+                      else:
+                          sections[-1][1].append(line)
+                  return sections
+
+
+              def key_of(line):
+                  return line.split("=", 1)[0] if "=" in line and not line.startswith((";", "#")) else None
+
+
+              def merge(template, existing):
+                  result = parse(existing)
+                  for name, lines in parse(template):
+                      wanted = {key_of(line): line for line in lines if key_of(line)}
+                      if not wanted:
+                          continue
+                      section = next((s for s in result if s[0] == name), None)
+                      if section is None:
+                          section = [name, []]
+                          result.append(section)
+                      kept = []
+                      for line in section[1]:
+                          key = key_of(line)
+                          if key in wanted:
+                              if wanted[key] is not None:  # the first one gets the new value, a duplicate is dropped
+                                  kept.append(wanted[key])
+                                  wanted[key] = None
+                          else:
+                              kept.append(line)
+                      while kept and kept[-1] == "":  # the new keys go before the blank lines that end the section
+                          kept.pop()
+                      kept += [line for line in wanted.values() if line is not None]
+                      section[1] = kept + [""]
+                  out = []
+                  for name, lines in result:
+                      if name:
+                          out.append(f"[{name}]")
+                      out += lines
+                  return "\n".join(out).strip("\n") + "\n"
+
+
+              if __name__ == "__main__":
+                  template, conf = sys.argv[1:3]
+                  with open(template) as f:
+                      wanted = f.read()
+                  existing = ""
+                  if os.path.exists(conf):
+                      with open(conf) as f:
+                          existing = f.read()
+                  os.makedirs(os.path.dirname(conf), exist_ok=True)
+                  with open(conf + ".new", "w") as f:
+                      f.write(merge(wanted, existing))
+                  os.replace(conf + ".new", conf)
         qbittorrent-template:
           data:
             qBittorrent.conf: |-
@@ -237,8 +426,10 @@ spec:
 
               [BitTorrent]
               Session\DefaultSavePath=/data/downloads
+              Session\MaxActiveDownloads=4
+              Session\MultiConnectionsPerIp=true
               Session\Port=6881
-              Session\ProxyPeerConnections=true
+              Session\ProxyPeerConnections=false
               Session\TempPath=/data/downloads/temp
               Session\TempPathEnabled=true
 
@@ -250,13 +441,7 @@ spec:
 
               [Network]
               PortForwardingEnabled=false
-              Proxy\HostnameLookupEnabled=true
-              Proxy\IP=edge-egress.edge.svc.cluster.local
-              Proxy\Port=1080
-              Proxy\Profiles\BitTorrent=true
-              Proxy\Profiles\Misc=true
-              Proxy\Profiles\RSS=true
-              Proxy\Type=SOCKS5
+              Proxy\Type=None
 
               [WebUI]
               AuthSubnetWhitelist=10.42.0.0/16, 127.0.0.1/32
@@ -270,9 +455,61 @@ spec:
           template:
             metadata:
               annotations:
+                io.kubernetes.cri-o.Devices: /dev/net/tun
+                policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
                 policy.bcl.tf/skipPodSetHostUsers: "true"
+                workload.bcl.tf/tun: ""
             spec:
               containers:
+                fim-sweep:
+                  command:
+                  - python3
+                  - /scripts/fim-finished.py
+                  - --sweep
+                  env:
+                    CATEGORIES: radarr sonarr
+                    PYTHONUNBUFFERED: "1"
+                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
+                  name: fim-sweep
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
+                      readOnly: true
+                    fim:
+                      mountPath: /fim
+                      name: fim
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
+                free-space:
+                  command:
+                  - python3
+                  - /scripts/free-space.py
+                  env:
+                    MIN_AGE_HOURS: "2"
+                    MIN_FREE_GB: "50"
+                    PYTHONUNBUFFERED: "1"
+                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
+                  name: free-space
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
                 qbittorrent:
                   env:
                     CATEGORIES: radarr sonarr
@@ -318,13 +555,29 @@ spec:
                       mountPath: /scripts
                       name: scripts
                       readOnly: true
+                tun2socks:
+                  env:
+                    LOGLEVEL: warn
+                    MTU: "1380"
+                    PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
+                    TUN_EXCLUDED_ROUTES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+                  image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
+                  name: tun2socks
+                  securityContext:
+                    capabilities:
+                      add:
+                        admin: NET_ADMIN
+                      drop:
+                        all: ALL
+                    runAsNonRoot: false
+                    runAsUser: 0
               initContainers:
                 config:
                   command:
-                  - sh
-                  - -c
-                  - mkdir -p /config/qBittorrent/config && cp /template/qBittorrent.conf
-                    /config/qBittorrent/config/qBittorrent.conf
+                  - python3
+                  - /scripts/merge-conf.py
+                  - /template/qBittorrent.conf
+                  - /config/qBittorrent/config/qBittorrent.conf
                   image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
                   name: config
                   securityContext:
@@ -337,6 +590,10 @@ spec:
                     config:
                       mountPath: /config
                       name: config
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
                     template:
                       mountPath: /template
                       name: template
@@ -346,7 +603,7 @@ spec:
                   - sh
                   - -c
                   - mkdir -p /fim/home && cp /usr/bin/fim /fim/fim
-                  image: ghcr.io/becloudless/fim:0.0.0
+                  image: ghcr.io/becloudless/fim:1.261207.2115
                   name: fim
                   securityContext:
                     capabilities:

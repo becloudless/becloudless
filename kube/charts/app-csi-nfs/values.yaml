@@ -11,7 +11,7 @@
 #
 # A volume is a claim of a StorageClass, one per export of the server (app-qbittorrent, app-radarr, app-sonarr, app-jellyfin):
 #  - `nfs-downloads`: the temporary and the completed files of qbittorrent (read by radarr and sonarr);
-#  - `nfs-library`: the media (written by radarr and sonarr, read by jellyfin).
+#  - `nfs-media`: the media (written by radarr and sonarr, read by jellyfin).
 # EVERY claim of a class is the root of its export (`subDir: .`): the apps that share the files mount the same folder. They are two exports (two
 # mounts), so the move of a completed download in the library is not a rename: the tool copies, and NFS 4.2 makes the copy on the server
 # (`copy_file_range`), nothing goes through the network. The folder is never deleted with a claim: `onDelete` MUST stay `retain` (the class and
@@ -29,7 +29,7 @@ nfs:
   # the exported folders, the root of the volumes of each class
   shares:
     downloads: /downloads
-    library: /library
+    media: /media
 
 # The image of the driver with the tools of NFS over TLS (docker/misc/csi-driver-nfs), and its handshake daemon `tlshd`
 image:
@@ -151,7 +151,7 @@ resources:
                 # stale too ("Stale file handle" at the creation of the container). The options are those of the PV at its provisioning.
                 - nosharecache
 
-            nfs-library:
+            nfs-media:
               annotations:
                 storageclass.kubernetes.io/is-default-class: "false"
               provisioner: nfs.csi.k8s.io
@@ -159,7 +159,7 @@ resources:
               reclaimPolicy: Delete # the PV only: `onDelete: retain` keeps the folder
               parameters:
                 server: "{{ .Values.nfs.server }}"
-                share: "{{ .Values.nfs.shares.library }}"
+                share: "{{ .Values.nfs.shares.media }}"
                 subDir: . # the export itself, not a folder of it (the name of the PV by default)
                 onDelete: retain # NEVER delete: the folder is the export
               mountOptions: # see `nfs-downloads`

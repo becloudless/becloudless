@@ -464,6 +464,16 @@ resources:
                   - [ 'group:app_longhorn' ]
                 methods: [ GET, HEAD, OPTIONS ]
                 policy: two_factor
+              # the UI lists the snapshots and the recurring jobs of a volume with a POST (`action=snapshotList`, `recurringJobList`): it only
+              # reads, so it is allowed to `app_longhorn`
+              - domain:
+                  - longhorn.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_longhorn' ]
+                methods: [ POST ]
+                resources:
+                  - '^/v1/volumes/[^/?]+\?action=(snapshotList|recurringJobList)$'
+                policy: two_factor
               - domain:
                   - grafana.{{ .Values.app.domain }}
                 subject:
@@ -586,6 +596,8 @@ resources:
                 tuwunel:
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
                 kubernetes: # the apiserver reads the username and the groups in the id token
+                  id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
+                su_cli: # app-su reads the username and the groups in the id token sent by `bcl su`
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
                 immich_policy:
                   custom_claims:
@@ -786,6 +798,19 @@ oidcClients:
     scopes: [openid, profile, email, groups]
     redirectUris:
       - https://su.{{ .Values.app.domain }}/callback
+
+  # su-cli (`bcl su`): a public client (PKCE) that listens on the loopback and opens the browser, the id token (with the groups) is sent to
+  # the API of app-su. The client id is `su-cli` (`OIDC_CLI_CLIENT_ID` of app-su).
+  su-cli:
+    name: su (CLI)
+    public: true
+    claimsPolicy: su_cli
+    groups: [su_all]
+    suGroups: true
+    scopes: [openid, profile, email, groups]
+    redirectUris:
+      - http://127.0.0.1:8200/callback
+      - http://127.0.0.1:18200/callback
 
   # sftp (app-sftp): the PAM module of sshd uses the device authorization grant (the user approves on `/activate` of authelia, with the
   # second factor) and checks the token with the introspection endpoint, which needs a confidential client. The redirect URI is not

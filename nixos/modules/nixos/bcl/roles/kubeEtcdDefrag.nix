@@ -3,6 +3,8 @@ let
   cfg = config.bcl.role.kube;
   nodeNumber = lib.strings.toInt (builtins.substring ((builtins.stringLength config.networking.hostName) - 1) (-1) config.networking.hostName);
   myIp = lib.bcl.net.ipAdd cfg.firstNodeIp (nodeNumber - 1);
+  # In memory the free space of the db is RAM: defragment from 25% free instead of 50%.
+  maxInUsePercent = if cfg.etcd.inMemory.enable then 75 else 50;
 in
 {
   # etcd never gives freed space back to the filesystem: defragment the local member when the db is mostly free space.
@@ -22,7 +24,7 @@ in
         status=$(etcdctl endpoint status -w json)
         size=$(jq '.[0].Status.dbSize' <<<"$status")
         used=$(jq '.[0].Status.dbSizeInUse' <<<"$status")
-        if [ "$size" -lt 104857600 ] || [ $((used * 100 / size)) -ge 50 ]; then
+        if [ "$size" -lt 104857600 ] || [ $((used * 100 / size)) -ge ${toString maxInUsePercent} ]; then
           echo "no defrag needed (size=$size inUse=$used)"
           exit 0
         fi

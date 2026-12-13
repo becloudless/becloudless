@@ -31,6 +31,7 @@ in
       , initConfigPath
       , etcdDataDirectory ? "/var/lib/etcd"
       , joinAsLearner ? false
+      , snapshotDirectory ? null
       }: ''
         initialClusterState=new
         initialCluster=""
@@ -98,13 +99,22 @@ in
               initialCluster=$(cat "$addedMarker")
               initialClusterState=existing
             else
+              # With the data in memory a cluster that is not found may be all the masters that lost it together: a new cluster would
+              # be empty while the snapshots have the state. Restore (see `kubeEtcdSnapshot.nix`) or remove the snapshots to bootstrap.
+              ${lib.optionalString (snapshotDirectory != null) ''
+              if ls ${snapshotDirectory}/etcd-*.db.zst > /dev/null 2>&1; then
+                echo "No running etcd cluster found but there are snapshots in ${snapshotDirectory}: not starting a new cluster" >&2
+                exit 1
+              fi
+              ''}
               echo "No running etcd cluster found, bootstrapping a new one"
             fi
           fi
         ''}
-        sed "s/initial-cluster-state: new/initial-cluster-state: $initialClusterState/" ${staticConfigPath} > ${initConfigPath}
+        # kubeadm v1beta4: the etcd `extraArgs` are a list of `{name: ..., value: "..."}`, one entry by line
+        sed "s/{name: initial-cluster-state, value: \"new\"}/{name: initial-cluster-state, value: \"$initialClusterState\"}/" ${staticConfigPath} > ${initConfigPath}
         if [ -n "$initialCluster" ]; then
-          sed -i "s|initial-cluster: .*|initial-cluster: $initialCluster|" ${initConfigPath}
+          sed -i "s|{name: initial-cluster, value: \"[^\"]*\"}|{name: initial-cluster, value: \"$initialCluster\"}|" ${initConfigPath}
         fi
       '';
 

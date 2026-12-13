@@ -16,6 +16,8 @@ type Config struct {
 	ClientID     string
 	ClientSecret string
 	RedirectURL  string
+	// CLIClientID is the public client of the `bcl su` command: its id_token (with the groups in the claims) is accepted by the API.
+	CLIClientID string
 }
 
 type Identity struct {
@@ -82,6 +84,32 @@ func (client *Client) Authenticate(ctx context.Context, code string, expectedNon
 	}
 	if claims.PreferredUsername == "" {
 		return Identity{}, errors.New("no preferred_username in the userinfo")
+	}
+	return Identity{UserID: strings.ToLower(claims.PreferredUsername), Groups: claims.Groups}, nil
+}
+
+// VerifyToken checks the id_token of the CLI client (signature, issuer, audience, expiry) and reads the user and the groups in its claims.
+func (client *Client) VerifyToken(ctx context.Context, rawIDToken string) (Identity, error) {
+	if client.config.CLIClientID == "" {
+		return Identity{}, errors.New("the CLI client is not configured")
+	}
+	provider, err := client.discoveredProvider(ctx)
+	if err != nil {
+		return Identity{}, err
+	}
+	idToken, err := provider.Verifier(&gooidc.Config{ClientID: client.config.CLIClientID}).Verify(ctx, rawIDToken)
+	if err != nil {
+		return Identity{}, fmt.Errorf("verify id_token: %w", err)
+	}
+	var claims struct {
+		PreferredUsername string   `json:"preferred_username"`
+		Groups            []string `json:"groups"`
+	}
+	if err := idToken.Claims(&claims); err != nil {
+		return Identity{}, fmt.Errorf("id_token claims: %w", err)
+	}
+	if claims.PreferredUsername == "" {
+		return Identity{}, errors.New("no preferred_username in the id_token")
 	}
 	return Identity{UserID: strings.ToLower(claims.PreferredUsername), Groups: claims.Groups}, nil
 }

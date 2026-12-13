@@ -8,8 +8,8 @@
 #    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `adm_jellyfin` (gained on demand with app-su) are administrators.
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
-# The library of the NAS (claim `jellyfin-library` of the StorageClass `nfs-library`, app-csi-nfs) is mounted read only at `/data/Media`, the
-# same path as Radarr and Sonarr: add the libraries in the UI (`/data/Media/Movies`, `/data/Media/Shows`, ...). Any node can run the pod. When the
+# The library of the NAS (claim `jellyfin-library` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data/Media`, the
+# same path as Radarr and Sonarr: add the libraries in the UI (`/data/Media/Movies`, `/data/Media/Series`, ...). Any node can run the pod. When the
 # mount goes stale (the NAS restarted with other file handles) the liveness probe fails, and as the container has `restartPolicy: Never` the pod fails
 # and is replaced, with a new mount.
 # The ffmpeg-over-ip server (https://github.com/steelbrain/ffmpeg-over-ip) runs on the nodes that have a GPU and does the hardware
@@ -47,6 +47,30 @@ resources:
             ffmpeg-over-ip:
               matchLabels: {app.kubernetes.io/instance: jellyfin, app.kubernetes.io/component: ffmpeg-over-ip}
           toPorts: [5050]
+        tmdb: # the metadata of the movies (and of the series) and their images
+          toFQDNs:
+            api: {matchName: api.themoviedb.org}
+            images: {matchName: image.tmdb.org}
+          toPorts: [443]
+        tvdb: # the metadata and the images of the series and of the animes
+          toFQDNs:
+            api: {matchName: api4.thetvdb.com}
+            artworks: {matchName: artworks.thetvdb.com}
+          toPorts: [443]
+        omdb: # the ratings and the details of the movies and the series (the OMDb provider, enabled by default)
+          toFQDNs:
+            api: {matchName: www.omdbapi.com}
+          toPorts: [443]
+        musicbrainz: # the metadata of the music (the MusicBrainz provider, enabled by default)
+          toFQDNs:
+            api: {matchName: musicbrainz.org}
+          toPorts: [443]
+        plugins: # the catalog of the plugins, and the plugins (the releases of the sources are on GitHub)
+          toFQDNs:
+            repo: {matchName: repo.jellyfin.org}
+            github: {matchName: github.com}
+            githubReleases: {matchPattern: "*.githubusercontent.com"}
+          toPorts: [443]
 
     ffmpeg-over-ip:
       endpointSelector: ref:ffmpeg-over-ip
@@ -148,7 +172,7 @@ resources:
 
             # the library of the NAS, shared with radarr and sonarr (mounted read only): the size is not used
             jellyfin-library:
-              storageClassName: nfs-library
+              storageClassName: nfs-media
               accessModes: [ReadOnlyMany]
               resources:
                 requests:
