@@ -37,6 +37,13 @@ func (authenticator *fakeAuthenticator) Authenticate(_ context.Context, code str
 	return authenticator.identity, nil
 }
 
+func (authenticator *fakeAuthenticator) VerifyToken(_ context.Context, rawIDToken string) (oidc.Identity, error) {
+	if rawIDToken != "good-token" {
+		return oidc.Identity{}, errors.New("rejected")
+	}
+	return authenticator.identity, nil
+}
+
 type fakeElevator struct {
 	active     map[string]time.Time
 	grants     []string

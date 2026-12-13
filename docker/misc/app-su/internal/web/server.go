@@ -49,6 +49,7 @@ type Elevator interface {
 type Authenticator interface {
 	AuthorizationURL(ctx context.Context, state string, nonce string) (string, error)
 	Authenticate(ctx context.Context, code string, expectedNonce string) (oidc.Identity, error)
+	VerifyToken(ctx context.Context, rawIDToken string) (oidc.Identity, error)
 }
 
 type Server struct {
@@ -72,6 +73,9 @@ func (server *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /callback", server.handleCallback)
 	mux.HandleFunc("POST /elevate/{id}", server.handleElevate)
 	mux.HandleFunc("POST /drop/{id}", server.handleDrop)
+	mux.HandleFunc("GET /api/apps", server.handleAPIApps)
+	mux.HandleFunc("PUT /api/leases/{id}", server.handleAPIElevate)
+	mux.HandleFunc("DELETE /api/leases/{id}", server.handleAPIDrop)
 	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /metrics", server.handleMetrics)
 	mux.HandleFunc("GET /logo.svg", handleLogo)

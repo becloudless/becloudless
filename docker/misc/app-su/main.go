@@ -25,6 +25,7 @@ const (
 	shutdownTimeout         = 10 * time.Second
 	defaultListenAddress    = ":8080"
 	defaultRegistryFilePath = "/config/registry.json"
+	defaultCLIClientID      = "su-cli"
 )
 
 func main() {
@@ -61,6 +62,7 @@ func run(logger *slog.Logger) error {
 		ClientID:     environment.oidcClientID,
 		ClientSecret: environment.oidcClientSecret,
 		RedirectURL:  publicURL.JoinPath("callback").String(),
+		CLIClientID:  environment.oidcCLIClientID,
 	})
 	server := &http.Server{
 		Addr:              environment.listenAddress,
@@ -112,6 +114,7 @@ type environment struct {
 	oidcIssuerURL    string
 	oidcClientID     string
 	oidcClientSecret string
+	oidcCLIClientID  string
 	lldapURL         string
 	lldapUsername    string
 	lldapPassword    string
@@ -141,6 +144,7 @@ func readEnvironment() (environment, error) {
 		oidcIssuerURL:    required("OIDC_ISSUER_URL"),
 		oidcClientID:     required("OIDC_CLIENT_ID"),
 		oidcClientSecret: required("OIDC_CLIENT_SECRET"),
+		oidcCLIClientID:  optional("OIDC_CLI_CLIENT_ID", defaultCLIClientID),
 		lldapURL:         required("LLDAP_URL"),
 		lldapUsername:    required("LLDAP_USERNAME"),
 		lldapPassword:    required("LLDAP_PASSWORD"),

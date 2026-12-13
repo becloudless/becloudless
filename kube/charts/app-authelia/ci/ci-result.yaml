@@ -314,6 +314,22 @@ spec:
               - policy: two_factor
                 subject:
                 - group:app_sftp
+            su-cli_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:su_all
+                - group:su_forgejo
+                - group:su_grafana
+                - group:su_immich
+                - group:su_jellyfin
+                - group:su_kube
+                - group:su_longhorn
+                - group:su_mailu
+                - group:su_paperless
+                - group:su_seerr
+                - group:su_tuwunel
             su_authz:
               default_policy: deny
               rules:
@@ -362,6 +378,12 @@ spec:
                 immich_role:
                   attribute: immich_role
             kubernetes:
+              id_token:
+              - email
+              - name
+              - groups
+              - preferred_username
+            su_cli:
               id_token:
               - email
               - name
@@ -607,6 +629,29 @@ spec:
             - email
             - groups
             token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
+            authorization_policy: su-cli_authz
+            claims_policy: su_cli
+            client_id: su-cli
+            client_name: su (CLI)
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: S256
+            pre_configured_consent_duration: 1 year
+            public: true
+            redirect_uris:
+            - http://127.0.0.1:8200/callback
+            - http://127.0.0.1:18200/callback
+            require_pkce: true
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
+            - groups
+            token_endpoint_auth_method: none
             userinfo_signed_response_alg: none
           - access_token_signed_response_alg: none
             authorization_policy: tuwunel_authz

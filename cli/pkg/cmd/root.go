@@ -10,6 +10,7 @@ import (
 	"github.com/becloudless/becloudless/pkg/cmd/kube"
 	"github.com/becloudless/becloudless/pkg/cmd/nixos"
 	"github.com/becloudless/becloudless/pkg/cmd/repository"
+	"github.com/becloudless/becloudless/pkg/cmd/su"
 	"github.com/becloudless/becloudless/pkg/cmd/terraform"
 	"github.com/becloudless/becloudless/pkg/cmd/version"
 	"github.com/n0rad/go-erlog/logs"
@@ -48,6 +49,7 @@ func RootCmd() *cobra.Command {
 		terraform.TerraformCmd(),
 		nixos.NixosCmd(),
 		repository.RepositoryCmd(),
+		su.SuCmd(),
 		WebCmd(),
 	)
 
