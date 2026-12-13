@@ -65,6 +65,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   strictDeps = true;
 
+  # the nightly-only `fetch_update` rename is a deprecation error under the `-D warnings` of the build
+  env.RUSTFLAGS = "-A deprecated";
+
   nativeBuildInputs = [
     wrapGAppsHook4
     rustPlatform.bindgenHook # fixes clang issues
