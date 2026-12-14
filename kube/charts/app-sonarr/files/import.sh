@@ -116,6 +116,17 @@ season_episodes() { # file name: "season|episode episode..."
   printf '%s|%s\n' "$season" "$eps"
 }
 
+# `<series>/Starsky et Hutch Saison 1/01 Pilote-e9e9b8fa.mkv`: the episode is the number the name starts with, the season is the one in the name of its folder
+numbered_episode() { # file path: "season|episode"
+  local base dir re='(saison|season)[ ._-]*([0-9]{1,2})([^0-9]|$)'
+  base=$(basename "$1")
+  dir=$(basename "$(dirname "$1")")
+  [[ $base =~ ^([0-9]{1,3})([^0-9a-zA-Z]|$) ]] || return 1
+  local episode=$((10#${BASH_REMATCH[1]}))
+  [[ ${dir,,} =~ $re ]] || return 1
+  printf '%s|%s\n' "$((10#${BASH_REMATCH[2]}))" "$episode"
+}
+
 assigned=
 imported=0 skipped=0 unknown=0 count=0
 while read -r entry; do
@@ -157,7 +168,7 @@ while read -r entry; do
       attempt=$(call GET "/parse?title=$(uri "$candidate")") || continue
       if [ "$(jq -r '.series.id // empty' <<< "$attempt")" = "$id" ] && [ "$(jq '.episodes | length' <<< "$attempt")" != 0 ]; then parsed=$attempt; break; fi
     done
-    if [ -z "$parsed" ] && se=$(season_episodes "$base"); then
+    if [ -z "$parsed" ] && { se=$(season_episodes "$base") || se=$(numbered_episode "$file"); }; then
       if [ -z "${eplist:-}" ] || [ "${eplist_id:-}" != "$id" ]; then
         eplist=
         for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do # a series just added gets its episodes from TheTVDB a little later
