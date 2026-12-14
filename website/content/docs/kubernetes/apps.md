@@ -54,6 +54,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `sonarr` | Media | Series manager (follows the series, searches the new episodes, PostgreSQL, behind Authelia with the group `app_sonarr`) |
 | `radarr` | Media | Movies manager (same as `sonarr`, group `app_radarr`) |
 | `lidarr` | Media | Music manager (same as `sonarr`, group `app_lidarr`) |
+| `pinchflat` | Media | YouTube channels and playlists downloader (Pinchflat-NGX, the videos are in the `YouTube` folder of the library of `jellyfin`), SSO with Authelia |
 | `prowlarr` | Media | Indexers of `sonarr`, `radarr` and `lidarr`, which it registers and syncs (deploy the four together, group `app_prowlarr`) |
 | `sftp` | Productivity | SFTP server over TLS on the Gateway (one chrooted directory for each lldap user of `app_sftp`, login with an SSH key and the approval of Authelia, with its second factor) |
 | `stalwart` | Email | **NOT READY, do not use** (use `mailu`): all-in-one mail server (SMTP, IMAP, JMAP, web UI) with an embedded database, mail ports public on the Gateway |

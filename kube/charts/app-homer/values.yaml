@@ -205,7 +205,7 @@ resources:
                     # keeps a font `icon`, like whoami).
                     {{- $a := .Values.app.enabledApps | default list }}
                     services:
-                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) }}
+                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) (has "pinchflat" $a) }}
                       - name: "Media"
                         icon: "fas fa-photo-video"
                         items:
@@ -229,6 +229,13 @@ resources:
                             logo: assets/logos/immich.svg
                             url: https://immich.{{ .Values.app.domain }}
                             class: access-immich
+                          {{- end }}
+                          {{- if has "pinchflat" $a }}
+                          - name: Pinchflat
+                            subtitle: YouTube downloads
+                            logo: assets/logos/pinchflat.png
+                            url: https://pinchflat.{{ .Values.app.domain }}
+                            class: access-pinchflat
                           {{- end }}
                       {{- end }}
                       {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) (has "qbittorrent" $a) }}
@@ -421,6 +428,7 @@ resources:
                         "longhorn" "app_longhorn"
                         "mailu" "app_mailu"
                         "paperless" "app_paperless"
+                        "pinchflat" "app_pinchflat"
                         "prometheus" "app_prometheus"
                         "prowlarr" "app_prowlarr"
                         "qbittorrent" "app_qbittorrent"

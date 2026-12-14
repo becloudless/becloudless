@@ -1,0 +1,540 @@
+---
+# Source: app-pinchflat/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: pinchflat
+  namespace: default
+spec:
+  egress:
+  - toFQDNs:
+    - matchName: authelia.test.com
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEntities:
+    - ingress
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+      - port: "80"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        cnpg.io/cluster: pinchflat-postgresql
+    toPorts:
+    - ports:
+      - port: "5432"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: pinchflat
+      app.kubernetes.io/instance: pinchflat
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8945"
+        protocol: TCP
+---
+# Source: app-pinchflat/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: pinchflat
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: pinchflat-pre
+  - name: pinchflat-postgresql
+  - name: app-csi-nfs
+    namespace: csi-nfs
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      pinchflat:
+        deployments:
+          pinchflat:
+            labels:
+              app.kubernetes.io/component: pinchflat
+              app.kubernetes.io/instance: pinchflat
+            name: pinchflat
+            namespace: default
+        persistentVolumeClaims:
+          pinchflat-config:
+            name: pinchflat-config
+            namespace: default
+          pinchflat-library:
+            name: pinchflat-library
+            namespace: default
+        services:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+      pinchflat-integration:
+        certManagerCertificates:
+          pinchflat-gateway:
+            name: pinchflat-gateway
+            namespace: default
+            secretName: tls-pinchflat-gateway
+        httpRoutes:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+        listenerSets:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+      pinchflat-pre:
+        externalSecrets:
+          pinchflat-oidc:
+            name: pinchflat-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      deployments:
+        pinchflat:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            metadata:
+              annotations:
+                policy.bcl.tf/skipPodSetHostUsers: "true"
+            spec:
+              containers:
+                pinchflat:
+                  env:
+                    DATABASE_ADAPTER: postgres
+                    DATABASE_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: pinchflat-postgresql-app
+                    DATABASE_URL: ecto://app:$(DATABASE_PASSWORD)@pinchflat-postgresql-rw:5432/app
+                    OIDC_CLIENT_ID:
+                      secretKeyRef:
+                        key: client-id
+                        name: ref:pinchflat-oidc
+                    OIDC_CLIENT_SECRET:
+                      secretKeyRef:
+                        key: secret
+                        name: ref:pinchflat-oidc
+                    OIDC_ISSUER: https://authelia.test.com
+                    OIDC_PROVIDER_NAME: Authelia
+                    OIDC_REDIRECT_URI: https://pinchflat.test.com/auth/oidc/callback
+                    PORT: "8945"
+                    SECURE_SESSION_COOKIE: "true"
+                    TZ: Europe/Paris
+                  image: ghcr.io/thebadfella/pinchflat-ngx:2026.11.3-postgres
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - ls /downloads > /dev/null && curl -fs -m 5 http://127.0.0.1:8945/healthcheck
+                    timeoutSeconds: 10
+                  name: pinchflat
+                  ports:
+                    http:
+                      containerPort: 8945
+                  probe:
+                    httpGet:
+                      path: /healthcheck
+                  restartPolicy: Never
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    library:
+                      mountPath: /downloads
+                      name: library
+                      subPath: YouTube
+              enableServiceLinks: false
+              securityContext:
+                fsGroup: 1000
+                fsGroupChangePolicy: OnRootMismatch
+              volumes:
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:pinchflat-config
+                library:
+                  name: library
+                  persistentVolumeClaim:
+                    claimName: ref:pinchflat-library
+      persistentVolumeClaims:
+        pinchflat-config:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-files
+        pinchflat-library:
+          accessModes:
+          - ReadWriteMany
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: nfs-media
+      services:
+        pinchflat:
+          ports:
+            http:
+              port: 8945
+---
+# Source: app-pinchflat/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: pinchflat-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: pinchflat
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      pinchflat:
+        deployments:
+          pinchflat:
+            labels:
+              app.kubernetes.io/component: pinchflat
+              app.kubernetes.io/instance: pinchflat
+            name: pinchflat
+            namespace: default
+        persistentVolumeClaims:
+          pinchflat-config:
+            name: pinchflat-config
+            namespace: default
+          pinchflat-library:
+            name: pinchflat-library
+            namespace: default
+        services:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+      pinchflat-integration:
+        certManagerCertificates:
+          pinchflat-gateway:
+            name: pinchflat-gateway
+            namespace: default
+            secretName: tls-pinchflat-gateway
+        httpRoutes:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+        listenerSets:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+      pinchflat-pre:
+        externalSecrets:
+          pinchflat-oidc:
+            name: pinchflat-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      certManagerCertificates:
+        pinchflat-gateway:
+          dnsNames:
+            pinchflat: pinchflat.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-pinchflat-gateway
+      httpRoutes:
+        pinchflat:
+          hostnames:
+            pinchflat: pinchflat.test.com
+          parentRefs:
+            pinchflat:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: pinchflat
+              sectionName: pinchflat
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:pinchflat
+                  port: 8945
+              timeouts:
+                request: 0s
+      listenerSets:
+        pinchflat:
+          listeners:
+            pinchflat:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: pinchflat.test.com
+              name: pinchflat
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:pinchflat-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium
+---
+# Source: app-pinchflat/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: pinchflat-postgresql
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/postgresql
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-cnpg
+    namespace: cnpg-system
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    clients:
+      pinchflat:
+        matchLabels:
+          app.kubernetes.io/component: pinchflat
+          app.kubernetes.io/instance: pinchflat
+    instances: 2
+---
+# Source: app-pinchflat/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: pinchflat-pre
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-external-secrets
+    namespace: external-secrets
+  - name: authelia-pre
+    namespace: authelia
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      pinchflat:
+        deployments:
+          pinchflat:
+            labels:
+              app.kubernetes.io/component: pinchflat
+              app.kubernetes.io/instance: pinchflat
+            name: pinchflat
+            namespace: default
+        persistentVolumeClaims:
+          pinchflat-config:
+            name: pinchflat-config
+            namespace: default
+          pinchflat-library:
+            name: pinchflat-library
+            namespace: default
+        services:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+      pinchflat-integration:
+        certManagerCertificates:
+          pinchflat-gateway:
+            name: pinchflat-gateway
+            namespace: default
+            secretName: tls-pinchflat-gateway
+        httpRoutes:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+        listenerSets:
+          pinchflat:
+            name: pinchflat
+            namespace: default
+      pinchflat-pre:
+        externalSecrets:
+          pinchflat-oidc:
+            name: pinchflat-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      externalSecrets:
+        pinchflat-oidc:
+          data:
+            client-id:
+              remoteRef:
+                key: authelia-oidc-pinchflat
+                property: client-id
+              secretKey: client-id
+            secret:
+              remoteRef:
+                key: authelia-oidc-pinchflat
+                property: secret
+              secretKey: secret
+          refreshInterval: 1h
+          secretStoreRef: ref:authelia
+      secretStores:
+        authelia:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:authelia-reader
+              remoteNamespace: authelia
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
+      serviceAccounts:
+        authelia-reader:
+          automountServiceAccountToken: false
