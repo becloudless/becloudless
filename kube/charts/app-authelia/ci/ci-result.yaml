@@ -194,6 +194,12 @@ spec:
           subject:
           - - group:app_qbittorrent
         - domain:
+          - frigate.test.com
+          policy: two_factor
+          subject:
+          - - group:app_frigate
+          - - group:app_frigate_admin
+        - domain:
           - jellyfin.test.com
           policy: two_factor
           subject:
@@ -1227,6 +1233,10 @@ spec:
       referenceGrants:
         ext-authz:
           from:
+            frigate:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: frigate
             homer:
               group: gateway.networking.k8s.io
               kind: HTTPRoute

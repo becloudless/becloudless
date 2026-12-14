@@ -1,0 +1,511 @@
+---
+# Source: app-frigate/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: frigate
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+      - port: "554"
+        protocol: TCP
+      - port: "80"
+        protocol: TCP
+      - port: "8554"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: frigate
+      app.kubernetes.io/instance: frigate
+  ingress:
+  - fromEntities:
+    - ingress
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8971"
+        protocol: TCP
+---
+# Source: app-frigate/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: frigate
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-csi-nfs
+    namespace: csi-nfs
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      frigate:
+        configMaps:
+          frigate-scripts:
+            name: frigate-scripts
+            namespace: default
+          frigate-template:
+            name: frigate-template
+            namespace: default
+        deployments:
+          frigate:
+            labels:
+              app.kubernetes.io/component: frigate
+              app.kubernetes.io/instance: frigate
+            name: frigate
+            namespace: default
+        persistentVolumeClaims:
+          frigate-config:
+            name: frigate-config
+            namespace: default
+          frigate-media:
+            name: frigate-media
+            namespace: default
+        services:
+          frigate:
+            name: frigate
+            namespace: default
+      frigate-integration:
+        certManagerCertificates:
+          frigate-gateway:
+            name: frigate-gateway
+            namespace: default
+            secretName: tls-frigate-gateway
+        httpRoutes:
+          frigate:
+            name: frigate
+            namespace: default
+        listenerSets:
+          frigate:
+            name: frigate
+            namespace: default
+    resources:
+      configMaps:
+        frigate-scripts:
+          data:
+            merge-config.py: |-
+              #!/usr/bin/env python3
+              # Writes the configuration file of Frigate (init container `config`, see the header of the values of the chart app-frigate):
+              #   merge-config.py <output> <file>...
+              # The files are merged in order: the maps key by key, any other value of a later file replaces the earlier one.
+              import sys
+
+              import yaml
+
+
+              def merge(base, extra):
+                  for key, value in extra.items():
+                      if isinstance(value, dict) and isinstance(base.get(key), dict):
+                          merge(base[key], value)
+                      else:
+                          base[key] = value
+
+
+              output, *sources = sys.argv[1:]
+              config = {}
+              for source in sources:
+                  with open(source) as f:
+                      merge(config, yaml.safe_load(f) or {})
+
+              with open(output, "w") as f:
+                  yaml.safe_dump(config, f, sort_keys=False)
+        frigate-template:
+          data:
+            cluster.yml: '# the cameras, the detector... of the cluster, see the header
+              of the values of the chart'
+            config.yml: |-
+              version: 0.18-0
+              mqtt:
+                enabled: false
+              tls:
+                enabled: false
+              auth:
+                enabled: false
+              proxy:
+                header_map:
+                  user: remote-user
+                  role: remote-groups
+                  role_map:
+                    admin: [app_frigate_admin]
+                    viewer: [app_frigate]
+                default_role: viewer
+                logout_url: https://authelia.test.com/logout
+              telemetry:
+                version_check: false
+              record:
+                enabled: true
+              snapshots:
+                enabled: true
+      deployments:
+        frigate:
+          replicas: 1
+          strategy:
+            type: Recreate
+          template:
+            metadata:
+              annotations:
+                policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
+                policy.bcl.tf/skipPodSetHostUsers: "true"
+            spec:
+              containers:
+                frigate:
+                  env:
+                    TZ: Europe/Paris
+                  envFrom:
+                    cameras:
+                      secretRef:
+                        name: frigate-cameras
+                        optional: true
+                  image: ghcr.io/blakeblackshear/frigate:0.18.4
+                  livenessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - ls /media/frigate > /dev/null && curl -fs -m 5 http://127.0.0.1:5000/api/version
+                        > /dev/null
+                    timeoutSeconds: 10
+                  name: frigate
+                  ports:
+                    http:
+                      containerPort: 8971
+                  probe:
+                    httpGet:
+                      path: /api/version
+                  restartPolicy: Never
+                  securityContext:
+                    capabilities:
+                      add:
+                        chown: CHOWN
+                        dacOverride: DAC_OVERRIDE
+                        fowner: FOWNER
+                        setgid: SETGID
+                        setuid: SETUID
+                      drop:
+                        all: ALL
+                    runAsNonRoot: false
+                    runAsUser: 0
+                  volumeMounts:
+                    cache:
+                      mountPath: /tmp/cache
+                      name: cache
+                    config:
+                      mountPath: /config
+                      name: config
+                    letsencrypt:
+                      mountPath: /etc/letsencrypt
+                      name: letsencrypt
+                    media:
+                      mountPath: /media/frigate
+                      name: media
+                      subPath: Frigate
+                    nginx:
+                      mountPath: /usr/local/nginx
+                      name: nginx
+                    root:
+                      mountPath: /root
+                      name: root
+                    run:
+                      mountPath: /run
+                      name: run
+                    shm:
+                      mountPath: /dev/shm
+                      name: shm
+              initContainers:
+                config:
+                  command:
+                  - python3
+                  - /scripts/merge-config.py
+                  - /config/config.yml
+                  - /template/config.yml
+                  - /template/cluster.yml
+                  image: ghcr.io/blakeblackshear/frigate:0.18.4
+                  name: config
+                  securityContext:
+                    capabilities:
+                      add:
+                        chown: CHOWN
+                        dacOverride: DAC_OVERRIDE
+                        fowner: FOWNER
+                      drop:
+                        all: ALL
+                    runAsNonRoot: false
+                    runAsUser: 0
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
+                    template:
+                      mountPath: /template
+                      name: template
+                      readOnly: true
+                nginx:
+                  command:
+                  - sh
+                  - -c
+                  - cp -a /usr/local/nginx/. /nginx/
+                  image: ghcr.io/blakeblackshear/frigate:0.18.4
+                  name: nginx
+                  securityContext:
+                    capabilities:
+                      add:
+                        chown: CHOWN
+                        dacOverride: DAC_OVERRIDE
+                        fowner: FOWNER
+                      drop:
+                        all: ALL
+                    runAsNonRoot: false
+                    runAsUser: 0
+                  volumeMounts:
+                    nginx:
+                      mountPath: /nginx
+                      name: nginx
+              volumes:
+                cache:
+                  emptyDir:
+                    medium: Memory
+                    sizeLimit: 1Gi
+                  name: cache
+                config:
+                  name: config
+                  persistentVolumeClaim:
+                    claimName: ref:frigate-config
+                letsencrypt:
+                  emptyDir: {}
+                  name: letsencrypt
+                media:
+                  name: media
+                  persistentVolumeClaim:
+                    claimName: ref:frigate-media
+                nginx:
+                  emptyDir: {}
+                  name: nginx
+                root:
+                  emptyDir: {}
+                  name: root
+                run:
+                  emptyDir: {}
+                  name: run
+                scripts:
+                  configMap:
+                    name: ref:frigate-scripts
+                  name: scripts
+                shm:
+                  emptyDir:
+                    medium: Memory
+                    sizeLimit: 512Mi
+                  name: shm
+                template:
+                  configMap:
+                    name: ref:frigate-template
+                  name: template
+      persistentVolumeClaims:
+        frigate-config:
+          resources:
+            requests:
+              storage: 5Gi
+          storageClassName: longhorn-db
+        frigate-media:
+          accessModes:
+          - ReadWriteMany
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: nfs-media
+      services:
+        frigate:
+          ports:
+            http:
+              port: 8971
+---
+# Source: app-frigate/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: frigate-integration
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: frigate
+  - name: app-cert-manager
+    namespace: cert-manager
+  - name: app-gateway-api
+    namespace: gateway-api
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      frigate:
+        configMaps:
+          frigate-scripts:
+            name: frigate-scripts
+            namespace: default
+          frigate-template:
+            name: frigate-template
+            namespace: default
+        deployments:
+          frigate:
+            labels:
+              app.kubernetes.io/component: frigate
+              app.kubernetes.io/instance: frigate
+            name: frigate
+            namespace: default
+        persistentVolumeClaims:
+          frigate-config:
+            name: frigate-config
+            namespace: default
+          frigate-media:
+            name: frigate-media
+            namespace: default
+        services:
+          frigate:
+            name: frigate
+            namespace: default
+      frigate-integration:
+        certManagerCertificates:
+          frigate-gateway:
+            name: frigate-gateway
+            namespace: default
+            secretName: tls-frigate-gateway
+        httpRoutes:
+          frigate:
+            name: frigate
+            namespace: default
+        listenerSets:
+          frigate:
+            name: frigate
+            namespace: default
+    resources:
+      certManagerCertificates:
+        frigate-gateway:
+          dnsNames:
+            frigate: frigate.test.com
+          issuerRef:
+            kind: ClusterIssuer
+            name: letsencrypt-prod
+          secretName: tls-frigate-gateway
+      httpRoutes:
+        frigate:
+          hostnames:
+            frigate: frigate.test.com
+          parentRefs:
+            frigate:
+              group: gateway.networking.k8s.io
+              kind: ListenerSet
+              name: frigate
+              sectionName: frigate
+          rules:
+            root:
+              backendRefs:
+                backend:
+                  name: ref:frigate
+                  port: 8971
+              filters:
+                authelia:
+                  externalAuth:
+                    backendRef:
+                      name: authelia
+                      namespace: authelia
+                      port: 80
+                    http:
+                      allowedHeaders:
+                        accept: accept
+                        cookie: cookie
+                        proxy-authorization: proxy-authorization
+                        x-forwarded-for: x-forwarded-for
+                        x-forwarded-proto: x-forwarded-proto
+                      allowedResponseHeaders:
+                        remote-email: remote-email
+                        remote-groups: remote-groups
+                        remote-name: remote-name
+                        remote-user: remote-user
+                      path: /api/authz/ext-authz/
+                    protocol: HTTP
+                  type: ExternalAuth
+              timeouts:
+                request: 0s
+      listenerSets:
+        frigate:
+          listeners:
+            frigate:
+              allowedRoutes:
+                namespaces:
+                  from: Same
+              hostname: frigate.test.com
+              name: frigate
+              port: 443
+              protocol: HTTPS
+              tls:
+                certificateRefs:
+                  tls:
+                    name: ref:frigate-gateway
+                mode: Terminate
+          parentRef:
+            group: gateway.networking.k8s.io
+            kind: Gateway
+            name: shared
+            namespace: cilium

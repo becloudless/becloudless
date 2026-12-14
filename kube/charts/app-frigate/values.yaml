@@ -1,0 +1,292 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Frigate (https://frigate.video): the NVR (cameras recording, object detection, live view).
+#
+# The chart has no camera: they are the ones of the cluster (see `cluster.yml` below), the chart only runs Frigate.
+#  - the image is the official one (`ghcr.io/blakeblackshear/frigate`). It can NOT run with a non root user (the s6-overlay init
+#    `s6-overlay-suexec` has to `setgid` to root), so the pod runs as root with the capabilities the init needs only (`CHOWN`, `FOWNER`, `DAC_OVERRIDE`,
+#    `SETUID`, `SETGID`, all the others dropped, no privilege escalation), with the read only root filesystem: what the image writes in is a volume
+#    (`/tmp`, `/run`, `/dev/shm`, `/tmp/cache`, `/etc/letsencrypt`, `/root`, `/usr/local/nginx`, the last one with the content of the image, copied
+#    by the init container `nginx`: Kubernetes does not fill a volume as Docker does);
+#  - the authentication is the one of Authelia (forward auth, the Gateway sends `Remote-User` and `Remote-Groups`): Frigate has no login of its own
+#    (`auth.enabled: false`) and takes the user and the role from the headers (`proxy`): the group `app_frigate` is a viewer, `app_frigate_admin` an
+#    admin (the settings, the config editor). Only the Gateway can reach the pod (policy), the other ports of Frigate (`5000`, unauthenticated, with
+#    all the rights) are not exposed by the Service. The port `8971` is plain HTTP (`tls.enabled: false`, the TLS is the one of the Gateway);
+#  - the configuration is the file `config.yml` of the volume `frigate-config`: Frigate migrates and rewrites it at each start, so the init container
+#    `config` writes it from two files of the ConfigMap `frigate-template` (`files/merge-config.py`, the maps are merged, a later value replaces):
+#    `config.yml` (the chart: the authentication, the recording and the snapshots) and `cluster.yml` (empty here: the cameras, the detector, the
+#    hardware acceleration, the zones... of the cluster, in the values `resources.fluxHelmReleases.frigate.values.resources.configMaps.frigate-template.data."cluster.yml"`
+#    of the cluster, see the example below). A setting changed in the UI is lost at the next start: everything is in the files. Without a camera Frigate
+#    runs and the UI answers (nothing to record);
+#  - the cameras passwords are not in `cluster.yml`: they are the keys of the Secret `frigate-cameras` (optional, to make in the namespace `frigate`, not
+#    generated: it is the one of the cameras), used as `{FRIGATE_<KEY>}` (the keys start with `FRIGATE_`) in the URLs of the streams. For example
+#    `rtsp://frigate:{FRIGATE_GATE_PASSWORD}@192.168.90.11:554/stream1`. The Secret is read at the start of the pod (restart it after a change);
+#  - the detection runs on the CPU by default (`cpu` detector, Frigate warns about it): set `detectors` (OpenVINO, Coral, TensorRT...) in `cluster.yml`;
+#    there is no GPU (`gpu.intel.com/i915` of app-intel-gpu-plugin is shared, ask it in the container resources and set `ffmpeg.hwaccel_args`
+#    in `cluster.yml` to decode with it);
+#  - the database and the models are in the volume `frigate-config` (SQLite, the only database Frigate supports), the recordings, the clips and the
+#    exports in the folder `Frigate` of the export `media` of the NAS (claim `frigate-media` of the StorageClass `nfs-media`, app-csi-nfs, the size is
+#    not used). The export is the one of the library: Frigate deletes the oldest recordings itself, but only by the retention (`record`), it does not look at
+#    the free space of the NAS: keep the retention short enough for the free space of the export;
+#  - the live view and the playback are long requests (WebSocket, MSE streams): the Gateway has no request timeout for them.
+#
+# Example of `cluster.yml` (the cameras on the VLAN 90 of a cluster, detected on the CPU with OpenVINO):
+#
+#   detectors:
+#     ov:
+#       type: openvino
+#       device: CPU
+#   model:
+#     width: 300
+#     height: 300
+#     input_tensor: nhwc
+#     input_pixel_format: bgr
+#     path: /openvino-model/ssdlite_mobilenet_v2.xml
+#     labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+#   cameras:
+#     gate:
+#       ffmpeg:
+#         inputs:
+#           - path: rtsp://frigate:{FRIGATE_GATE_PASSWORD}@192.168.90.11:554/stream1
+#             roles: [detect, record]
+#       detect:
+#         width: 1280
+#         height: 720
+
+resources:
+
+  ciliumNetworkPolicies:
+    frigate:
+      endpointSelector: ref:frigate
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8971]
+      egress:
+        cameras: # the cameras (RTSP, ONVIF, HTTP) are outside the cluster: another VLAN
+          toEntities: [world]
+          toPorts: [554, 80, 443, 8554]
+
+  fluxHelmReleases:
+    frigate:
+      dependsOn:
+        - name: app-csi-nfs # the StorageClass of the recordings
+          namespace: csi-nfs
+      values:
+        resources:
+          configMaps:
+            frigate-template:
+              data:
+                config.yml: |
+                  version: 0.18-0
+                  mqtt:
+                    enabled: false
+                  tls:
+                    enabled: false
+                  auth:
+                    enabled: false
+                  proxy:
+                    header_map:
+                      user: remote-user
+                      role: remote-groups
+                      role_map:
+                        admin: [app_frigate_admin]
+                        viewer: [app_frigate]
+                    default_role: viewer
+                    logout_url: https://authelia.{{ .Values.app.domain }}/logout
+                  telemetry:
+                    version_check: false
+                  record:
+                    enabled: true
+                  snapshots:
+                    enabled: true
+                cluster.yml: |
+                  # the cameras, the detector... of the cluster, see the header of the values of the chart
+
+          persistentVolumeClaims:
+            frigate-config:
+              storageClassName: longhorn-db # SQLite
+              resources:
+                requests:
+                  storage: 5Gi
+
+            # the recordings on the NAS: the size is not used
+            frigate-media:
+              storageClassName: nfs-media
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
+          deployments:
+            frigate:
+              replicas: 1 # Frigate is not HA ready
+              strategy:
+                type: Recreate
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
+                    policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true" # the image does not run with a non root user, see the header
+                spec:
+                  initContainers:
+                    # the content of the image in `/usr/local/nginx` (the volume replaces it): nginx writes its temporary files and reads its modules there
+                    nginx:
+                      name: nginx
+                      image: ghcr.io/blakeblackshear/frigate:0.18.4 # renovate: datasource=docker packageName=ghcr.io/blakeblackshear/frigate
+                      command: [ sh, -c, "cp -a /usr/local/nginx/. /nginx/" ]
+                      securityContext:
+                        runAsNonRoot: false
+                        runAsUser: 0
+                        capabilities:
+                          drop:
+                            all: ALL
+                          add:
+                            chown: CHOWN
+                            fowner: FOWNER
+                            dacOverride: DAC_OVERRIDE
+                      volumeMounts:
+                        nginx:
+                          name: nginx
+                          mountPath: /nginx
+                    # the configuration file of the volume `frigate-config`, see the header
+                    config:
+                      name: config
+                      image: ghcr.io/blakeblackshear/frigate:0.18.4 # renovate: datasource=docker packageName=ghcr.io/blakeblackshear/frigate
+                      command: [ python3, /scripts/merge-config.py, /config/config.yml, /template/config.yml, /template/cluster.yml ]
+                      securityContext:
+                        runAsNonRoot: false
+                        runAsUser: 0
+                        capabilities:
+                          drop:
+                            all: ALL
+                          add:
+                            chown: CHOWN
+                            fowner: FOWNER
+                            dacOverride: DAC_OVERRIDE
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        template:
+                          name: template
+                          mountPath: /template
+                          readOnly: true
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                  containers:
+                    frigate:
+                      name: frigate
+                      image: ghcr.io/blakeblackshear/frigate:0.18.4 # renovate: datasource=docker packageName=ghcr.io/blakeblackshear/frigate
+                      ports:
+                        http:
+                          containerPort: 8971
+                      env:
+                        TZ: Europe/Paris
+                      envFrom:
+                        cameras:
+                          secretRef:
+                            name: frigate-cameras # the passwords of the cameras, see the header
+                            optional: true
+                      probe:
+                        httpGet:
+                          path: /api/version
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe fails
+                      # when the NFS mount is stale (`ls` gets ESTALE, the server restarted with other file handles)
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "ls /media/frigate > /dev/null && curl -fs -m 5 http://127.0.0.1:5000/api/version > /dev/null" ]
+                        timeoutSeconds: 10
+                      securityContext:
+                        runAsNonRoot: false
+                        runAsUser: 0
+                        capabilities:
+                          drop:
+                            all: ALL
+                          add:
+                            chown: CHOWN
+                            fowner: FOWNER
+                            dacOverride: DAC_OVERRIDE
+                            setuid: SETUID
+                            setgid: SETGID
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        media:
+                          name: media
+                          mountPath: /media/frigate
+                          subPath: Frigate
+                        shm: # the frames shared between the processes
+                          name: shm
+                          mountPath: /dev/shm
+                        cache: # the segments of the cameras before they are recorded
+                          name: cache
+                          mountPath: /tmp/cache
+                        run:
+                          name: run
+                          mountPath: /run
+                        letsencrypt:
+                          name: letsencrypt
+                          mountPath: /etc/letsencrypt
+                        root:
+                          name: root
+                          mountPath: /root
+                        nginx:
+                          name: nginx
+                          mountPath: /usr/local/nginx
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:frigate-config
+                    media:
+                      name: media
+                      persistentVolumeClaim:
+                        claimName: ref:frigate-media
+                    shm:
+                      name: shm
+                      emptyDir:
+                        medium: Memory
+                        sizeLimit: 512Mi
+                    cache:
+                      name: cache
+                      emptyDir:
+                        medium: Memory
+                        sizeLimit: 1Gi
+                    run:
+                      name: run
+                      emptyDir: {}
+                    letsencrypt:
+                      name: letsencrypt
+                      emptyDir: {}
+                    root:
+                      name: root
+                      emptyDir: {}
+                    nginx:
+                      name: nginx
+                      emptyDir: {}
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:frigate-scripts
+                    template:
+                      name: template
+                      configMap:
+                        name: ref:frigate-template
+
+          services:
+            frigate:
+              ports:
+                http:
+                  port: 8971
+
+expose:
+  frigate:
+    port: 8971
+    auth: authelia
+    timeouts:
+      request: 0s # WebSocket and MSE streams

@@ -538,6 +538,12 @@ resources:
                 subject:
                   - [ 'group:app_qbittorrent' ]
                 policy: two_factor
+              - domain: # the viewers and the admins of Frigate (the role is given by the group, see app-frigate)
+                  - frigate.{{ .Values.app.domain }}
+                subject:
+                  - [ 'group:app_frigate' ]
+                  - [ 'group:app_frigate_admin' ]
+                policy: two_factor
               - domain:
                   - jellyfin.{{ .Values.app.domain }}
                 subject:
@@ -676,6 +682,10 @@ resources:
                   group: gateway.networking.k8s.io
                   kind: HTTPRoute
                   namespace: qbittorrent
+                frigate:
+                  group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  namespace: frigate
               to:
                 authelia:
                   group: ""
