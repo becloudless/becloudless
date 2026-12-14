@@ -32,6 +32,7 @@ in
       , etcdDataDirectory ? "/var/lib/etcd"
       , joinAsLearner ? false
       , snapshotDirectory ? null
+      , restoreSnapshot ? false # this node restores the newest snapshot when no member of the cluster answers (needs etcdutl and zstd in PATH)
       }: ''
         initialClusterState=new
         initialCluster=""
@@ -100,14 +101,40 @@ in
               initialClusterState=existing
             else
               # With the data in memory a cluster that is not found may be all the masters that lost it together: a new cluster would
-              # be empty while the snapshots have the state. Restore (see `kubeEtcdSnapshot.nix`) or remove the snapshots to bootstrap.
+              # be empty while the snapshots have the state. The restore node restores its newest snapshot as a cluster of one member
+              # (the other masters join it as learners, above), the others wait for it. Remove the snapshots to bootstrap an empty one.
               ${lib.optionalString (snapshotDirectory != null) ''
               if ls ${snapshotDirectory}/etcd-*.db.zst > /dev/null 2>&1; then
-                echo "No running etcd cluster found but there are snapshots in ${snapshotDirectory}: not starting a new cluster" >&2
+                ${if restoreSnapshot then ''
+                # A member that answers is a cluster that lost its quorum, not a total loss: a restore would make a second cluster.
+                for endpoint in ${lib.concatMapStringsSep " " (e: lib.removePrefix "https://" e) otherMasterEndpoints}; do
+                  if timeout 3 bash -c "exec 3<>/dev/tcp/''${endpoint%:*}/''${endpoint##*:}" 2> /dev/null; then
+                    echo "etcd answers on $endpoint but the cluster is not healthy: not restoring a snapshot (it would make a second cluster)" >&2
+                    exit 1
+                  fi
+                done
+                snapshot=$(find ${snapshotDirectory} -name 'etcd-*.db.zst' -printf '%T@ %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
+                echo "No etcd member answers, restoring the cluster from $snapshot"
+                restoreDirectory="${etcdDataDirectory}/restore-tmp"
+                rm -rf "$restoreDirectory"
+                mkdir -p "$restoreDirectory"
+                zstd -q -d "$snapshot" -o "$restoreDirectory/etcd.db"
+                # The revision is bumped (and the old ones marked as compacted) for the clients that watched the cluster before: they list again
+                etcdutl snapshot restore "$restoreDirectory/etcd.db" --name ${memberName} --initial-cluster "${memberName}=${peerUrl}" \
+                  --initial-advertise-peer-urls ${peerUrl} --data-dir "$restoreDirectory/data" --bump-revision 1000000000 --mark-compacted
+                mv "$restoreDirectory/data/member" "${etcdDataDirectory}/member"
+                rm -rf "$restoreDirectory"
+                initialCluster="${memberName}=${peerUrl}"
+                initialClusterState=existing
+                '' else ''
+                echo "No running etcd cluster found but there are snapshots in ${snapshotDirectory}: not starting a new cluster, the restore node restores one" >&2
                 exit 1
+                ''}
+              else
+                echo "No running etcd cluster found, bootstrapping a new one"
               fi
               ''}
-              echo "No running etcd cluster found, bootstrapping a new one"
+              ${lib.optionalString (snapshotDirectory == null) ''echo "No running etcd cluster found, bootstrapping a new one"''}
             fi
           fi
         ''}

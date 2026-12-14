@@ -11,7 +11,7 @@ let
 
   etcdJoinExistingCluster = pkgs.writeShellApplication {
     name = "etcd-join-existing-cluster";
-    runtimeInputs = [ pkgs.etcd pkgs.kubernetes pkgs.gawk pkgs.gnused pkgs.coreutils ];
+    runtimeInputs = [ pkgs.etcd pkgs.kubernetes pkgs.gawk pkgs.gnused pkgs.coreutils pkgs.findutils pkgs.zstd ];
     text = lib.bcl.kube.etcdJoinExistingClusterScript {
       memberName = nodeName nodeNumber;
       inherit peerUrl otherMasterEndpoints;
@@ -19,6 +19,7 @@ let
       initConfigPath = lib.bcl.kube.kubeadmInitConfigPath;
       joinAsLearner = true;
       snapshotDirectory = if cfg.etcd.inMemory.enable then "/var/lib/etcd-snapshots" else null;
+      restoreSnapshot = cfg.etcd.snapshots.restoreNode == nodeNumber;
     };
   };
 
