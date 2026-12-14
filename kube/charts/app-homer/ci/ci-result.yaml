@@ -412,6 +412,10 @@ spec:
                 default ".access-paperless { cursor: not-allowed; } .access-paperless .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-paperless:hover .card { transform: none !important; } body #main-section .access-paperless:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_paperless)(,|$)" "";
               }
+              map $http_remote_groups $css_pinchflat {
+                default ".access-pinchflat { cursor: not-allowed; } .access-pinchflat .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-pinchflat:hover .card { transform: none !important; } body #main-section .access-pinchflat:hover .card-content { color: var(--link) !important; }";
+                "~(^|,)(app_pinchflat)(,|$)" "";
+              }
               map $http_remote_groups $css_prometheus {
                 default ".access-prometheus { cursor: not-allowed; } .access-prometheus .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-prometheus:hover .card { transform: none !important; } body #main-section .access-prometheus:hover .card-content { color: var(--link) !important; }";
                 "~(^|,)(app_prometheus)(,|$)" "";
@@ -462,7 +466,7 @@ spec:
                 location = /assets/access.css {
                   default_type text/css;
                   add_header Cache-Control "no-store" always;
-                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lidarr$css_lldap$css_longhorn$css_mailu$css_paperless$css_prometheus$css_prowlarr$css_qbittorrent$css_radarr$css_seafile$css_seerr$css_sonarr$css_syncthing$css_vaultwarden$css_vikunja";
+                  return 200 "$css_alertmanager$css_element$css_forgejo$css_grafana$css_immich$css_jellyfin$css_lidarr$css_lldap$css_longhorn$css_mailu$css_paperless$css_pinchflat$css_prometheus$css_prowlarr$css_qbittorrent$css_radarr$css_seafile$css_seerr$css_sonarr$css_syncthing$css_vaultwarden$css_vikunja";
                 }
                 location / {
                   proxy_pass http://127.0.0.1:8081;

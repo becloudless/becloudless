@@ -296,6 +296,12 @@ spec:
               - policy: two_factor
                 subject:
                 - group:app_paperless
+            pinchflat_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:app_pinchflat
             seafile_authz:
               default_policy: deny
               rules:
@@ -539,6 +545,28 @@ spec:
             - profile
             - email
             - groups
+            token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
+            authorization_policy: pinchflat_authz
+            client_id: '{{ secret "/secrets/authelia-oidc-pinchflat/client-id" }}'
+            client_name: Pinchflat
+            client_secret:
+              path: /config/oidc-pinchflat.hash
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: S256
+            pre_configured_consent_duration: 1 year
+            public: false
+            redirect_uris:
+            - https://pinchflat.test.com/auth/oidc/callback
+            require_pkce: true
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
             token_endpoint_auth_method: client_secret_basic
             userinfo_signed_response_alg: none
           - access_token_signed_response_alg: none
@@ -862,6 +890,9 @@ spec:
         - mountPath: /secrets/authelia-oidc-paperless
           name: secret-authelia-oidc-paperless
           readOnly: true
+        - mountPath: /secrets/authelia-oidc-pinchflat
+          name: secret-authelia-oidc-pinchflat
+          readOnly: true
         - mountPath: /secrets/authelia-oidc-seafile
           name: secret-authelia-oidc-seafile
           readOnly: true
@@ -909,6 +940,7 @@ spec:
         authelia-oidc-immich: {}
         authelia-oidc-jellyfin: {}
         authelia-oidc-paperless: {}
+        authelia-oidc-pinchflat: {}
         authelia-oidc-seafile: {}
         authelia-oidc-seerr: {}
         authelia-oidc-sftp: {}
@@ -1009,6 +1041,9 @@ spec:
           paperless-secrets-reader:
             name: paperless-secrets-reader
             namespace: default
+          pinchflat-secrets-reader:
+            name: pinchflat-secrets-reader
+            namespace: default
           seafile-secrets-reader:
             name: seafile-secrets-reader
             namespace: default
@@ -1045,6 +1080,9 @@ spec:
             namespace: default
           paperless-secrets-reader:
             name: paperless-secrets-reader
+            namespace: default
+          pinchflat-secrets-reader:
+            name: pinchflat-secrets-reader
             namespace: default
           seafile-secrets-reader:
             name: seafile-secrets-reader
@@ -1099,6 +1137,9 @@ spec:
             namespace: default
           authelia-oidc-paperless:
             name: authelia-oidc-paperless
+            namespace: default
+          authelia-oidc-pinchflat:
+            name: authelia-oidc-pinchflat
             namespace: default
           authelia-oidc-seafile:
             name: authelia-oidc-seafile
@@ -1388,6 +1429,9 @@ spec:
           paperless-secrets-reader:
             name: paperless-secrets-reader
             namespace: default
+          pinchflat-secrets-reader:
+            name: pinchflat-secrets-reader
+            namespace: default
           seafile-secrets-reader:
             name: seafile-secrets-reader
             namespace: default
@@ -1424,6 +1468,9 @@ spec:
             namespace: default
           paperless-secrets-reader:
             name: paperless-secrets-reader
+            namespace: default
+          pinchflat-secrets-reader:
+            name: pinchflat-secrets-reader
             namespace: default
           seafile-secrets-reader:
             name: seafile-secrets-reader
@@ -1478,6 +1525,9 @@ spec:
             namespace: default
           authelia-oidc-paperless:
             name: authelia-oidc-paperless
+            namespace: default
+          authelia-oidc-pinchflat:
+            name: authelia-oidc-pinchflat
             namespace: default
           authelia-oidc-seafile:
             name: authelia-oidc-seafile
@@ -1579,6 +1629,13 @@ spec:
               kind: ServiceAccount
               name: authelia-reader
               namespace: paperless
+        pinchflat-secrets-reader:
+          roleRef: ref:pinchflat-secrets-reader
+          subjects:
+            authelia-reader:
+              kind: ServiceAccount
+              name: authelia-reader
+              namespace: pinchflat
         seafile-secrets-reader:
           roleRef: ref:seafile-secrets-reader
           subjects:
@@ -1680,6 +1737,17 @@ spec:
               - ""
               resourceNames:
               - authelia-oidc-paperless
+              resources:
+              - secrets
+              verbs:
+              - get
+        pinchflat-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - authelia-oidc-pinchflat
               resources:
               - secrets
               verbs:
@@ -1822,6 +1890,10 @@ spec:
           fields:
             client-id: {}
             secret: {}
+        authelia-oidc-pinchflat:
+          fields:
+            client-id: {}
+            secret: {}
         authelia-oidc-seafile:
           fields:
             client-id: {}
@@ -1935,6 +2007,9 @@ spec:
           paperless-secrets-reader:
             name: paperless-secrets-reader
             namespace: default
+          pinchflat-secrets-reader:
+            name: pinchflat-secrets-reader
+            namespace: default
           seafile-secrets-reader:
             name: seafile-secrets-reader
             namespace: default
@@ -1971,6 +2046,9 @@ spec:
             namespace: default
           paperless-secrets-reader:
             name: paperless-secrets-reader
+            namespace: default
+          pinchflat-secrets-reader:
+            name: pinchflat-secrets-reader
             namespace: default
           seafile-secrets-reader:
             name: seafile-secrets-reader
@@ -2025,6 +2103,9 @@ spec:
             namespace: default
           authelia-oidc-paperless:
             name: authelia-oidc-paperless
+            namespace: default
+          authelia-oidc-pinchflat:
+            name: authelia-oidc-pinchflat
             namespace: default
           authelia-oidc-seafile:
             name: authelia-oidc-seafile

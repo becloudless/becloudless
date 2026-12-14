@@ -1,0 +1,181 @@
+# yaml-language-server: $schema=../app/schema/values.schema.json
+
+# Pinchflat-NGX (https://github.com/TheBadFella/Pinchflat-NGX, a fork of Pinchflat): follows the YouTube channels and playlists chosen in its
+# UI and downloads their videos (yt-dlp) with the metadata that a media server reads.
+#
+# - the database is PostgreSQL (CloudNativePG, the image `<version>-postgres`). The connection is not encrypted (`ecto://` without `ssl=true`):
+#   Postgrex verifies the certificate of the server with the system CAs, which do not have the CA of the cluster; the traffic stays between
+#   the two pods (network policies);
+# - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The feeds (podcast clients) are not
+#   exposed (`EXPOSE_FEED_ENDPOINTS` is not set), and the management API stays closed (it asks for `BASIC_AUTH_USERNAME` and
+#   `BASIC_AUTH_PASSWORD`, not set);
+# - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
+#   `/config`, so the sessions survive a restart). The videos are written in the folder `YouTube` of the library of the NAS (claim
+#   `pinchflat-library`, StorageClass `nfs-media`, app-csi-nfs), mounted at `/downloads`: add the library `/data/Media/YouTube` in the UI of
+#   Jellyfin (it mounts the whole library read only). The server of the NFS export maps every request to its user, like for sonarr and radarr;
+# - the image starts as root by default and goes to `PUID`/`PGID`: here the container runs as 1000 directly, with a read only root
+#   filesystem and no capability (yt-dlp is copied in `/tmp`, an emptyDir). The sources (channels), the profiles and the output
+#   templates are set in the UI, there is no declarative configuration;
+# - yt-dlp updates itself at each start of the container (egress on the internet).
+# Not configured here: the proof of origin provider of YouTube (`POT_PROVIDER_URL`), the Prometheus metrics (`ENABLE_PROMETHEUS`).
+
+resources:
+
+  ciliumNetworkPolicies:
+    pinchflat:
+      endpointSelector: ref:pinchflat
+      ingress:
+        gateway:
+          fromEntities: [ingress, host, remote-node]
+          toPorts: [8945]
+      egress:
+        postgresql:
+          toEndpoints:
+            postgresql:
+              matchLabels: {cnpg.io/cluster: pinchflat-postgresql}
+          toPorts: [5432]
+        authelia: # the OIDC issuer is the public address of authelia
+          toFQDNs:
+            authelia: {matchName: "authelia.{{ .Values.app.domain }}"}
+          toPorts: [443]
+        gateway: # the public addresses of the cluster are the gateway for the pods
+          toEntities: [ingress]
+          toPorts: [443]
+        internet: # YouTube (the metadata, the videos, the thumbnails) and the updates of yt-dlp
+          toEntities: [world]
+          toPorts: [80, 443]
+
+  fluxHelmReleases:
+    pinchflat-postgresql:
+      values:
+        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        clients:
+          pinchflat:
+            matchLabels: {app.kubernetes.io/instance: pinchflat, app.kubernetes.io/component: pinchflat}
+      dependsOn:
+        - name: app-cert-manager
+          namespace: cert-manager
+        - name: app-cnpg
+          namespace: cnpg-system
+        - name: app-longhorn
+          namespace: longhorn-system
+      chart:
+        spec:
+          chart: ./kube/charts/postgresql
+
+    pinchflat:
+      dependsOn:
+        - ref:pinchflat-pre
+        - ref:pinchflat-postgresql
+        - name: app-csi-nfs # the StorageClass of the library
+          namespace: csi-nfs
+      values:
+        resources:
+          persistentVolumeClaims:
+            pinchflat-config:
+              storageClassName: longhorn-files
+              resources:
+                requests:
+                  storage: 5Gi
+
+            # the library of the NAS, shared with radarr, sonarr and jellyfin: the size is not used
+            pinchflat-library:
+              storageClassName: nfs-media
+              accessModes: [ReadWriteMany]
+              resources:
+                requests:
+                  storage: 1Gi
+
+          deployments:
+            pinchflat:
+              replicas: 1 # the config volume can only be used by one pod
+              strategy:
+                type: Recreate
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true" # the NFS mount of the media can not be id-mapped into a user namespace
+                spec:
+                  enableServiceLinks: false # a Service `pinchflat` would inject `PINCHFLAT_*` variables
+                  securityContext:
+                    fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
+                    fsGroupChangePolicy: OnRootMismatch
+                  containers:
+                    pinchflat:
+                      name: pinchflat
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.11.3-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8945
+                      # The variables are sorted by name when the pod is rendered, and `$(NAME)` only gets the variables defined before it:
+                      # `DATABASE_PASSWORD` is named before `DATABASE_URL`.
+                      env:
+                        TZ: Europe/Paris
+                        PORT: "8945"
+                        DATABASE_ADAPTER: postgres
+                        DATABASE_PASSWORD:
+                          secretKeyRef:
+                            name: pinchflat-postgresql-app
+                            key: password
+                        DATABASE_URL: ecto://app:$(DATABASE_PASSWORD)@pinchflat-postgresql-rw:5432/app
+                        SECURE_SESSION_COOKIE: "true" # the browser uses https
+                        # SSO with authelia, the callback is /auth/oidc/callback (fixed: the proxy headers would give the wrong scheme)
+                        OIDC_ISSUER: https://authelia.{{ .Values.app.domain }}
+                        OIDC_PROVIDER_NAME: Authelia
+                        OIDC_REDIRECT_URI: https://pinchflat.{{ .Values.app.domain }}/auth/oidc/callback
+                        OIDC_CLIENT_ID:
+                          secretKeyRef:
+                            name: ref:pinchflat-oidc
+                            key: client-id
+                        OIDC_CLIENT_SECRET:
+                          secretKeyRef:
+                            name: ref:pinchflat-oidc
+                            key: secret
+                      probe:
+                        httpGet:
+                          path: /healthcheck
+                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount: the probe fails when the
+                      # NFS mount is stale (`ls` gets ESTALE, the server restarted with other file handles) or Pinchflat does not answer
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "ls /downloads > /dev/null && curl -fs -m 5 http://127.0.0.1:8945/healthcheck" ]
+                        timeoutSeconds: 10
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        library:
+                          name: library
+                          mountPath: /downloads
+                          subPath: YouTube
+                  volumes:
+                    config:
+                      name: config
+                      persistentVolumeClaim:
+                        claimName: ref:pinchflat-config
+                    library:
+                      name: library
+                      persistentVolumeClaim:
+                        claimName: ref:pinchflat-library
+
+          services:
+            pinchflat:
+              ports:
+                http:
+                  port: 8945
+
+expose:
+  pinchflat: # no forward auth: Pinchflat has its own SSO (the feeds and the API have their own authentication)
+    port: 8945
+    timeouts:
+      request: 0s # the pages are LiveView (WebSocket)
+
+oidc:
+  pinchflat: {}

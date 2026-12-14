@@ -35,6 +35,7 @@ loki svg/loki.svg
 longhorn svg/longhorn.svg
 mailu png/mailu.png
 paperless svg/paperless-dark.svg
+pinchflat png/pinchflat.png
 prometheus svg/prometheus.svg
 prowlarr svg/prowlarr.svg
 qbittorrent svg/qbittorrent.svg
@@ -55,7 +56,9 @@ RUN set -eu; \
     for f in /logos/*.svg; do \
       grep -q '<svg' "$f" || { echo "$f is not an SVG"; exit 1; }; \
     done; \
-    head -c 8 /logos/mailu.png | od -An -tx1 | grep -q '89 50 4e 47 0d 0a 1a 0a' || { echo "mailu.png is not a PNG"; exit 1; }; \
+    for f in /logos/*.png; do \
+      head -c 8 "$f" | od -An -tx1 | grep -q '89 50 4e 47 0d 0a 1a 0a' || { echo "$f is not a PNG"; exit 1; }; \
+    done; \
     curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o LICENSE-dashboard-icons \
       "https://raw.githubusercontent.com/homarr-labs/dashboard-icons/${DASHBOARD_ICONS_REVISION}/LICENSE"; \
     chmod 0755 /logos; \
