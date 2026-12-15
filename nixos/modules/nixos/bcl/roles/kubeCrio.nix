@@ -1,5 +1,26 @@
 { config, lib, pkgs, ... }:
 
+let
+  # A VM stopped without a clean shutdown (power loss, hypervisor stop) can lose the layer links of the overlay storage
+  # (`overlay/l/*` pointing to nothing): every container whose image uses such a layer then fails with "creating read-write layer ...
+  # readlink ... no such file or directory" and the node stays NotReady, whatever the images are pulled again or not (they are "already
+  # present"). The storage only holds what a registry can give back, so it is emptied before the start, as `crio wipe` would.
+  crioStorageRepair = pkgs.writeShellApplication {
+    name = "crio-storage-repair";
+    runtimeInputs = [ pkgs.coreutils pkgs.findutils pkgs.gnugrep ];
+    text = ''
+      storage=/var/lib/containers/storage
+      # Nothing is mounted at boot: with a mounted container, a restart of crio is not a recovery
+      if grep -q " $storage/overlay" /proc/mounts; then
+        exit 0
+      fi
+      if [ -d "$storage/overlay/l" ] && [ -n "$(find "$storage/overlay/l" -xtype l -print -quit)" ]; then
+        echo "The container storage has layer links to nothing (unclean shutdown), emptying it" >&2
+        find "$storage" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      fi
+    '';
+  };
+in
 {
   config = lib.mkIf (config.bcl.role.name == "kube") {
     environment.systemPackages = with pkgs; [
@@ -10,6 +31,7 @@
       path = [ pkgs.cri-o ];
       serviceConfig = {
         Type = "notify";
+        ExecStartPre = "${crioStorageRepair}/bin/crio-storage-repair";
         ExecStart = "${pkgs.cri-o}/bin/crio";
         ExecReload="${pkgs.coreutils}/bin/kill -s HUP $MAINPID";
         TasksMax = "infinity";
