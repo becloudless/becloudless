@@ -3,6 +3,41 @@
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
+  name: favorites
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: jellyfin
+        k8s:app.kubernetes.io/instance: jellyfin
+        k8s:io.kubernetes.pod.namespace: jellyfin
+    toPorts:
+    - ports:
+      - port: "8096"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: pinchflat
+        app.kubernetes.io/instance: pinchflat
+    toPorts:
+    - ports:
+      - port: "8945"
+        protocol: TCP
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: favorites
+---
+# Source: app-pinchflat/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
   name: pinchflat
   namespace: default
 spec:
@@ -39,6 +74,13 @@ spec:
       app.kubernetes.io/component: pinchflat
       app.kubernetes.io/instance: pinchflat
   ingress:
+  - fromEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: favorites
+    toPorts:
+    - ports:
+      - port: "8945"
+        protocol: TCP
   - fromEntities:
     - ingress
     - host
@@ -90,6 +132,20 @@ spec:
   values:
     refs:
       pinchflat:
+        configMaps:
+          pinchflat-profiles:
+            name: pinchflat-profiles
+            namespace: default
+          pinchflat-scripts:
+            name: pinchflat-scripts
+            namespace: default
+        cronJobs:
+          favorites:
+            labels:
+              app.kubernetes.io/component: favorites
+              app.kubernetes.io/instance: pinchflat
+            name: favorites
+            namespace: default
         deployments:
           pinchflat:
             labels:
@@ -124,6 +180,9 @@ spec:
             namespace: default
       pinchflat-pre:
         externalSecrets:
+          pinchflat-jellyfin:
+            name: pinchflat-jellyfin
+            namespace: default
           pinchflat-oidc:
             name: pinchflat-oidc
             namespace: default
@@ -131,15 +190,252 @@ spec:
           authelia:
             name: authelia
             namespace: default
+          jellyfin:
+            name: jellyfin
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
+            namespace: default
+          jellyfin-reader:
+            name: jellyfin-reader
             namespace: default
         stringSecrets:
           pinchflat-api:
             name: pinchflat-api
             namespace: default
     resources:
+      configMaps:
+        pinchflat-profiles:
+          data:
+            Music-Videos.json: |-
+              {
+                "name": "Music-Videos",
+                "preferred_resolution": "2160p",
+                "output_path_template": "Music-Videos/{{ uploader_id }}/{{ title }}/{{ title }} [{{ id }}].{{ ext }}",
+                "sub_langs": "en,fr",
+                "download_subs": true,
+                "embed_subs": true,
+                "download_thumbnail": true,
+                "embed_thumbnail": true,
+                "download_source_images": true,
+                "download_metadata": true,
+                "embed_metadata": true,
+                "download_nfo": true,
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+              }
+        pinchflat-scripts:
+          data:
+            favorites.sh: |-
+              #!/bin/bash
+              # Adds a music video of the favorite tracks of the Jellyfin users to Pinchflat. One run:
+              #  1. logs in to Jellyfin as the account `favorites` (an administrator, the only way to read the favorites of the other users) and lists the
+              #     favorite tracks (`Audio`) of every user;
+              #  2. skips a track that has a music video in Jellyfin, or whose Jellyfin id is in the description of a source of Pinchflat (`[jf:<id>]`, the
+              #     only state: nothing is stored here, and removing the source of a video from Pinchflat makes it come back while the track is a favorite);
+              #  3. searches the video on YouTube (yt-dlp) and keeps the best candidate: its title has the title of the track, it is not a lyrics video, a live,
+              #     a cover..., its duration is near the one of the track, and a score tells how sure the match is (see `MIN_SCORE`);
+              #  4. creates a source for it in Pinchflat, with the media profile $PROFILE (the video is downloaded like any source).
+              # A track without a good candidate is searched again at the next run. $DRY_RUN=true only logs what would be created.
+              set -u
+
+              : "${MIN_SCORE:=4}"   # channel of the artist: 3, `official` in the title: 2, `video` or `clip` in the title: 1, channel `...VEVO`: 1 (a re-upload has 3 at most)
+              : "${MAX_NEW:=20}"    # sources created by a run, at most
+              : "${DRY_RUN:=false}"
+
+              # the same normalization for the titles, the artists and the channels: lower case letters and digits, separated by one space
+              defs='
+              def n: ascii_downcase | gsub("[^a-z0-9]+"; " ") | gsub("^ +| +$"; "");
+              def ns: n | gsub(" "; "");
+              def short: split(" - ")[0] | gsub("\\([^)]*\\)|\\[[^\\]]*\\]"; " ") | n;
+              '
+
+              jf() { curl -fsS -m 60 -H "Authorization: $auth" "$@"; }
+              pf() { curl -sS --fail-with-body -m 60 -u "$BASIC_AUTH_USERNAME:$BASIC_AUTH_PASSWORD" "$@"; }
+
+              base='MediaBrowser Client="Favorites", Device="Pinchflat", DeviceId="pinchflat-favorites", Version="1.0"'
+              login=$(curl -fsS -m 30 -X POST -H "Authorization: $base" -H 'Content-Type: application/json' \
+                --data "$(jq -nc --arg u "$JELLYFIN_USER" --arg p "$JELLYFIN_PASSWORD" '{Username: $u, Pw: $p}')" "$JELLYFIN_URL/Users/AuthenticateByName") || { echo "jellyfin: login failed"; exit 1; }
+              auth="$base, Token=\"$(jq -r '.AccessToken' <<< "$login")\""
+              me=$(jq -r '.User.Id' <<< "$login")
+              trap 'jf -X POST "$JELLYFIN_URL/Sessions/Logout" > /dev/null' EXIT
+
+              profile_id=$(pf "$PINCHFLAT_URL/api/media_profiles" | jq -r --arg n "$PROFILE" '[.data[] | select(.name == $n)][0].id // empty') || { echo "pinchflat: profiles not read"; exit 1; }
+              [ -n "$profile_id" ] || { echo "pinchflat: no media profile $PROFILE"; exit 1; }
+              sources=$(pf "$PINCHFLAT_URL/api/sources" | jq -c '.data') || { echo "pinchflat: sources not read"; exit 1; }
+
+              favorites=$(for user in $(jf "$JELLYFIN_URL/Users" | jq -r '.[].Id'); do
+                jf -G "$JELLYFIN_URL/Items" --data-urlencode "UserId=$user" --data-urlencode Filters=IsFavorite --data-urlencode IncludeItemTypes=Audio \
+                  --data-urlencode Recursive=true
+              done | jq -sc '[.[].Items[]] | unique_by(.Id)') || { echo "jellyfin: favorites not read"; exit 1; }
+              videos=$(jf -G "$JELLYFIN_URL/Items" --data-urlencode "UserId=$me" --data-urlencode IncludeItemTypes=MusicVideo --data-urlencode Recursive=true | jq -c '.Items') \
+                || { echo "jellyfin: music videos not read"; exit 1; }
+              echo "$(jq 'length' <<< "$favorites") favorite tracks, $(jq 'length' <<< "$videos") music videos in jellyfin, $(jq 'length' <<< "$sources") sources in pinchflat"
+
+              created=0
+              failed=0
+              while read -r track <&3; do
+                # the tracks: id, title, artists (the first one is searched), duration in seconds
+                track=$(jq -c '{id: .Id, title: .Name, duration: ((.RunTimeTicks // 0) / 10000000),
+                  artists: (((.Artists // []) + ((.AlbumArtists // []) | map(.Name))) | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end))}' <<< "$track")
+                id=$(jq -r '.id' <<< "$track")
+                label=$(jq -r '"\(.artists[0] // "?") - \(.title)"' <<< "$track")
+
+                if jq -e --arg tag "[jf:$id]" 'any(.[]; ((.custom_name // "") + " " + (.description // "")) | contains($tag))' <<< "$sources" > /dev/null; then
+                  continue
+                fi
+                if jq -e --argjson t "$track" "$defs"'
+                    ($t.title | short) as $title | any(.[]; (.Name // "") as $name |
+                      ($title != "" and ($name | n | contains($title))) and ([$t.artists[] | ns] | any(. != "" and ($name | ns | contains(.)))))' <<< "$videos" > /dev/null; then
+                  continue
+                fi
+                if [ "$created" -ge "$MAX_NEW" ]; then
+                  echo "$label: left for the next run (MAX_NEW=$MAX_NEW)"
+                  continue
+                fi
+
+                query="$(jq -r '.artists[0] // ""' <<< "$track") $(jq -r '.title' <<< "$track") official video"
+                results=$(HOME=/tmp yt-dlp --no-cache-dir --flat-playlist -J "ytsearch10:$query" 2> /dev/null < /dev/null) || { echo "$label: search failed"; failed=1; continue; }
+                best=$(jq -c --argjson t "$track" --argjson min "$MIN_SCORE" "$defs"'
+                  ($t.title | short) as $title
+                  | (["lyrics", "lyric", "audio", "live", "cover", "remix", "karaoke", "reaction", "instrumental", "nightcore", "slowed", "reverb", "sped up", "8d", "tutorial", "lesson", "piano", "acoustic", "concert", "rehearsal", "performance", "session", "interview", "teaser", "trailer", "making of", "behind the scenes", "snippet", "preview"]
+                    | map(select(. as $w | ($t.title | ascii_downcase | contains($w)) | not)) | join("|")) as $words
+                  | [.entries[] | select(.id and .title and .duration)
+                      | (.title | n) as $vt | ((.channel // .uploader // "") | ns) as $ch
+                      | select($title != "" and ($vt | contains($title)))
+                      | select($words == "" or (($vt | test("\\b(" + $words + ")\\b")) | not))
+                      | select($t.duration == 0 or (.duration >= $t.duration * 0.8 - 10 and .duration <= $t.duration * 1.5 + 30))
+                      | {id, title, channel: (.channel // .uploader), duration, url: "https://www.youtube.com/watch?v=\(.id)",
+                         score: ((if any($t.artists[]; ns as $a | $a != "" and ($ch | contains($a))) then 3 else 0 end)
+                               + (if (.title | ascii_downcase | contains("official")) then 2 else 0 end)
+                               + (if ($vt | test("\\b(video|clip|mv)\\b")) then 1 else 0 end)
+                               + (if ($ch | test("vevo$")) then 1 else 0 end))}]
+                  | map(select(.score >= $min)) | sort_by(-.score) | .[0] // empty' <<< "$results") || { echo "$label: results not read"; failed=1; continue; }
+                if [ -z "$best" ]; then
+                  echo "$label: no video found"
+                  continue
+                fi
+                url=$(jq -r '.url' <<< "$best")
+                found="$(jq -r '"\(.title) (\(.channel), score \(.score))"' <<< "$best")"
+
+                # the same video can already be a source (another track, or added by hand)
+                if jq -e --arg v "$(jq -r '.id' <<< "$best")" 'any(.[]; (.original_url // "") | contains($v))' <<< "$sources" > /dev/null; then
+                  echo "$label: $found is already a source"
+                  continue
+                fi
+                if [ "$DRY_RUN" = true ]; then
+                  echo "$label: would add $url $found"
+                  continue
+                fi
+                tag="$label [jf:$id]"
+                body=$(jq -nc --arg u "$url" --argjson p "$profile_id" --arg t "$tag" \
+                  '{source: {original_url: $u, media_profile_id: $p, custom_name: $t, custom_name_locked: true, description: $t, description_locked: true}}')
+                if response=$(pf -X POST -H 'Content-Type: application/json' --data "$body" "$PINCHFLAT_URL/api/sources"); then
+                  created=$((created + 1))
+                  echo "$label: added $url $found"
+                  # the tag is the state: warn when Pinchflat did not keep it, the track would be added again
+                  jq -e --arg t "[jf:$id]" '((.custom_name // "") + " " + (.description // "")) | contains($t)' <<< "$response" > /dev/null || echo "$label: the source does not keep its tag"
+                  sources=$(jq -c --argjson s "$response" '. + [$s]' <<< "$sources")
+                else
+                  echo "$label: source not created: $response"
+                  failed=1
+                fi
+                sleep 2
+              done 3< <(jq -c '.[]' <<< "$favorites")
+
+              echo "$created sources created"
+              exit $failed
+            profiles.sh: |-
+              #!/bin/bash
+              # Sets the media profiles of Pinchflat from the files `/profiles/*.json`, once it answers: a profile is created when no profile has its `name`,
+              # and updated when a setting of the file differs. The files only have the settings they manage, the others keep their value (the defaults of
+              # Pinchflat for a new profile). A change made in the UI to a managed setting is reverted.
+              set -u
+
+              api=http://127.0.0.1:$PORT/api/media_profiles
+
+              call() { # method path [body]
+                curl -sS --fail-with-body -m 30 -u "$BASIC_AUTH_USERNAME:$BASIC_AUTH_PASSWORD" -X "$1" -H 'Content-Type: application/json' ${3:+--data "$3"} "$api$2"
+              }
+
+              sync_profile() {
+                local file=$1 wanted name existing body
+                wanted=$(jq -c . "$file") || return 1
+                name=$(jq -r '.name' <<< "$wanted")
+                existing=$(call GET "" | jq -c --arg n "$name" '[.data[] | select(.name == $n)][0] // empty') || return 1
+                body=$(jq -nc --argjson p "$wanted" '{media_profile: $p}')
+                if [ -z "$existing" ]; then
+                  call POST "" "$body" > /dev/null && echo "profile $name is created"
+                elif jq -e --argjson w "$wanted" '. as $e | $w | to_entries | all(.[]; $e[.key] == .value)' <<< "$existing" > /dev/null; then
+                  echo "profile $name is set"
+                else
+                  call PUT "/$(jq -r '.id' <<< "$existing")" "$body" > /dev/null && echo "profile $name is updated"
+                fi
+              }
+
+              while true; do
+                failed=0
+                for file in /profiles/*.json; do
+                  sync_profile "$file" || { echo "profile $file: not set"; failed=1; }
+                done
+                if [ $failed = 1 ]; then sleep 30; else sleep 600; fi
+              done
+      cronJobs:
+        favorites:
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 1800
+              backoffLimit: 0
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/component: favorites
+                spec:
+                  containers:
+                    favorites:
+                      command:
+                      - bash
+                      - /scripts/favorites.sh
+                      env:
+                        BASIC_AUTH_PASSWORD:
+                          secretKeyRef:
+                            key: password
+                            name: ref:pinchflat-api
+                        BASIC_AUTH_USERNAME:
+                          secretKeyRef:
+                            key: username
+                            name: ref:pinchflat-api
+                        DRY_RUN: "false"
+                        JELLYFIN_PASSWORD:
+                          secretKeyRef:
+                            key: password
+                            name: ref:pinchflat-jellyfin
+                        JELLYFIN_URL: http://jellyfin.jellyfin:8096
+                        JELLYFIN_USER: favorites
+                        PINCHFLAT_URL: http://pinchflat:8945
+                        PROFILE: Music-Videos
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres
+                      name: favorites
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                        runAsGroup: 1000
+                        runAsUser: 1000
+                      volumeMounts:
+                        scripts:
+                          mountPath: /scripts
+                          name: scripts
+                          readOnly: true
+                  enableServiceLinks: false
+                  restartPolicy: Never
+                  volumes:
+                    scripts:
+                      configMap:
+                        name: ref:pinchflat-scripts
+                      name: scripts
+          schedule: 17 */6 * * *
       deployments:
         pinchflat:
           replicas: 1
@@ -211,6 +507,57 @@ spec:
                     library:
                       mountPath: /downloads
                       name: library
+                profiles:
+                  command:
+                  - bash
+                  - /scripts/profiles.sh
+                  env:
+                    BASIC_AUTH_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:pinchflat-api
+                    BASIC_AUTH_USERNAME:
+                      secretKeyRef:
+                        key: username
+                        name: ref:pinchflat-api
+                    PORT: "8945"
+                  image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres
+                  livenessProbe:
+                    exec:
+                      command:
+                      - curl
+                      - -fs
+                      - -m
+                      - "5"
+                      - http://127.0.0.1:8945/healthcheck
+                    timeoutSeconds: 10
+                  name: profiles
+                  restartPolicy: Never
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  startupProbe:
+                    exec:
+                      command:
+                      - curl
+                      - -fs
+                      - -m
+                      - "5"
+                      - http://127.0.0.1:8945/healthcheck
+                    failureThreshold: 60
+                    timeoutSeconds: 10
+                  volumeMounts:
+                    profiles:
+                      mountPath: /profiles
+                      name: profiles
+                      readOnly: true
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
               enableServiceLinks: false
               securityContext:
                 fsGroup: 1000
@@ -224,6 +571,14 @@ spec:
                   name: library
                   persistentVolumeClaim:
                     claimName: ref:pinchflat-library
+                profiles:
+                  configMap:
+                    name: ref:pinchflat-profiles
+                  name: profiles
+                scripts:
+                  configMap:
+                    name: ref:pinchflat-scripts
+                  name: scripts
       persistentVolumeClaims:
         pinchflat-config:
           resources:
@@ -288,6 +643,20 @@ spec:
   values:
     refs:
       pinchflat:
+        configMaps:
+          pinchflat-profiles:
+            name: pinchflat-profiles
+            namespace: default
+          pinchflat-scripts:
+            name: pinchflat-scripts
+            namespace: default
+        cronJobs:
+          favorites:
+            labels:
+              app.kubernetes.io/component: favorites
+              app.kubernetes.io/instance: pinchflat
+            name: favorites
+            namespace: default
         deployments:
           pinchflat:
             labels:
@@ -322,6 +691,9 @@ spec:
             namespace: default
       pinchflat-pre:
         externalSecrets:
+          pinchflat-jellyfin:
+            name: pinchflat-jellyfin
+            namespace: default
           pinchflat-oidc:
             name: pinchflat-oidc
             namespace: default
@@ -329,9 +701,15 @@ spec:
           authelia:
             name: authelia
             namespace: default
+          jellyfin:
+            name: jellyfin
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
+            namespace: default
+          jellyfin-reader:
+            name: jellyfin-reader
             namespace: default
         stringSecrets:
           pinchflat-api:
@@ -465,10 +843,12 @@ spec:
         name: bcl
         namespace: bcl
   dependsOn:
-  - name: app-secret-generator
-    namespace: secret-generator
   - name: app-external-secrets
     namespace: external-secrets
+  - name: jellyfin-pre
+    namespace: jellyfin
+  - name: app-secret-generator
+    namespace: secret-generator
   - name: authelia-pre
     namespace: authelia
   driftDetection:
@@ -493,6 +873,20 @@ spec:
   values:
     refs:
       pinchflat:
+        configMaps:
+          pinchflat-profiles:
+            name: pinchflat-profiles
+            namespace: default
+          pinchflat-scripts:
+            name: pinchflat-scripts
+            namespace: default
+        cronJobs:
+          favorites:
+            labels:
+              app.kubernetes.io/component: favorites
+              app.kubernetes.io/instance: pinchflat
+            name: favorites
+            namespace: default
         deployments:
           pinchflat:
             labels:
@@ -527,6 +921,9 @@ spec:
             namespace: default
       pinchflat-pre:
         externalSecrets:
+          pinchflat-jellyfin:
+            name: pinchflat-jellyfin
+            namespace: default
           pinchflat-oidc:
             name: pinchflat-oidc
             namespace: default
@@ -534,9 +931,15 @@ spec:
           authelia:
             name: authelia
             namespace: default
+          jellyfin:
+            name: jellyfin
+            namespace: default
         serviceAccounts:
           authelia-reader:
             name: authelia-reader
+            namespace: default
+          jellyfin-reader:
+            name: jellyfin-reader
             namespace: default
         stringSecrets:
           pinchflat-api:
@@ -544,6 +947,15 @@ spec:
             namespace: default
     resources:
       externalSecrets:
+        pinchflat-jellyfin:
+          data:
+            password:
+              remoteRef:
+                key: jellyfin-favorites
+                property: password
+              secretKey: password
+          refreshInterval: 1h
+          secretStoreRef: ref:jellyfin
         pinchflat-oidc:
           data:
             client-id:
@@ -571,8 +983,22 @@ spec:
                   key: ca.crt
                   name: kube-root-ca.crt
                   type: ConfigMap
+        jellyfin:
+          provider:
+            kubernetes:
+              auth:
+                serviceAccount:
+                  name: ref:jellyfin-reader
+              remoteNamespace: jellyfin
+              server:
+                caProvider:
+                  key: ca.crt
+                  name: kube-root-ca.crt
+                  type: ConfigMap
       serviceAccounts:
         authelia-reader:
+          automountServiceAccountToken: false
+        jellyfin-reader:
           automountServiceAccountToken: false
       stringSecrets:
         pinchflat-api:

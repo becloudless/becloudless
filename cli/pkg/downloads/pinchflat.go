@@ -30,9 +30,19 @@ type Profile struct {
 }
 
 type Source struct {
-	ID          int    `json:"id"`
-	CustomName  string `json:"custom_name"`
-	OriginalURL string `json:"original_url"`
+	ID             int    `json:"id"`
+	CustomName     string `json:"custom_name"`
+	CollectionName string `json:"collection_name"`
+	CollectionType string `json:"collection_type"`
+	OriginalURL    string `json:"original_url"`
+}
+
+// DisplayName is empty when Pinchflat did not fetch the metadata of the source yet.
+func (s Source) DisplayName() string {
+	if s.CustomName != "" {
+		return s.CustomName
+	}
+	return s.CollectionName
 }
 
 // NewPinchflat refuses a plain http URL that is not the loopback: the credentials would travel in clear.

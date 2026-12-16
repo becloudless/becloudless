@@ -17,6 +17,28 @@ async function jellyfin(method, path, body, token) {
   return text ? JSON.parse(text) : undefined;
 }
 
+// the hidden administrator of the job of app-pinchflat: reading the favorites of the other users needs an administrator
+async function favoritesUser(token) {
+  const users = await jellyfin('GET', '/Users', undefined, token);
+  let user = users.find((u) => u.Name === env.FAVORITES_USER);
+  if (!user) {
+    user = await jellyfin('POST', '/Users/New', { Name: env.FAVORITES_USER, Password: env.FAVORITES_PASSWORD }, token);
+    console.log('user ' + env.FAVORITES_USER + ' created');
+  } else {
+    const signedIn = await jellyfin('POST', '/Users/AuthenticateByName', { Username: env.FAVORITES_USER, Pw: env.FAVORITES_PASSWORD }).then(() => true, () => false);
+    if (!signedIn) { // the secret changed
+      await jellyfin('POST', '/Users/' + user.Id + '/Password', { ResetPassword: true }, token);
+      await jellyfin('POST', '/Users/' + user.Id + '/Password', { CurrentPw: '', NewPw: env.FAVORITES_PASSWORD }, token);
+      console.log('password of ' + env.FAVORITES_USER + ' set');
+    }
+  }
+  const policy = (await jellyfin('GET', '/Users/' + user.Id, undefined, token)).Policy;
+  if (!policy.IsAdministrator || !policy.IsHidden) {
+    await jellyfin('POST', '/Users/' + user.Id + '/Policy', Object.assign({}, policy, { IsAdministrator: true, IsHidden: true }), token);
+    console.log(env.FAVORITES_USER + ' is a hidden administrator');
+  }
+}
+
 async function configure() {
   let info;
   for (let i = 0; i < 120 && !info; i++) { // 10 minutes, a huge library can be slow to start
@@ -70,6 +92,8 @@ async function configure() {
     disablePushedAuthorization: true, // authelia does not require it
     schemeOverride: 'https', // the redirect uri, jellyfin sees the http of the gateway to the pod
   }, canonicalLinks ? { canonicalLinks: canonicalLinks } : {}), token);
+
+  await favoritesUser(token);
 
   // the button of the login page, the other ways to sign in (user list, manual form, forgotten password) and the change
   // of password of the profile are hidden: the password is the one of authelia. Quick Connect stays: it signs a client in

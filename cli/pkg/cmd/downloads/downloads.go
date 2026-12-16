@@ -13,6 +13,7 @@ import (
 
 	"github.com/becloudless/becloudless/pkg/downloads"
 	"github.com/becloudless/becloudless/pkg/kube"
+	"github.com/becloudless/becloudless/pkg/utils"
 )
 
 const (
@@ -31,21 +32,32 @@ func DownloadsCmd() *cobra.Command {
 	var baseURL string
 
 	cmd := cobra.Command{
-		Use:     "downloads <url>",
+		Use:     "downloads [url]",
 		Aliases: []string{"dl"},
 		Short:   "Add a YouTube channel or video to Pinchflat",
 		Long: "Add the URL as a Pinchflat source with the given media profile.\n" +
-			"Pinchflat is reached through a kubectl port-forward and the credentials are read from the cluster.",
-		Args: cobra.ExactArgs(1),
+			"Pinchflat is reached through a kubectl port-forward and the credentials are read from the cluster.\n" +
+			"The URL and the profile are asked when they are not given.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
 
-			cleaned, err := downloads.CleanURL(args[0], playlist)
+			var rawURL string
+			if len(args) == 1 {
+				rawURL = args[0]
+			} else {
+				var err error
+				if rawURL, err = utils.AskLine("URL"); err != nil {
+					return err
+				}
+			}
+
+			cleaned, err := downloads.CleanURL(rawURL, playlist)
 			if err != nil {
 				return err
 			}
-			if cleaned != args[0] {
+			if cleaned != rawURL {
 				logs.WithField("url", cleaned).Info("Playlist removed from the URL")
 			}
 
@@ -66,7 +78,17 @@ func DownloadsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			selected, err := downloads.FindProfile(profiles, profile)
+			profileRef := profile
+			if profileRef == "" {
+				names := make([]string, len(profiles))
+				for i, p := range profiles {
+					names[i] = p.Name
+				}
+				if profileRef, err = utils.AskChoice("Media profile", names); err != nil {
+					return err
+				}
+			}
+			selected, err := downloads.FindProfile(profiles, profileRef)
 			if err != nil {
 				return err
 			}
@@ -76,7 +98,7 @@ func DownloadsCmd() *cobra.Command {
 				return err
 			}
 			if existing, found := downloads.FindSource(sources, cleaned); found {
-				logs.WithField("id", existing.ID).WithField("name", existing.CustomName).Info("Source already exists")
+				logs.WithField("id", existing.ID).WithField("name", existing.DisplayName()).Info("Source already exists")
 				return nil
 			}
 
@@ -88,13 +110,16 @@ func DownloadsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Source %d created (%s)\n", created.ID, created.OriginalURL)
+			fields := logs.WithField("id", created.ID).WithField("url", created.OriginalURL)
+			if name := created.DisplayName(); name != "" {
+				fields = fields.WithField("name", name)
+			}
+			fields.Info("Source created")
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVarP(&profile, "profile", "p", "", "Media profile of the source, name or id")
-	_ = cmd.MarkFlagRequired("profile")
+	cmd.Flags().StringVarP(&profile, "profile", "p", "", "Media profile of the source, name or id, asked when not given")
 	cmd.Flags().BoolVar(&playlist, "playlist", false, "Keep the playlist of the URL")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Do not create the source")
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "pinchflat", "Namespace of Pinchflat")
