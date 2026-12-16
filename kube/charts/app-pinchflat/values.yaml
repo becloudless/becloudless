@@ -10,9 +10,10 @@
 #   exposed (`EXPOSE_FEED_ENDPOINTS` is not set), and the management API stays closed (it asks for `BASIC_AUTH_USERNAME` and
 #   `BASIC_AUTH_PASSWORD`, not set);
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
-#   `/config`, so the sessions survive a restart). The videos are written in the folder `YouTube` of the library of the NAS (claim
-#   `pinchflat-library`, StorageClass `nfs-media`, app-csi-nfs), mounted at `/downloads`: add the library `/data/Media/YouTube` in the UI of
-#   Jellyfin (it mounts the whole library read only). The server of the NFS export maps every request to its user, like for sonarr and radarr;
+#   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
+#   StorageClass `nfs-media`, app-csi-nfs, the whole `/data/Media`), mounted at `/downloads`: the output templates of the profiles choose
+#   the folder (e.g. `/downloads/YouTube/...`), to add as a library in the UI of Jellyfin (it mounts the whole library read only). The
+#   server of the NFS export maps every request to its user, like for sonarr and radarr;
 # - the image starts as root by default and goes to `PUID`/`PGID`: here the container runs as 1000 directly, with a read only root
 #   filesystem and no capability (yt-dlp is copied in `/tmp`, an emptyDir). The sources (channels), the profiles and the output
 #   templates are set in the UI, there is no declarative configuration;
@@ -154,7 +155,6 @@ resources:
                         library:
                           name: library
                           mountPath: /downloads
-                          subPath: YouTube
                   volumes:
                     config:
                       name: config
