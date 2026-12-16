@@ -239,7 +239,7 @@ spec:
               # A track without a good candidate is searched again at the next run. $DRY_RUN=true only logs what would be created.
               set -u
 
-              : "${MIN_SCORE:=4}"   # channel of the artist: 3, `official` in the title: 2, `video` or `clip` in the title: 1, channel `...VEVO`: 1 (a re-upload has 3 at most)
+              : "${MIN_SCORE:=3}"   # channel of the artist: 3, `official` in the title: 2, `video` or `clip` in the title: 1, channel `...VEVO`: 1
               : "${MAX_NEW:=20}"    # sources created by a run, at most
               : "${DRY_RUN:=false}"
 
@@ -276,8 +276,10 @@ spec:
               failed=0
               while read -r track <&3; do
                 # the tracks: id, title, artists (the first one is searched), duration in seconds
+                # the artists: as named by Jellyfin, then `First Last` for a `Last, First` one
                 track=$(jq -c '{id: .Id, title: .Name, duration: ((.RunTimeTicks // 0) / 10000000),
-                  artists: (((.Artists // []) + ((.AlbumArtists // []) | map(.Name))) | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end))}' <<< "$track")
+                  artists: (((.Artists // []) + ((.AlbumArtists // []) | map(.Name))) | (. + map(select(test(", ")) | split(", ") | reverse | join(" ")))
+                    | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end))}' <<< "$track")
                 id=$(jq -r '.id' <<< "$track")
                 label=$(jq -r '"\(.artists[0] // "?") - \(.title)"' <<< "$track")
 
@@ -303,6 +305,7 @@ spec:
                   | [.entries[] | select(.id and .title and .duration)
                       | (.title | n) as $vt | ((.channel // .uploader // "") | ns) as $ch
                       | select($title != "" and ($vt | contains($title)))
+                      | select(($t.artists | map(ns) | map(select(. != ""))) as $arts | $arts == [] or any($arts[]; . as $a | ($ch | contains($a)) or ($vt | ns | contains($a))))
                       | select($words == "" or (($vt | test("\\b(" + $words + ")\\b")) | not))
                       | select($t.duration == 0 or (.duration >= $t.duration * 0.8 - 10 and .duration <= $t.duration * 1.5 + 30))
                       | {id, title, channel: (.channel // .uploader), duration, url: "https://www.youtube.com/watch?v=\(.id)",
