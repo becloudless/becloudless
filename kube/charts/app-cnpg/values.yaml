@@ -20,8 +20,11 @@
 #    archive does not free the volume.
 # The pod is `Running` but never ready, for ever. The only way out is to clone the replica again from the primary: delete the PVCs and
 # the pod of the instance, the operator creates a new instance (a new volume, `pg_basebackup` from the primary).
+# The first case (a lost WAL or slot) can also leave the replica READY: it serves reads of the data it had, but does not stream anymore,
+# nothing flags it, and a failover to it (a rollout of the primary) loses all the writes since. It is the same fix.
 # The CronJob does it (the script is `files/replica-repair.sh`, in the ConfigMap `replica-repair`) for the instances that
-#  - are replicas, and not ready for `MIN_AGE` seconds (the pod is at least that old, and has been unready for that long);
+#  - are replicas, and not ready for `MIN_AGE` seconds (the pod is at least that old, and has been unready for that long); or ready for
+#    that long, with a lost WAL or slot in the log of the last `MIN_AGE` seconds and no `started streaming WAL from primary` after it;
 #  - have one of the errors above in the log of the instance (the error of a replica that only lags is not a reason to clone it again);
 #  - are in a cluster whose primary is ready (the data is never deleted without a healthy copy), and that does not have the annotation
 #    `cnpg.bcl.tf/replica-repair: "false"`. For the lost WAL, the cluster must also have no WAL archive (an instance that logs this
