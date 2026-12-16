@@ -17,7 +17,8 @@
 #   server of the NFS export maps every request to its user, like for sonarr and radarr;
 # - the media profiles are set by the `profiles` container (`files/profiles.sh`) from the ConfigMap `pinchflat-profiles` below, every 10 minutes: a
 #   profile is created when its `name` does not exist, and its settings are updated when they differ (a change made in the UI is reverted). The profile
-#   `Music-Videos` (`bcl dl -p Music-Videos`) writes in `/downloads/Music-Videos`, the folder of a Jellyfin library of music videos;
+#   `Music-Videos` (`bcl dl -p Music-Videos`) writes in `/downloads/Music-Videos`, the folder of a Jellyfin library of music videos; the
+#   profile `Techno-Videos` is the same, in `/downloads/Techno-Videos` (a library of its own);
 # - the CronJob `favorites` (every 6 hours, `files/favorites.sh`) adds the music video of the favorite tracks of the Jellyfin users as a source
 #   of the profile `Music-Videos`: it reads the favorites with the hidden administrator `favorites` of Jellyfin (password copied in
 #   `pinchflat-jellyfin` by external-secrets), searches the video on YouTube (yt-dlp, the best title/channel/duration match) and creates the
@@ -181,6 +182,22 @@ resources:
                     "name": "Music-Videos",
                     "preferred_resolution": "2160p",
                     "output_path_template": "Music-Videos/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ title }}` }}" }}/{{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "sub_langs": "en,fr",
+                    "download_subs": true,
+                    "embed_subs": true,
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_source_images": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "download_nfo": true,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                  }
+                Techno-Videos.json: |
+                  {
+                    "name": "Techno-Videos",
+                    "preferred_resolution": "2160p",
+                    "output_path_template": "Techno-Videos/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ title }}` }}" }}/{{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
                     "sub_langs": "en,fr",
                     "download_subs": true,
                     "embed_subs": true,
