@@ -7,6 +7,7 @@ import (
 	"github.com/becloudless/becloudless/pkg/bcl"
 	"github.com/becloudless/becloudless/pkg/cmd/ci"
 	"github.com/becloudless/becloudless/pkg/cmd/docker"
+	"github.com/becloudless/becloudless/pkg/cmd/downloads"
 	"github.com/becloudless/becloudless/pkg/cmd/kube"
 	"github.com/becloudless/becloudless/pkg/cmd/nixos"
 	"github.com/becloudless/becloudless/pkg/cmd/repository"
@@ -45,6 +46,7 @@ func RootCmd() *cobra.Command {
 		ci.CiCmd(),
 		kube.KubeCmd(),
 		docker.DockerCmd(),
+		downloads.DownloadsCmd(),
 		version.VersionCmd(),
 		terraform.TerraformCmd(),
 		nixos.NixosCmd(),

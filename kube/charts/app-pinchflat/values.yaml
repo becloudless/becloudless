@@ -7,8 +7,8 @@
 #   Postgrex verifies the certificate of the server with the system CAs, which do not have the CA of the cluster; the traffic stays between
 #   the two pods (network policies);
 # - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The feeds (podcast clients) are not
-#   exposed (`EXPOSE_FEED_ENDPOINTS` is not set), and the management API stays closed (it asks for `BASIC_AUTH_USERNAME` and
-#   `BASIC_AUTH_PASSWORD`, not set);
+#   exposed (`EXPOSE_FEED_ENDPOINTS` is not set). The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
+#   generated in `pinchflat-api`) is not routed by the Gateway (`/api` is redirected to `/`): `bcl dl` reaches it with a port-forward;
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
 #   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
 #   StorageClass `nfs-media`, app-csi-nfs, the whole `/data/Media`), mounted at `/downloads`: the output templates of the profiles choose
@@ -63,6 +63,41 @@ resources:
       chart:
         spec:
           chart: ./kube/charts/postgresql
+
+    pinchflat-pre:
+      dependsOn:
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          # the basic auth of the management API, read by `bcl dl`
+          stringSecrets:
+            pinchflat-api:
+              fields:
+                username: {}
+                password: {}
+
+    # The public exposure by `expose` below, merged with the generated release: the management API is not exposed.
+    pinchflat-integration:
+      values:
+        resources:
+          httpRoutes:
+            pinchflat:
+              rules:
+                api:
+                  matches:
+                    api:
+                      path:
+                        type: PathPrefix
+                        value: /api
+                  filters:
+                    redirect:
+                      type: RequestRedirect
+                      requestRedirect:
+                        path:
+                          type: ReplaceFullPath
+                          replaceFullPath: /
+                        statusCode: 302
 
     pinchflat:
       dependsOn:
@@ -119,6 +154,14 @@ resources:
                             name: pinchflat-postgresql-app
                             key: password
                         DATABASE_URL: ecto://app:$(DATABASE_PASSWORD)@pinchflat-postgresql-rw:5432/app
+                        BASIC_AUTH_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        BASIC_AUTH_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
                         SECURE_SESSION_COOKIE: "true" # the browser uses https
                         # SSO with authelia, the callback is /auth/oidc/callback (fixed: the proxy headers would give the wrong scheme)
                         OIDC_ISSUER: https://authelia.{{ .Values.app.domain }}

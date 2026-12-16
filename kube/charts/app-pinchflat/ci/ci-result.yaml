@@ -135,6 +135,10 @@ spec:
           authelia-reader:
             name: authelia-reader
             namespace: default
+        stringSecrets:
+          pinchflat-api:
+            name: pinchflat-api
+            namespace: default
     resources:
       deployments:
         pinchflat:
@@ -149,6 +153,14 @@ spec:
               containers:
                 pinchflat:
                   env:
+                    BASIC_AUTH_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:pinchflat-api
+                    BASIC_AUTH_USERNAME:
+                      secretKeyRef:
+                        key: username
+                        name: ref:pinchflat-api
                     DATABASE_ADAPTER: postgres
                     DATABASE_PASSWORD:
                       secretKeyRef:
@@ -320,6 +332,10 @@ spec:
           authelia-reader:
             name: authelia-reader
             namespace: default
+        stringSecrets:
+          pinchflat-api:
+            name: pinchflat-api
+            namespace: default
     resources:
       certManagerCertificates:
         pinchflat-gateway:
@@ -340,6 +356,20 @@ spec:
               name: pinchflat
               sectionName: pinchflat
           rules:
+            api:
+              filters:
+                redirect:
+                  requestRedirect:
+                    path:
+                      replaceFullPath: /
+                      type: ReplaceFullPath
+                    statusCode: 302
+                  type: RequestRedirect
+              matches:
+                api:
+                  path:
+                    type: PathPrefix
+                    value: /api
             root:
               backendRefs:
                 backend:
@@ -434,6 +464,8 @@ spec:
         name: bcl
         namespace: bcl
   dependsOn:
+  - name: app-secret-generator
+    namespace: secret-generator
   - name: app-external-secrets
     namespace: external-secrets
   - name: authelia-pre
@@ -505,6 +537,10 @@ spec:
           authelia-reader:
             name: authelia-reader
             namespace: default
+        stringSecrets:
+          pinchflat-api:
+            name: pinchflat-api
+            namespace: default
     resources:
       externalSecrets:
         pinchflat-oidc:
@@ -537,3 +573,8 @@ spec:
       serviceAccounts:
         authelia-reader:
           automountServiceAccountToken: false
+      stringSecrets:
+        pinchflat-api:
+          fields:
+            password: {}
+            username: {}
