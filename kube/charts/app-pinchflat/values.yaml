@@ -6,8 +6,9 @@
 # - the database is PostgreSQL (CloudNativePG, the image `<version>-postgres`). The connection is not encrypted (`ecto://` without `ssl=true`):
 #   Postgrex verifies the certificate of the server with the system CAs, which do not have the CA of the cluster; the traffic stays between
 #   the two pods (network policies);
-# - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The feeds (podcast clients) are not
-#   exposed (`EXPOSE_FEED_ENDPOINTS` is not set). The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
+# - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The routes that the pages of a source load
+#   (feed, feed image, media stream) are outside the SSO, and the basic auth applies to them unless `EXPOSE_FEED_ENDPOINTS` is set: it is
+#   set, else the browser asks for the basic auth of the API. The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
 #   generated in `pinchflat-api`) is not routed by the Gateway (`/api` is redirected to `/`): `bcl dl` reaches it with a port-forward;
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
 #   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
@@ -163,6 +164,7 @@ resources:
                             name: ref:pinchflat-api
                             key: password
                         SECURE_SESSION_COOKIE: "true" # the browser uses https
+                        EXPOSE_FEED_ENDPOINTS: "true"
                         # SSO with authelia, the callback is /auth/oidc/callback (fixed: the proxy headers would give the wrong scheme)
                         OIDC_ISSUER: https://authelia.{{ .Values.app.domain }}
                         OIDC_PROVIDER_NAME: Authelia
@@ -215,7 +217,7 @@ resources:
                   port: 8945
 
 expose:
-  pinchflat: # no forward auth: Pinchflat has its own SSO (the feeds and the API have their own authentication)
+  pinchflat: # no forward auth: Pinchflat has its own SSO (the API has its own authentication)
     port: 8945
     timeouts:
       request: 0s # the pages are LiveView (WebSocket)
