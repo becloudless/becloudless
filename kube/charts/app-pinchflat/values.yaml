@@ -18,7 +18,8 @@
 # - the media profiles are set by the `profiles` container (`files/profiles.sh`) from the ConfigMap `pinchflat-profiles` below, every 10 minutes: a
 #   profile is created when its `name` does not exist, and its settings are updated when they differ (a change made in the UI is reverted). The profile
 #   `Music-Videos` (`bcl dl -p Music-Videos`) writes in `/downloads/Music-Videos`, the folder of a Jellyfin library of music videos; the
-#   profiles `Techno-Videos` and `Interviews` are the same, in `/downloads/Techno-Videos` and `/downloads/Interviews` (a library each);
+#   profiles `Techno-Videos` and `Interviews` are the same, in `/downloads/Techno-Videos` and `/downloads/Interviews` (a library each); the
+#   profile `Techno` is audio only, in `/downloads/Techno`;
 # - the CronJob `favorites` (every 6 hours, `files/favorites.sh`) adds the music video of the favorite tracks of the Jellyfin users as a source
 #   of the profile `Music-Videos`: it reads the favorites with the hidden administrator `favorites` of Jellyfin (password copied in
 #   `pinchflat-jellyfin` by external-secrets), searches the video on YouTube (yt-dlp, the best title/channel/duration match) and creates the
@@ -224,6 +225,18 @@ resources:
                     "embed_metadata": true,
                     "download_nfo": true,
                     "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                  }
+                Techno.json: |
+                  {
+                    "name": "Techno",
+                    "preferred_resolution": "audio",
+                    "output_path_template": "Techno/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ title }}` }}" }}/{{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "sponsorblock_behaviour": "remove",
+                    "sponsorblock_remove_categories": ["sponsor", "selfpromo", "interaction", "music_offtopic"]
                   }
 
           persistentVolumeClaims:
