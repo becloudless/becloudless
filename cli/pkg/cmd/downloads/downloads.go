@@ -2,41 +2,32 @@ package downloads
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 
-	"github.com/n0rad/go-erlog/data"
 	"github.com/n0rad/go-erlog/errs"
 	"github.com/n0rad/go-erlog/logs"
 	"github.com/spf13/cobra"
 
 	"github.com/becloudless/becloudless/pkg/downloads"
 	"github.com/becloudless/becloudless/pkg/kube"
+	"github.com/becloudless/becloudless/pkg/oidclogin"
 	"github.com/becloudless/becloudless/pkg/utils"
-)
-
-const (
-	pinchflatService = "pinchflat"
-	pinchflatPort    = 8945
-	pinchflatSecret  = "pinchflat-api"
 )
 
 func DownloadsCmd() *cobra.Command {
 	var profile string
 	var playlist bool
 	var dryRun bool
-	var namespace string
-	var kubeconfig string
-	var kubeContext string
-	var baseURL string
+	var domain string
 
 	cmd := cobra.Command{
 		Use:     "downloads [url]",
 		Aliases: []string{"dl"},
 		Short:   "Add a YouTube channel or video to Pinchflat",
 		Long: "Add the URL as a Pinchflat source with the given media profile.\n" +
-			"Pinchflat is reached through a kubectl port-forward and the credentials are read from the cluster.\n" +
+			"The user logs in to authelia in the browser (lldap group app_pinchflat, kept for the life of the token) and Pinchflat is\n" +
+			"reached at https://pinchflat.<domain>, the domain is the one of the repository config, or --domain.\n" +
 			"The URL and the profile are asked when they are not given.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -61,18 +52,10 @@ func DownloadsCmd() *cobra.Command {
 				logs.WithField("url", cleaned).Info("Playlist removed from the URL")
 			}
 
-			kubectl := downloads.Kubectl{Kubeconfig: kubeconfig, Context: kubeContext}
-			if kubectl.Kubeconfig == "" {
-				if kubeCtx, err := kube.GetContext("."); err == nil {
-					kubectl.Kubeconfig = kubeCtx.KubeConfig
-				}
-			}
-
-			client, closeForward, err := connect(ctx, kubectl, baseURL, namespace)
+			client, err := connect(ctx, domain)
 			if err != nil {
 				return err
 			}
-			defer closeForward()
 
 			profiles, err := client.Profiles(ctx)
 			if err != nil {
@@ -122,37 +105,22 @@ func DownloadsCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&profile, "profile", "p", "", "Media profile of the source, name or id, asked when not given")
 	cmd.Flags().BoolVar(&playlist, "playlist", false, "Keep the playlist of the URL")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Do not create the source")
-	cmd.Flags().StringVarP(&namespace, "namespace", "n", "pinchflat", "Namespace of Pinchflat")
-	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "Kubeconfig file, default is the one of the cluster folder")
-	cmd.Flags().StringVar(&kubeContext, "context", "", "Kubeconfig context")
-	cmd.Flags().StringVar(&baseURL, "url", "", "Base URL of Pinchflat, skips the port-forward")
+	cmd.Flags().StringVar(&domain, "domain", "", "Domain of the apps (default: the global domain of the repository config)")
 	return &cmd
 }
 
-func connect(ctx context.Context, kubectl downloads.Kubectl, baseURL, namespace string) (*downloads.Pinchflat, func(), error) {
-	fields, err := kubectl.SecretFields(ctx, namespace, pinchflatSecret)
+func connect(ctx context.Context, domain string) (*downloads.Pinchflat, error) {
+	resolved, err := kube.OIDCDomainOfRepository(domain)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	username, password := fields["username"], fields["password"]
-	if username == "" || password == "" {
-		return nil, nil, errs.WithF(data.WithField("secret", pinchflatSecret), "The secret has no username or password")
-	}
-
-	closeForward := func() {}
-	if baseURL == "" {
-		port, stop, err := kubectl.PortForward(ctx, namespace, "svc/"+pinchflatService, pinchflatPort)
-		if err != nil {
-			return nil, nil, err
-		}
-		closeForward = stop
-		baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
-	}
-
-	client, err := downloads.NewPinchflat(baseURL, username, password)
+	token, err := oidclogin.CachedLogin(ctx, oidclogin.Options{
+		IssuerURL: kube.OIDCIssuerURL(resolved),
+		ClientID:  downloads.ClientID,
+		Show:      oidclogin.ShowInBrowser,
+	})
 	if err != nil {
-		closeForward()
-		return nil, nil, err
+		return nil, errs.WithE(err, "Failed to log in")
 	}
-	return client, closeForward, nil
+	return downloads.NewPinchflat(downloads.URL(resolved), token)
 }

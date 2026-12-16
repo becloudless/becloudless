@@ -12,11 +12,11 @@ import (
 )
 
 func TestNewPinchflatRefusesClearText(t *testing.T) {
-	_, err := NewPinchflat("http://pinchflat.example.com", "u", "p")
+	_, err := NewPinchflat("http://pinchflat.example.com", "token")
 	assert.Error(t, err)
 
 	for _, ok := range []string{"https://pinchflat.example.com", "http://127.0.0.1:8945", "http://localhost:8945"} {
-		_, err := NewPinchflat(ok, "u", "p")
+		_, err := NewPinchflat(ok, "token")
 		assert.NoError(t, err, ok)
 	}
 }
@@ -24,8 +24,7 @@ func TestNewPinchflatRefusesClearText(t *testing.T) {
 func TestPinchflatClient(t *testing.T) {
 	var created map[string]map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, pass, _ := r.BasicAuth()
-		if user != "u" || pass != "p" {
+		if r.Header.Get("Authorization") != "Bearer token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -45,11 +44,11 @@ func TestPinchflatClient(t *testing.T) {
 	defer server.Close()
 	ctx := context.Background()
 
-	bad := &Pinchflat{BaseURL: server.URL, Username: "u", Password: "bad", HTTP: server.Client()}
+	bad := &Pinchflat{BaseURL: server.URL, Token: "bad", HTTP: server.Client()}
 	_, err := bad.Profiles(ctx)
 	assert.Error(t, err)
 
-	client := &Pinchflat{BaseURL: server.URL, Username: "u", Password: "p", HTTP: server.Client()}
+	client := &Pinchflat{BaseURL: server.URL, Token: "token", HTTP: server.Client()}
 	profiles, err := client.Profiles(ctx)
 	require.NoError(t, err)
 	profile, err := FindProfile(profiles, "Videos")

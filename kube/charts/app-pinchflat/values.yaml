@@ -9,7 +9,11 @@
 # - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The routes that the pages of a source load
 #   (feed, feed image, media stream) are outside the SSO, and the basic auth applies to them unless `EXPOSE_FEED_ENDPOINTS` is set: it is
 #   set, else the browser asks for the basic auth of the API. The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
-#   generated in `pinchflat-api`) is not routed by the Gateway (`/api` is redirected to `/`): `bcl dl` reaches it with a port-forward;
+#   generated in `pinchflat-api`) is routed by the Gateway to the sidecar `api` (image `oidc-proxy`): `bcl dl` logs in to authelia (public client
+#   `pinchflat-cli`, PKCE, second factor) and sends its id token as a Bearer, the proxy checks it (audience, group `app_pinchflat`) and calls
+#   Pinchflat with the basic auth. Another app reuses the image the same way: a sidecar (or a Deployment) with `UPSTREAM_URL`,
+#   `OIDC_ISSUER_URL`, `OIDC_CLIENT_IDS`, `ALLOWED_GROUPS` and optionally `UPSTREAM_BASIC_*` or `USER_HEADER`, a route to its port, and a
+#   public client `<app>-cli` in app-authelia;
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
 #   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
 #   StorageClass `nfs-media`, app-csi-nfs, the whole `/data/Media`), mounted at `/downloads`: the output templates of the profiles choose
@@ -39,7 +43,7 @@ resources:
       ingress:
         gateway:
           fromEntities: [ingress, host, remote-node]
-          toPorts: [8945]
+          toPorts: [8945, 8946]
         favorites: # the job that adds the music videos of the favorite tracks
           fromEndpoints:
             favorites:
@@ -137,14 +141,14 @@ resources:
                     key: jellyfin-favorites
                     property: password
 
-          # the basic auth of the management API, read by `bcl dl` and the job of the favorites
+          # the basic auth of the management API, used by the sidecar `api` and the job of the favorites
           stringSecrets:
             pinchflat-api:
               fields:
                 username: {}
                 password: {}
 
-    # The public exposure by `expose` below, merged with the generated release: the management API is not exposed.
+    # The public exposure by `expose` below, merged with the generated release: the management API goes through the oidc-proxy.
     pinchflat-integration:
       values:
         resources:
@@ -157,14 +161,12 @@ resources:
                       path:
                         type: PathPrefix
                         value: /api
-                  filters:
-                    redirect:
-                      type: RequestRedirect
-                      requestRedirect:
-                        path:
-                          type: ReplaceFullPath
-                          replaceFullPath: /
-                        statusCode: 302
+                  backendRefs:
+                    proxy:
+                      name: ref:pinchflat
+                      port: 8946
+                  timeouts:
+                    request: 0s # creating a source fetches its metadata
 
     pinchflat:
       dependsOn:
@@ -331,6 +333,37 @@ resources:
                         library:
                           name: library
                           mountPath: /downloads
+                    # the management API for the CLI: checks the id token of authelia, then calls Pinchflat with the basic auth
+                    api:
+                      name: api
+                      image: ghcr.io/becloudless/oidc-proxy:0.0.0 # placeholder until CI publishes the image
+                      ports:
+                        api:
+                          containerPort: 8946
+                      env:
+                        LISTEN_ADDRESS: :8946
+                        UPSTREAM_URL: http://127.0.0.1:8945
+                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
+                        OIDC_CLIENT_IDS: pinchflat-cli
+                        ALLOWED_GROUPS: app_pinchflat
+                        UPSTREAM_BASIC_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        UPSTREAM_BASIC_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
                     # sets the media profiles, once Pinchflat answers (the image has bash, curl and jq)
                     profiles:
                       name: profiles
@@ -395,6 +428,8 @@ resources:
               ports:
                 http:
                   port: 8945
+                api:
+                  port: 8946
 
           # adds the music videos of the favorite tracks of Jellyfin as sources (`files/favorites.sh`, see the header)
           cronJobs:

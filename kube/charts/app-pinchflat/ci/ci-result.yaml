@@ -89,6 +89,8 @@ spec:
     - ports:
       - port: "8945"
         protocol: TCP
+      - port: "8946"
+        protocol: TCP
 ---
 # Source: app-pinchflat/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -494,6 +496,36 @@ spec:
                 policy.bcl.tf/skipPodSetHostUsers: "true"
             spec:
               containers:
+                api:
+                  env:
+                    ALLOWED_GROUPS: app_pinchflat
+                    LISTEN_ADDRESS: :8946
+                    OIDC_CLIENT_IDS: pinchflat-cli
+                    OIDC_ISSUER_URL: https://authelia.test.com
+                    UPSTREAM_BASIC_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:pinchflat-api
+                    UPSTREAM_BASIC_USERNAME:
+                      secretKeyRef:
+                        key: username
+                        name: ref:pinchflat-api
+                    UPSTREAM_URL: http://127.0.0.1:8945
+                  image: ghcr.io/becloudless/oidc-proxy:0.0.0
+                  name: api
+                  ports:
+                    api:
+                      containerPort: 8946
+                  probe:
+                    httpGet:
+                      path: /healthz
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    readOnlyRootFilesystem: true
+                    runAsGroup: 1000
+                    runAsUser: 1000
                 pinchflat:
                   env:
                     BASIC_AUTH_PASSWORD:
@@ -642,6 +674,8 @@ spec:
       services:
         pinchflat:
           ports:
+            api:
+              port: 8946
             http:
               port: 8945
 ---
@@ -783,19 +817,17 @@ spec:
               sectionName: pinchflat
           rules:
             api:
-              filters:
-                redirect:
-                  requestRedirect:
-                    path:
-                      replaceFullPath: /
-                      type: ReplaceFullPath
-                    statusCode: 302
-                  type: RequestRedirect
+              backendRefs:
+                proxy:
+                  name: ref:pinchflat
+                  port: 8946
               matches:
                 api:
                   path:
                     type: PathPrefix
                     value: /api
+              timeouts:
+                request: 0s
             root:
               backendRefs:
                 backend:

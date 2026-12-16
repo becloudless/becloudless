@@ -605,6 +605,8 @@ resources:
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
                 su_cli: # app-su reads the username and the groups in the id token sent by `bcl su`
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
+                cli: # the oidc-proxy of an app reads the username and the groups in the id token sent by a CLI (public clients `*-cli`)
+                  id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
                 immich_policy:
                   custom_claims:
                     immich_quota:
@@ -823,6 +825,18 @@ oidcClients:
     claimsPolicy: su_cli
     groups: [su_all]
     suGroups: true
+    scopes: [openid, profile, email, groups]
+    redirectUris:
+      - http://127.0.0.1:8200/callback
+      - http://127.0.0.1:18200/callback
+
+  # pinchflat-cli (`bcl dl`): like su-cli, the id token is sent as a Bearer to the oidc-proxy sidecar of Pinchflat (`OIDC_CLIENT_IDS`).
+  # Another app with an oidc-proxy adds a client like this one, with the groups that may use its API.
+  pinchflat-cli:
+    name: Pinchflat (CLI)
+    public: true
+    claimsPolicy: cli
+    groups: [app_pinchflat] # the group of the app, not the id of the client
     scopes: [openid, profile, email, groups]
     redirectUris:
       - http://127.0.0.1:8200/callback

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/becloudless/becloudless/pkg/git"
 	"github.com/becloudless/becloudless/pkg/security"
 	"github.com/n0rad/go-erlog/data"
 	"github.com/n0rad/go-erlog/errs"
@@ -89,6 +90,18 @@ func ClusterCA(secretsFile string) ([]byte, error) {
 
 func OIDCIssuerURL(domain string) string {
 	return "https://authelia." + domain
+}
+
+// OIDCDomainOfRepository is OIDCDomain for the commands that have no apiserver: the flag, else the global domain of the repository
+// config of the current directory.
+func OIDCDomainOfRepository(flag string) (string, error) {
+	configDomain := ""
+	if repository, err := git.OpenRepository("."); err == nil {
+		if bclConfig, err := GetBclConfig(repository); err == nil {
+			configDomain = bclConfig.Global.Domain
+		}
+	}
+	return OIDCDomain(flag, configDomain, "")
 }
 
 // OIDCDomain returns the domain of the cluster: the given one, else the global config of the repository, else the one of the

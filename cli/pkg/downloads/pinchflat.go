@@ -16,12 +16,19 @@ import (
 	"github.com/n0rad/go-erlog/errs"
 )
 
-// Pinchflat is a client of the management API of Pinchflat-NGX (`/api`, basic auth).
+// ClientID is the public client of authelia used by `bcl dl` (app-authelia, oidcClients.pinchflat-cli).
+const ClientID = "pinchflat-cli"
+
+// URL is the public endpoint of Pinchflat.
+func URL(domain string) string {
+	return "https://pinchflat." + domain
+}
+
+// Pinchflat is a client of the management API of Pinchflat-NGX (`/api`) behind the oidc-proxy, which wants the id token of authelia.
 type Pinchflat struct {
-	BaseURL  string
-	Username string
-	Password string
-	HTTP     *http.Client
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
 }
 
 type Profile struct {
@@ -45,8 +52,8 @@ func (s Source) DisplayName() string {
 	return s.CollectionName
 }
 
-// NewPinchflat refuses a plain http URL that is not the loopback: the credentials would travel in clear.
-func NewPinchflat(baseURL, username, password string) (*Pinchflat, error) {
+// NewPinchflat refuses a plain http URL that is not the loopback: the token would travel in clear.
+func NewPinchflat(baseURL, token string) (*Pinchflat, error) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, errs.WithEF(err, data.WithField("url", baseURL), "Invalid Pinchflat URL")
@@ -57,14 +64,13 @@ func NewPinchflat(baseURL, username, password string) (*Pinchflat, error) {
 	if parsed.Scheme != "https" {
 		ip := net.ParseIP(parsed.Hostname())
 		if parsed.Scheme != "http" || (parsed.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback())) {
-			return nil, errs.WithF(data.WithField("url", baseURL), "The credentials are sent only over https or to the loopback")
+			return nil, errs.WithF(data.WithField("url", baseURL), "The token is sent only over https or to the loopback")
 		}
 	}
 	return &Pinchflat{
-		BaseURL:  strings.TrimRight(baseURL, "/"),
-		Username: username,
-		Password: password,
-		HTTP:     &http.Client{Timeout: 60 * time.Second},
+		BaseURL: strings.TrimRight(baseURL, "/"),
+		Token:   token,
+		HTTP:    &http.Client{Timeout: 5 * time.Minute},
 	}, nil
 }
 
@@ -81,7 +87,7 @@ func (p *Pinchflat) do(ctx context.Context, method, path string, body any, out a
 	if err != nil {
 		return errs.WithE(err, "Failed to build the request")
 	}
-	request.SetBasicAuth(p.Username, p.Password)
+	request.Header.Set("Authorization", "Bearer "+p.Token)
 	request.Header.Set("Accept", "application/json")
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -97,7 +103,10 @@ func (p *Pinchflat) do(ctx context.Context, method, path string, body any, out a
 		return errs.WithEF(err, data.WithField("path", path), "Failed to read the Pinchflat response")
 	}
 	if response.StatusCode == http.StatusUnauthorized {
-		return errs.WithF(data.WithField("path", path), "Pinchflat rejected the credentials (the pod may not run with the current secret yet)")
+		return errs.WithF(data.WithField("path", path), "Pinchflat rejected the login (expired or not for this client)")
+	}
+	if response.StatusCode == http.StatusForbidden {
+		return errs.WithF(data.WithField("path", path), "Your user is not allowed to use the Pinchflat API (lldap group app_pinchflat)")
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return errs.WithF(data.WithField("path", path).WithField("status", response.StatusCode).WithField("body", string(content)), "Pinchflat answered with an error")
