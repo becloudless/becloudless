@@ -92,7 +92,8 @@ in
         the VM (shared with the replicas of Longhorn and the controllers of Flux) can not delay it, even without fsync (`unsafe-no-fsync`
         still writes to the page cache, and the writes are throttled when the disk is busy). A master has no data after a reboot: it
         joins the running cluster as a learner and gets a copy from the leader (see `etcdJoinExistingClusterScript`). When all the
-        masters lose their memory together (power loss), the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`): a node
+        masters lose their memory together (power loss), the cluster is restored from a snapshot (see `kubeEtcdSnapshot.nix`, the node
+        `etcd.snapshots.restoreNode` does it by itself): a node
         refuses to start a new cluster when it has snapshots. Enable it one master at a time (reboot, wait for the promotion of the
         learner, then the next one), the snapshots interval is the data that a loss of all the masters costs
       '';

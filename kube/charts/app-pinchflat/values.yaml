@@ -6,16 +6,32 @@
 # - the database is PostgreSQL (CloudNativePG, the image `<version>-postgres`). The connection is not encrypted (`ecto://` without `ssl=true`):
 #   Postgrex verifies the certificate of the server with the system CAs, which do not have the CA of the cluster; the traffic stays between
 #   the two pods (network policies);
-# - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The feeds (podcast clients) are not
-#   exposed (`EXPOSE_FEED_ENDPOINTS` is not set), and the management API stays closed (it asks for `BASIC_AUTH_USERNAME` and
-#   `BASIC_AUTH_PASSWORD`, not set);
+# - the login is the SSO of authelia (group `app_pinchflat`, `OIDC_*`): the whole UI asks for it. The routes that the pages of a source load
+#   (feed, feed image, media stream) are outside the SSO, and the basic auth applies to them unless `EXPOSE_FEED_ENDPOINTS` is set: it is
+#   set, else the browser asks for the basic auth of the API. The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
+#   generated in `pinchflat-api`) is routed by the Gateway to the sidecar `api` (image `oidc-proxy`): `bcl dl` logs in to authelia (public client
+#   `pinchflat-cli`, PKCE, second factor) and sends its id token as a Bearer, the proxy checks it (audience, group `app_pinchflat`) and calls
+#   Pinchflat with the basic auth. Another app reuses the image the same way: a sidecar (or a Deployment) with `UPSTREAM_URL`,
+#   `OIDC_ISSUER_URL`, `OIDC_CLIENT_IDS`, `ALLOWED_GROUPS` and optionally `UPSTREAM_BASIC_*` or `USER_HEADER`, a route to its port, and a
+#   public client `<app>-cli` in app-authelia;
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
-#   `/config`, so the sessions survive a restart). The videos are written in the folder `YouTube` of the library of the NAS (claim
-#   `pinchflat-library`, StorageClass `nfs-media`, app-csi-nfs), mounted at `/downloads`: add the library `/data/Media/YouTube` in the UI of
-#   Jellyfin (it mounts the whole library read only). The server of the NFS export maps every request to its user, like for sonarr and radarr;
+#   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
+#   StorageClass `nfs-media`, app-csi-nfs, the whole `/data/Media`), mounted at `/downloads`: the output templates of the profiles choose
+#   the folder (e.g. `/downloads/YouTube/...`), to add as a library in the UI of Jellyfin (it mounts the whole library read only). The
+#   server of the NFS export maps every request to its user, like for sonarr and radarr;
+# - the media profiles are set by the `profiles` container (`files/profiles.sh`) from the ConfigMap `pinchflat-profiles` below, every 10 minutes: a
+#   profile is created when its `name` does not exist, and its settings are updated when they differ (a change made in the UI is reverted). The profile
+#   `Music-Videos` (`bcl dl -p Music-Videos`) writes in `/downloads/Music-Videos`, the folder of a Jellyfin library of music videos; the
+#   profiles `Techno-Videos` and `Interviews` are the same, in `/downloads/Techno-Videos` and `/downloads/Interviews` (a library each); the
+#   profile `Techno` is audio only, in `/downloads/Techno`;
+# - the CronJob `favorites` (every 6 hours, `files/favorites.sh`) adds the music video of the favorite tracks of the Jellyfin users as a source
+#   of the profile `Music-Videos`: it reads the favorites with the hidden administrator `favorites` of Jellyfin (password copied in
+#   `pinchflat-jellyfin` by external-secrets), searches the video on YouTube (yt-dlp, the best title/channel/duration match) and creates the
+#   source. The Jellyfin id of the track is in the name and the description of the source: Pinchflat is the state of the job. Set
+#   `DRY_RUN: "true"` to only see what it would add;
 # - the image starts as root by default and goes to `PUID`/`PGID`: here the container runs as 1000 directly, with a read only root
-#   filesystem and no capability (yt-dlp is copied in `/tmp`, an emptyDir). The sources (channels), the profiles and the output
-#   templates are set in the UI, there is no declarative configuration;
+#   filesystem and no capability (yt-dlp is copied in `/tmp`, an emptyDir). The sources (channels) are set in the UI, there is no
+#   declarative configuration for them;
 # - yt-dlp updates itself at each start of the container (egress on the internet).
 # Not configured here: the proof of origin provider of YouTube (`POT_PROVIDER_URL`), the Prometheus metrics (`ENABLE_PROMETHEUS`).
 
@@ -27,6 +43,11 @@ resources:
       ingress:
         gateway:
           fromEntities: [ingress, host, remote-node]
+          toPorts: [8945, 8946]
+        favorites: # the job that adds the music videos of the favorite tracks
+          fromEndpoints:
+            favorites:
+              matchLabels: {app.kubernetes.io/component: favorites}
           toPorts: [8945]
       egress:
         postgresql:
@@ -44,6 +65,23 @@ resources:
         internet: # YouTube (the metadata, the videos, the thumbnails) and the updates of yt-dlp
           toEntities: [world]
           toPorts: [80, 443]
+
+    favorites:
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/component: favorites}
+      egress:
+        pinchflat:
+          toEndpoints:
+            pinchflat: ref:pinchflat
+          toPorts: [8945]
+        jellyfin: # jellyfin by its service (`jellyfin.jellyfin:8096`)
+          toEndpoints:
+            jellyfin:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": jellyfin, "k8s:app.kubernetes.io/instance": jellyfin, "k8s:app.kubernetes.io/component": jellyfin}
+          toPorts: [8096]
+        youtube: # the search of the videos
+          toEntities: [world]
+          toPorts: [443]
 
   fluxHelmReleases:
     pinchflat-postgresql:
@@ -63,6 +101,73 @@ resources:
         spec:
           chart: ./kube/charts/postgresql
 
+    pinchflat-pre:
+      dependsOn:
+        - name: app-external-secrets
+          namespace: external-secrets
+        - name: jellyfin-pre # the generated password of the `favorites` account and the right to read it
+          namespace: jellyfin
+        - name: app-secret-generator
+          namespace: secret-generator
+      values:
+        resources:
+          serviceAccounts:
+            jellyfin-reader:
+              automountServiceAccountToken: false
+
+          secretStores:
+            jellyfin:
+              provider:
+                kubernetes:
+                  remoteNamespace: jellyfin
+                  server:
+                    caProvider:
+                      type: ConfigMap
+                      name: kube-root-ca.crt
+                      key: ca.crt
+                  auth:
+                    serviceAccount:
+                      name: ref:jellyfin-reader
+
+          externalSecrets:
+            # password of the `favorites` user of jellyfin, generated by the jellyfin chart
+            pinchflat-jellyfin:
+              refreshInterval: 1h
+              secretStoreRef: ref:jellyfin
+              data:
+                password:
+                  secretKey: password
+                  remoteRef:
+                    key: jellyfin-favorites
+                    property: password
+
+          # the basic auth of the management API, used by the sidecar `api` and the job of the favorites
+          stringSecrets:
+            pinchflat-api:
+              fields:
+                username: {}
+                password: {}
+
+    # The public exposure by `expose` below, merged with the generated release: the management API goes through the oidc-proxy.
+    pinchflat-integration:
+      values:
+        resources:
+          httpRoutes:
+            pinchflat:
+              rules:
+                api:
+                  matches:
+                    api:
+                      path:
+                        type: PathPrefix
+                        value: /api
+                  backendRefs:
+                    proxy:
+                      name: ref:pinchflat
+                      port: 8946
+                  timeouts:
+                    request: 0s # creating a source fetches its metadata
+
     pinchflat:
       dependsOn:
         - ref:pinchflat-pre
@@ -71,6 +176,71 @@ resources:
           namespace: csi-nfs
       values:
         resources:
+          # the settings of the profiles that are managed (a field of the API of Pinchflat), see `files/profiles.sh`
+          configMaps:
+            pinchflat-profiles:
+              data:
+                Music-Videos.json: |
+                  {
+                    "name": "Music-Videos",
+                    "preferred_resolution": "2160p",
+                    "output_path_template": "Music-Videos/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ title }}` }}" }}/{{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "sub_langs": "en,fr",
+                    "download_subs": true,
+                    "embed_subs": true,
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_source_images": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "download_nfo": true,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                  }
+                Techno-Videos.json: |
+                  {
+                    "name": "Techno-Videos",
+                    "preferred_resolution": "2160p",
+                    "output_path_template": "Techno-Videos/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ title }}` }}" }}/{{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "sub_langs": "en,fr",
+                    "download_subs": true,
+                    "embed_subs": true,
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_source_images": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "download_nfo": true,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                  }
+                Interviews.json: |
+                  {
+                    "name": "Interviews",
+                    "preferred_resolution": "2160p",
+                    "output_path_template": "Interviews/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ upload_year }}` }}" }}/s{{ "{{ `{{ upload_year }}` }}" }}.e{{ "{{ `{{ upload_month }}` }}" }}{{ "{{ `{{ upload_day }}` }}" }} - {{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "sub_langs": "en,fr",
+                    "download_subs": true,
+                    "embed_subs": true,
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_source_images": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "download_nfo": true,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                  }
+                Techno.json: |
+                  {
+                    "name": "Techno",
+                    "preferred_resolution": "audio",
+                    "output_path_template": "Techno/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ title }}` }}" }}/{{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "sponsorblock_behaviour": "remove",
+                    "sponsorblock_remove_categories": ["sponsor", "selfpromo", "interaction", "music_offtopic"]
+                  }
+
           persistentVolumeClaims:
             pinchflat-config:
               storageClassName: longhorn-files
@@ -103,7 +273,7 @@ resources:
                   containers:
                     pinchflat:
                       name: pinchflat
-                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.11.3-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
                       ports:
                         http:
                           containerPort: 8945
@@ -118,7 +288,16 @@ resources:
                             name: pinchflat-postgresql-app
                             key: password
                         DATABASE_URL: ecto://app:$(DATABASE_PASSWORD)@pinchflat-postgresql-rw:5432/app
+                        BASIC_AUTH_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        BASIC_AUTH_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
                         SECURE_SESSION_COOKIE: "true" # the browser uses https
+                        EXPOSE_FEED_ENDPOINTS: "true"
                         # SSO with authelia, the callback is /auth/oidc/callback (fixed: the proxy headers would give the wrong scheme)
                         OIDC_ISSUER: https://authelia.{{ .Values.app.domain }}
                         OIDC_PROVIDER_NAME: Authelia
@@ -154,8 +333,87 @@ resources:
                         library:
                           name: library
                           mountPath: /downloads
-                          subPath: YouTube
+                    # the management API for the CLI: checks the id token of authelia, then calls Pinchflat with the basic auth
+                    api:
+                      name: api
+                      image: ghcr.io/becloudless/oidc-proxy:0.0.0 # placeholder until CI publishes the image
+                      ports:
+                        api:
+                          containerPort: 8946
+                      env:
+                        LISTEN_ADDRESS: :8946
+                        UPSTREAM_URL: http://127.0.0.1:8945
+                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
+                        OIDC_CLIENT_IDS: pinchflat-cli
+                        ALLOWED_GROUPS: app_pinchflat
+                        UPSTREAM_BASIC_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        UPSTREAM_BASIC_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
+                    # sets the media profiles, once Pinchflat answers (the image has bash, curl and jq)
+                    profiles:
+                      name: profiles
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                      command: [ bash, /scripts/profiles.sh ]
+                      # the pod fails only when all its containers ended: this one ends when Pinchflat does not answer
+                      restartPolicy: Never
+                      startupProbe:
+                        exec:
+                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8945/healthcheck" ]
+                        timeoutSeconds: 10
+                        failureThreshold: 60
+                      livenessProbe:
+                        exec:
+                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8945/healthcheck" ]
+                        timeoutSeconds: 10
+                      env:
+                        PORT: "8945"
+                        BASIC_AUTH_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        BASIC_AUTH_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                        profiles:
+                          name: profiles
+                          mountPath: /profiles
+                          readOnly: true
                   volumes:
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:pinchflat-scripts
+                    profiles:
+                      name: profiles
+                      configMap:
+                        name: ref:pinchflat-profiles
                     config:
                       name: config
                       persistentVolumeClaim:
@@ -170,9 +428,67 @@ resources:
               ports:
                 http:
                   port: 8945
+                api:
+                  port: 8946
+
+          # adds the music videos of the favorite tracks of Jellyfin as sources (`files/favorites.sh`, see the header)
+          cronJobs:
+            favorites:
+              schedule: "17 */6 * * *"
+              concurrencyPolicy: Forbid
+              jobTemplate:
+                spec:
+                  backoffLimit: 0
+                  activeDeadlineSeconds: 1800
+                  template:
+                    metadata:
+                      labels:
+                        app.kubernetes.io/component: favorites
+                    spec:
+                      restartPolicy: Never
+                      enableServiceLinks: false
+                      containers:
+                        favorites:
+                          name: favorites
+                          image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                          command: [ bash, /scripts/favorites.sh ]
+                          env:
+                            JELLYFIN_URL: http://jellyfin.jellyfin:8096 # by its service, the one of the policy
+                            JELLYFIN_USER: favorites
+                            JELLYFIN_PASSWORD:
+                              secretKeyRef:
+                                name: ref:pinchflat-jellyfin
+                                key: password
+                            PINCHFLAT_URL: http://pinchflat:8945
+                            BASIC_AUTH_USERNAME:
+                              secretKeyRef:
+                                name: ref:pinchflat-api
+                                key: username
+                            BASIC_AUTH_PASSWORD:
+                              secretKeyRef:
+                                name: ref:pinchflat-api
+                                key: password
+                            PROFILE: Music-Videos
+                            DRY_RUN: "false"
+                          securityContext:
+                            runAsUser: 1000
+                            runAsGroup: 1000
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            scripts:
+                              name: scripts
+                              mountPath: /scripts
+                              readOnly: true
+                      volumes:
+                        scripts:
+                          name: scripts
+                          configMap:
+                            name: ref:pinchflat-scripts
 
 expose:
-  pinchflat: # no forward auth: Pinchflat has its own SSO (the feeds and the API have their own authentication)
+  pinchflat: # no forward auth: Pinchflat has its own SSO (the API has its own authentication)
     port: 8945
     timeouts:
       request: 0s # the pages are LiveView (WebSocket)

@@ -26,6 +26,7 @@ alertmanager svg/alertmanager.svg
 authelia svg/authelia.svg
 element svg/element.svg
 forgejo svg/forgejo.svg
+frigate svg/frigate.svg
 grafana svg/grafana.svg
 immich svg/immich.svg
 jellyfin svg/jellyfin.svg

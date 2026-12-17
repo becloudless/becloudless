@@ -194,6 +194,12 @@ spec:
           subject:
           - - group:app_qbittorrent
         - domain:
+          - frigate.test.com
+          policy: two_factor
+          subject:
+          - - group:app_frigate
+          - - group:app_frigate_admin
+        - domain:
           - jellyfin.test.com
           policy: two_factor
           subject:
@@ -296,6 +302,12 @@ spec:
               - policy: two_factor
                 subject:
                 - group:app_paperless
+            pinchflat-cli_authz:
+              default_policy: deny
+              rules:
+              - policy: two_factor
+                subject:
+                - group:app_pinchflat
             pinchflat_authz:
               default_policy: deny
               rules:
@@ -371,6 +383,12 @@ spec:
                 subject:
                 - group:app_vikunja
           claims_policies:
+            cli:
+              id_token:
+              - email
+              - name
+              - groups
+              - preferred_username
             grafana:
               id_token:
               - email
@@ -568,6 +586,29 @@ spec:
             - profile
             - email
             token_endpoint_auth_method: client_secret_basic
+            userinfo_signed_response_alg: none
+          - access_token_signed_response_alg: none
+            authorization_policy: pinchflat-cli_authz
+            claims_policy: cli
+            client_id: pinchflat-cli
+            client_name: Pinchflat (CLI)
+            grant_types:
+            - authorization_code
+            pkce_challenge_method: S256
+            pre_configured_consent_duration: 1 year
+            public: true
+            redirect_uris:
+            - http://127.0.0.1:8200/callback
+            - http://127.0.0.1:18200/callback
+            require_pkce: true
+            response_types:
+            - code
+            scopes:
+            - openid
+            - profile
+            - email
+            - groups
+            token_endpoint_auth_method: none
             userinfo_signed_response_alg: none
           - access_token_signed_response_alg: none
             authorization_policy: seafile_authz
@@ -1227,6 +1268,10 @@ spec:
       referenceGrants:
         ext-authz:
           from:
+            frigate:
+              group: gateway.networking.k8s.io
+              kind: HTTPRoute
+              namespace: frigate
             homer:
               group: gateway.networking.k8s.io
               kind: HTTPRoute

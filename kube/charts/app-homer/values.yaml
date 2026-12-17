@@ -205,7 +205,7 @@ resources:
                     # keeps a font `icon`, like whoami).
                     {{- $a := .Values.app.enabledApps | default list }}
                     services:
-                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) (has "pinchflat" $a) }}
+                      {{- if or (has "jellyfin" $a) (has "seerr" $a) (has "immich" $a) }}
                       - name: "Media"
                         icon: "fas fa-photo-video"
                         items:
@@ -230,15 +230,8 @@ resources:
                             url: https://immich.{{ .Values.app.domain }}
                             class: access-immich
                           {{- end }}
-                          {{- if has "pinchflat" $a }}
-                          - name: Pinchflat
-                            subtitle: YouTube downloads
-                            logo: assets/logos/pinchflat.png
-                            url: https://pinchflat.{{ .Values.app.domain }}
-                            class: access-pinchflat
-                          {{- end }}
                       {{- end }}
-                      {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) (has "qbittorrent" $a) }}
+                      {{- if or (has "sonarr" $a) (has "radarr" $a) (has "lidarr" $a) (has "prowlarr" $a) (has "qbittorrent" $a) (has "pinchflat" $a) }}
                       - name: "Download"
                         icon: "fas fa-download"
                         items:
@@ -277,6 +270,23 @@ resources:
                             url: https://qbittorrent.{{ .Values.app.domain }}
                             class: access-qbittorrent
                           {{- end }}
+                          {{- if has "pinchflat" $a }}
+                          - name: Pinchflat
+                            subtitle: YouTube
+                            logo: assets/logos/pinchflat.png
+                            url: https://pinchflat.{{ .Values.app.domain }}
+                            class: access-pinchflat
+                          {{- end }}
+                      {{- end }}
+                      {{- if has "frigate" $a }}
+                      - name: "Security"
+                        icon: "fas fa-video"
+                        items:
+                          - name: Frigate
+                            subtitle: Cameras and recordings
+                            logo: assets/logos/frigate.svg
+                            url: https://frigate.{{ .Values.app.domain }}
+                            class: access-frigate
                       {{- end }}
                       {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) }}
                       - name: "Personal"
@@ -420,6 +430,7 @@ resources:
                         "alertmanager" "app_alertmanager"
                         "element" "app_tuwunel"
                         "forgejo" "app_forgejo"
+                        "frigate" "app_frigate|app_frigate_admin"
                         "grafana" "app_grafana"
                         "immich" "app_immich|app_immich_one_factor"
                         "jellyfin" "app_jellyfin"

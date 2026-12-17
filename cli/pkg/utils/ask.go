@@ -26,6 +26,24 @@ func AskConfirm(question string) (bool, error) {
 	return strings.TrimSpace(answer) == "yes", nil
 }
 
+// AskLine returns the non-empty answer of the user
+func AskLine(question string) (string, error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", errs.With("An answer is required but stdin is not a terminal")
+	}
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Print(question + ": ")
+		answer, err := reader.ReadString('\n')
+		if err != nil {
+			return "", errs.WithE(err, "Failed to read answer")
+		}
+		if answer = strings.TrimSpace(answer); answer != "" {
+			return answer, nil
+		}
+	}
+}
+
 // AskChoice returns the selected item of choices
 func AskChoice(question string, choices []string) (string, error) {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {

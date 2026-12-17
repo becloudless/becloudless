@@ -17,13 +17,23 @@ in
       default = 12;
       description = "Number of snapshots kept on each master (the oldest are removed).";
     };
+    restoreNode = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = ''
+        The number of the master that restores its newest snapshot when all the masters lost their memory together (no etcd member answers):
+        it starts a cluster of one member from it and the other masters join it, as when they reboot. Only this node ever restores (two
+        would make two clusters): when it is lost for good, set another one. The snapshot is the one of the node, up to `interval` old.
+      '';
+    };
   };
 
   # A snapshot of the local etcd member, on each master. `unsafe-no-fsync` (see kube.nix) makes the members lose what the OS did not flush when
   # a node crashes, and the whole cluster state with it when they all do: a snapshot is written then fsynced (and checked) so it survives,
   # and there is one per master, on 5 different hosts. Stored in `${snapshotDir}` (persisted, root only), compressed with zstd.
   #
-  # Restore, with the apiservers and etcd stopped on all the masters (kubelet stopped, the static pods removed): on each master,
+  # The restore of a loss of all the masters is automatic (`restoreNode`, see `etcdJoinExistingClusterScript`). By hand, with the apiservers
+  # and etcd stopped on all the masters (kubelet stopped, the static pods removed): on each master,
   #   zstd -d <snapshot>.db.zst -o /tmp/etcd.db
   #   etcdutl snapshot restore /tmp/etcd.db --name <lmrN> --initial-cluster <the `initial-cluster` of kubeadm.yaml> \
   #     --initial-advertise-peer-urls https://<ip>:2380 --data-dir /var/lib/etcd-restored

@@ -8,6 +8,8 @@
 #    the web UI. The users of the groups `app_jellyfin` are created at their first login, those of `adm_jellyfin` (gained on demand with app-su) are administrators.
 #    SSO works in the web UI (and Quick Connect for the other clients), the TV and mobile apps use the local users (a user created by
 #    SSO has a random password, set one in its profile). An SSO user with the name of an existing user (`admin`) takes its permissions.
+#  - the hidden administrator `favorites` (password generated in `jellyfin-favorites`) is for the job of app-pinchflat that adds the music videos
+#    of the favorite tracks: only an administrator can read the favorites of the other users.
 # The library of the NAS (claim `jellyfin-library` of the StorageClass `nfs-media`, app-csi-nfs) is mounted read only at `/data/Media`, the
 # same path as Radarr and Sonarr: add the libraries in the UI (`/data/Media/Movies`, `/data/Media/Series`, ...). Any node can run the pod. When the
 # mount goes stale (the NAS restarted with other file handles) the liveness probe fails, and as the container has `restartPolicy: Never` the pod fails
@@ -33,6 +35,11 @@ resources:
           fromEndpoints:
             seerr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": seerr, "k8s:app.kubernetes.io/instance": seerr, "k8s:app.kubernetes.io/component": seerr}
+          toPorts: [8096]
+        pinchflat-favorites: # the job that adds the music videos of the favorite tracks (app-pinchflat)
+          fromEndpoints:
+            pinchflat-favorites:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": pinchflat, "k8s:app.kubernetes.io/component": favorites}
           toPorts: [8096]
       egress:
         authelia: # the OIDC issuer is the public address of authelia
@@ -101,6 +108,11 @@ resources:
               fields:
                 FFMPEG_OVER_IP_SERVER_AUTH_SECRET: {}
 
+            # password of the `favorites` administrator, which the job of app-pinchflat uses to read the favorites of the users
+            jellyfin-favorites:
+              fields:
+                password: {}
+
           # lets seerr (its SecretStore) read the password of the administrator, and only this secret
           roles:
             seerr-secrets-reader:
@@ -111,6 +123,15 @@ resources:
                   resourceNames: [ jellyfin-admin ]
                   verbs: [ get ]
 
+            # lets pinchflat (its SecretStore) read the password of the `favorites` administrator, and only this secret
+            pinchflat-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ jellyfin-favorites ]
+                  verbs: [ get ]
+
           roleBindings:
             seerr-secrets-reader:
               roleRef: ref:seerr-secrets-reader
@@ -119,6 +140,14 @@ resources:
                   kind: ServiceAccount
                   name: jellyfin-reader
                   namespace: seerr
+
+            pinchflat-secrets-reader:
+              roleRef: ref:pinchflat-secrets-reader
+              subjects:
+                jellyfin-reader:
+                  kind: ServiceAccount
+                  name: jellyfin-reader
+                  namespace: pinchflat
 
     jellyfin:
       dependsOn:
@@ -236,6 +265,11 @@ resources:
                         JELLYFIN_PASSWORD:
                           secretKeyRef:
                             name: ref:jellyfin-admin
+                            key: password
+                        FAVORITES_USER: favorites
+                        FAVORITES_PASSWORD:
+                          secretKeyRef:
+                            name: ref:jellyfin-favorites
                             key: password
                         PUBLIC_URL: https://jellyfin.{{ .Values.app.domain }}
                         SERVER_NAME: "{{ .Values.app.name }}"

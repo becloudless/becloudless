@@ -2,12 +2,10 @@ package su
 
 import (
 	"context"
-	"os"
-	"os/exec"
 	"time"
 
-	"github.com/becloudless/becloudless/pkg/git"
 	"github.com/becloudless/becloudless/pkg/kube"
+	"github.com/becloudless/becloudless/pkg/oidclogin"
 	pkgsu "github.com/becloudless/becloudless/pkg/su"
 	"github.com/n0rad/go-erlog/errs"
 	"github.com/spf13/cobra"
@@ -83,23 +81,12 @@ The domain is the one of the repository config, or --domain. The groups of the n
 
 // login logs in with the browser (authelia) and returns the client of app-su.
 func login(ctx context.Context, domain string) (*pkgsu.Client, error) {
-	configDomain := ""
-	if repository, err := git.OpenRepository("."); err == nil {
-		if bclConfig, err := kube.GetBclConfig(repository); err == nil {
-			configDomain = bclConfig.Global.Domain
-		}
-	}
-	resolved, err := kube.OIDCDomain(domain, configDomain, "")
+	resolved, err := kube.OIDCDomainOfRepository(domain)
 	if err != nil {
 		return nil, err
 	}
 
-	token, err := pkgsu.Login(ctx, kube.OIDCIssuerURL(resolved), func(authorizationURL string) {
-		_, _ = os.Stderr.WriteString("Open in the browser if it does not open: " + authorizationURL + "\n")
-		if opener, err := exec.LookPath("xdg-open"); err == nil {
-			_ = exec.Command(opener, authorizationURL).Start()
-		}
-	})
+	token, err := oidclogin.Login(ctx, oidclogin.Options{IssuerURL: kube.OIDCIssuerURL(resolved), ClientID: pkgsu.ClientID, Show: oidclogin.ShowInBrowser})
 	if err != nil {
 		return nil, errs.WithE(err, "Failed to log in")
 	}

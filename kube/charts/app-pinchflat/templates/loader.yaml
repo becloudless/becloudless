@@ -1,1 +1,4 @@
+{{- /* `profiles.sh` sets the media profiles of the ConfigMap `pinchflat-profiles`, `favorites.sh` is the CronJob of the favorites, see the header of values.yaml */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "pinchflat" "configMap" "pinchflat-scripts" "files" (list "profiles.sh" "favorites.sh")) }}
+
 {{- include "app.loader.all" $ }}

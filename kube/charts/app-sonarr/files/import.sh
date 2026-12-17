@@ -101,9 +101,12 @@ season_episodes() { # file name: "season|episode episode..."
   if [ -n "$s" ]; then
     season=$(sed -E 's/^[sS]0*([0-9]+).*/\1/' <<< "$s")
     eps=$(grep -oiE 'e[0-9]+' <<< "$s" | sed -E 's/^[eE]0*//' | tr '\n' ' ')
-  elif s=$(grep -oE '(^|[^0-9a-zA-Z])[0-9]{1,2}x[0-9]{2,3}([^0-9]|$)' <<< "$base" | head -1) && [ -n "$s" ]; then
+  elif s=$(grep -oE '(^|[^0-9a-zA-Z])[sS]?[0-9]{1,2}x[0-9]{2,3}([^0-9]|$)' <<< "$base" | head -1) && [ -n "$s" ]; then # `1x01`, `s02x01`
     season=$(sed -E 's/^[^0-9]*0*([0-9]+)x.*/\1/' <<< "$s")
     eps=$(sed -E 's/^[^0-9]*[0-9]+x0*([0-9]+).*/\1/' <<< "$s")
+  elif s=$(grep -oiE '(^|[^0-9a-zA-Z])[0-9]{1,2}e[0-9]{2,3}([^0-9]|$)' <<< "$base" | head -1) && [ -n "$s" ]; then # `Les.Experts.02E01.Title`: no `S`
+    season=$(sed -E 's/^[^0-9]*0*([0-9]+)[eE].*/\1/' <<< "$s")
+    eps=$(sed -E 's/^[^0-9]*[0-9]+[eE]0*([0-9]+).*/\1/' <<< "$s")
   else
     roman=$(grep -oiE '(livre|book|saison|season)[ ._-]*([ivx]+|[0-9]+)' <<< "$base" | head -1 | sed -E 's/^[a-zA-Z]+[ ._-]*//')
     eps=$(grep -oiE '(ep|episode|part|partie)[ ._-]*[0-9]+' <<< "$base" | head -1 | grep -oE '[0-9]+$' | sed -E 's/^0+//')
@@ -114,6 +117,30 @@ season_episodes() { # file name: "season|episode episode..."
     esac
   fi
   printf '%s|%s\n' "$season" "$eps"
+}
+
+# `<series>/Starsky et Hutch Saison 1/01 Pilote-e9e9b8fa.mkv`: the episode is the number the name starts with, the season is the one in the name of its folder
+numbered_episode() { # file path: "season|episode"
+  local base dir re='(saison|season)[ ._-]*([0-9]{1,2})([^0-9]|$)'
+  base=$(basename "$1")
+  dir=$(basename "$(dirname "$1")")
+  [[ ${base,,} =~ ^((episode|ep)[\ ._-]*)?([0-9]{1,3})([^0-9a-zA-Z]|$) ]] || return 1
+  local episode=$((10#${BASH_REMATCH[3]}))
+  [[ ${dir,,} =~ $re ]] || return 1
+  printf '%s|%s\n' "$((10#${BASH_REMATCH[2]}))" "$episode"
+}
+
+# `101.Cosmos.A.Spacetime.Odyssey...`: the name starts with the season (one digit) and the episode (two digits)
+prefixed_episode() { # file path: "season|episode"
+  [[ $(basename "$1") =~ ^([0-9])([0-9]{2})[\ ._-] ]] || return 1
+  printf '%s|%s\n' "${BASH_REMATCH[1]}" "$((10#${BASH_REMATCH[2]}))"
+}
+
+# `PO - 01-01&02 - Title`: the initials of the series, then the season and the episodes joined by `&`
+dashed_episode() { # file path: "season|episode episode..."
+  [[ $(basename "$1") =~ ^[A-Za-z]+\ -\ ([0-9]{1,2})-([0-9]{2}(\&[0-9]{2})*)\ -\  ]] || return 1
+  local eps=${BASH_REMATCH[2]}
+  printf '%s|%s\n' "$((10#${BASH_REMATCH[1]}))" "$(tr '&' ' ' <<< "$eps" | sed -E 's/(^| )0+([0-9])/\1\2/g')"
 }
 
 assigned=
@@ -157,7 +184,7 @@ while read -r entry; do
       attempt=$(call GET "/parse?title=$(uri "$candidate")") || continue
       if [ "$(jq -r '.series.id // empty' <<< "$attempt")" = "$id" ] && [ "$(jq '.episodes | length' <<< "$attempt")" != 0 ]; then parsed=$attempt; break; fi
     done
-    if [ -z "$parsed" ] && se=$(season_episodes "$base"); then
+    if [ -z "$parsed" ] && { se=$(season_episodes "$base") || se=$(numbered_episode "$file") || se=$(prefixed_episode "$file") || se=$(dashed_episode "$file"); }; then
       if [ -z "${eplist:-}" ] || [ "${eplist_id:-}" != "$id" ]; then
         eplist=
         for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do # a series just added gets its episodes from TheTVDB a little later

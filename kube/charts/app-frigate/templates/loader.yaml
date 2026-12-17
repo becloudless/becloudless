@@ -1,0 +1,4 @@
+{{- /* `merge-config.py` makes the configuration file at each start (init container `config`), see the header of values.yaml */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "frigate" "configMap" "frigate-scripts" "files" (list "merge-config.py")) }}
+
+{{- include "app.loader.all" $ }}
