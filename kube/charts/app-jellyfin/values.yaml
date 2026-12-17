@@ -239,22 +239,11 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                  containers:
                     # completes the setup wizard and configures the SSO (see the header of this file), once jellyfin has started
                     configure:
                       name: configure
                       image: docker.io/library/node:26.13.1-alpine
-                      restartPolicy: Never # ends when Jellyfin does not answer, so that the pod can fail
-                      startupProbe:
-                        exec:
-                          command: [ wget, -q, -O, /dev/null, "http://127.0.0.1:8096/health" ]
-                        timeoutSeconds: 10
-                        periodSeconds: 10
-                        failureThreshold: 60 # 10min, like jellyfin
-                      livenessProbe:
-                        exec:
-                          command: [ wget, -q, -O, /dev/null, "http://127.0.0.1:8096/health" ]
-                        timeoutSeconds: 10
+                      restartPolicy: Always
                       command:
                         - sh
                         - -c
@@ -293,6 +282,7 @@ resources:
                           name: scripts
                           mountPath: /scripts
                           readOnly: true
+                  containers:
                     jellyfin:
                       name: jellyfin
                       image: ghcr.io/becloudless/jellyfin:1.261111.1207
@@ -314,9 +304,7 @@ resources:
                       startupProbe:
                         periodSeconds: 10
                         failureThreshold: 60 # 10min, a huge library on low hardware can be slow to start
-                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount: the NFS mount of the media
-                      # is stale when the server restarted with other file handles (`test` gets ESTALE). The pod fails only when all its
-                      # containers ended, so `configure` ends too when Jellyfin does not answer (see below)
+                      # A failed NFS probe or a container exit replaces the pod and its mount; the native sidecar stops with it.
                       restartPolicy: Never
                       livenessProbe:
                         exec:

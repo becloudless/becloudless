@@ -630,61 +630,6 @@ spec:
                 policy.bcl.tf/skipPodSetHostUsers: "true"
             spec:
               containers:
-                connect:
-                  command:
-                  - bash
-                  - /scripts/connect.sh
-                  env:
-                    API_KEY:
-                      secretKeyRef:
-                        key: api-key
-                        name: ref:radarr-api
-                    CATEGORY: radarr
-                    CATEGORY_FIELD: movieCategory
-                    NAMING: '{"renameMovies": true, "movieFolderFormat": "{Movie Title}
-                      ({Release Year})", "standardMovieFormat": "{Original Filename}"}'
-                    PORT: "7878"
-                    QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
-                    ROOT_FOLDERS: /data/Media/Movies /data/Media/Anime-Movies
-                  image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls172
-                  livenessProbe:
-                    exec:
-                      command:
-                      - curl
-                      - -fs
-                      - -m
-                      - "5"
-                      - http://127.0.0.1:7878/ping
-                    timeoutSeconds: 10
-                  name: connect
-                  restartPolicy: Never
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    runAsGroup: 1000
-                    runAsUser: 1000
-                  startupProbe:
-                    exec:
-                      command:
-                      - curl
-                      - -fs
-                      - -m
-                      - "5"
-                      - http://127.0.0.1:7878/ping
-                    failureThreshold: 60
-                    timeoutSeconds: 10
-                  volumeMounts:
-                    downloads:
-                      mountPath: /data/downloads
-                      name: downloads
-                    library:
-                      mountPath: /data/Media
-                      name: library
-                    scripts:
-                      mountPath: /scripts
-                      name: scripts
-                      readOnly: true
                 radarr:
                   command:
                   - /app/radarr/bin/Radarr
@@ -746,6 +691,43 @@ spec:
                     library:
                       mountPath: /data/Media
                       name: library
+              initContainers:
+                connect:
+                  command:
+                  - bash
+                  - /scripts/connect.sh
+                  env:
+                    API_KEY:
+                      secretKeyRef:
+                        key: api-key
+                        name: ref:radarr-api
+                    CATEGORY: radarr
+                    CATEGORY_FIELD: movieCategory
+                    NAMING: '{"renameMovies": true, "movieFolderFormat": "{Movie Title}
+                      ({Release Year})", "standardMovieFormat": "{Original Filename}"}'
+                    PORT: "7878"
+                    QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
+                    ROOT_FOLDERS: /data/Media/Movies /data/Media/Anime-Movies
+                  image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls172
+                  name: connect
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
+                    library:
+                      mountPath: /data/Media
+                      name: library
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch

@@ -288,6 +288,72 @@ resources:
                   securityContext:
                     fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
                     fsGroupChangePolicy: OnRootMismatch
+                  initContainers:
+                    # the management API for the CLI: checks the id token of authelia, then calls Pinchflat with the basic auth
+                    api:
+                      name: api
+                      restartPolicy: Always
+                      image: ghcr.io/becloudless/oidc-proxy:1.261217.1 # placeholder until CI publishes the image
+                      ports:
+                        api:
+                          containerPort: 8946
+                      env:
+                        LISTEN_ADDRESS: :8946
+                        UPSTREAM_URL: http://127.0.0.1:8945
+                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
+                        OIDC_CLIENT_IDS: bcl-cli
+                        ALLOWED_GROUPS: app_pinchflat
+                        UPSTREAM_BASIC_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        UPSTREAM_BASIC_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      startupProbe: # the proxy must not delay Pinchflat startup
+                        enabled: false
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
+                    # sets the media profiles, once Pinchflat answers (the image has bash, curl and jq)
+                    profiles:
+                      name: profiles
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                      command: [ bash, /scripts/profiles.sh ]
+                      restartPolicy: Always
+                      env:
+                        PORT: "8945"
+                        BASIC_AUTH_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        BASIC_AUTH_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                        profiles:
+                          name: profiles
+                          mountPath: /profiles
+                          readOnly: true
                   containers:
                     pinchflat:
                       name: pinchflat
@@ -351,78 +417,6 @@ resources:
                         library:
                           name: library
                           mountPath: /downloads
-                    # the management API for the CLI: checks the id token of authelia, then calls Pinchflat with the basic auth
-                    api:
-                      name: api
-                      image: ghcr.io/becloudless/oidc-proxy:1.261217.1 # placeholder until CI publishes the image
-                      ports:
-                        api:
-                          containerPort: 8946
-                      env:
-                        LISTEN_ADDRESS: :8946
-                        UPSTREAM_URL: http://127.0.0.1:8945
-                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
-                        OIDC_CLIENT_IDS: bcl-cli
-                        ALLOWED_GROUPS: app_pinchflat
-                        UPSTREAM_BASIC_USERNAME:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: username
-                        UPSTREAM_BASIC_PASSWORD:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: password
-                      probe:
-                        httpGet:
-                          path: /healthz
-                      securityContext:
-                        runAsUser: 1000
-                        runAsGroup: 1000
-                        readOnlyRootFilesystem: true
-                        capabilities:
-                          drop:
-                            all: ALL
-                    # sets the media profiles, once Pinchflat answers (the image has bash, curl and jq)
-                    profiles:
-                      name: profiles
-                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
-                      command: [ bash, /scripts/profiles.sh ]
-                      # the pod fails only when all its containers ended: this one ends when Pinchflat does not answer
-                      restartPolicy: Never
-                      startupProbe:
-                        exec:
-                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8945/healthcheck" ]
-                        timeoutSeconds: 10
-                        failureThreshold: 60
-                      livenessProbe:
-                        exec:
-                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8945/healthcheck" ]
-                        timeoutSeconds: 10
-                      env:
-                        PORT: "8945"
-                        BASIC_AUTH_USERNAME:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: username
-                        BASIC_AUTH_PASSWORD:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: password
-                      securityContext:
-                        runAsUser: 1000
-                        runAsGroup: 1000
-                        capabilities:
-                          drop:
-                            all: ALL
-                      volumeMounts:
-                        scripts:
-                          name: scripts
-                          mountPath: /scripts
-                          readOnly: true
-                        profiles:
-                          name: profiles
-                          mountPath: /profiles
-                          readOnly: true
                   volumes:
                     scripts:
                       name: scripts

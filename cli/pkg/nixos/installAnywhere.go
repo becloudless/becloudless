@@ -263,30 +263,21 @@ type systemSelection struct {
 	idMismatch bool
 }
 
-func listSystems(repo *bcl.Infra, localRunner *runner.LocalRunner) ([]string, error) {
-	flakeShow, err := localRunner.ExecCmdGetStdout(
+func listSystems(nixosDir string, localRunner *runner.LocalRunner) ([]string, error) {
+	systemsJSON, err := localRunner.ExecCmdGetStdout(
 		"nix",
 		"--extra-experimental-features", "nix-command flakes",
-		"flake",
-		"show",
-		repo.GetNixosDir(),
+		"eval",
+		nixosDir+"#nixosConfigurations",
 		"--json",
-		"--all-systems")
+		"--apply", "builtins.attrNames")
 	if err != nil {
 		return nil, errs.WithE(err, "Listing hosts declared in nix failed")
 	}
 
-	flake := struct {
-		NixosConfigurations map[string]any `json:"nixosConfigurations"`
-	}{}
-
-	if err := json.Unmarshal([]byte(flakeShow), &flake); err != nil {
+	var names []string
+	if err := json.Unmarshal([]byte(systemsJSON), &names); err != nil {
 		return nil, errs.WithE(err, "Failed to list nixos configurations")
-	}
-
-	names := make([]string, 0, len(flake.NixosConfigurations))
-	for name := range flake.NixosConfigurations {
-		names = append(names, name)
 	}
 	slices.Sort(names)
 	return names, nil
@@ -311,7 +302,7 @@ func declaredSystemId(repo *bcl.Infra, localRunner *runner.LocalRunner, systemNa
 
 // selectSystem uses the requested system, else the only system whose optional bcl.system.id matches the target, else asks
 func selectSystem(repo *bcl.Infra, localRunner *runner.LocalRunner, info SystemInfo, requested string, assumeYes bool) (systemSelection, error) {
-	names, err := listSystems(repo, localRunner)
+	names, err := listSystems(repo.GetNixosDir(), localRunner)
 	if err != nil {
 		return systemSelection{}, err
 	}

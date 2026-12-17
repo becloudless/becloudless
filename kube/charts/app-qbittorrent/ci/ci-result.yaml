@@ -461,55 +461,6 @@ spec:
                 workload.bcl.tf/tun: ""
             spec:
               containers:
-                fim-sweep:
-                  command:
-                  - python3
-                  - /scripts/fim-finished.py
-                  - --sweep
-                  env:
-                    CATEGORIES: radarr sonarr
-                    PYTHONUNBUFFERED: "1"
-                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
-                  name: fim-sweep
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    runAsGroup: 1000
-                    runAsUser: 1000
-                  volumeMounts:
-                    downloads:
-                      mountPath: /data/downloads
-                      name: downloads
-                      readOnly: true
-                    fim:
-                      mountPath: /fim
-                      name: fim
-                    scripts:
-                      mountPath: /scripts
-                      name: scripts
-                      readOnly: true
-                free-space:
-                  command:
-                  - python3
-                  - /scripts/free-space.py
-                  env:
-                    MIN_AGE_HOURS: "2"
-                    MIN_FREE_GB: "50"
-                    PYTHONUNBUFFERED: "1"
-                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
-                  name: free-space
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    runAsGroup: 1000
-                    runAsUser: 1000
-                  volumeMounts:
-                    scripts:
-                      mountPath: /scripts
-                      name: scripts
-                      readOnly: true
                 qbittorrent:
                   env:
                     CATEGORIES: radarr sonarr
@@ -555,22 +506,6 @@ spec:
                       mountPath: /scripts
                       name: scripts
                       readOnly: true
-                tun2socks:
-                  env:
-                    LOGLEVEL: warn
-                    MTU: "1380"
-                    PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
-                    TUN_EXCLUDED_ROUTES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-                  image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
-                  name: tun2socks
-                  securityContext:
-                    capabilities:
-                      add:
-                        admin: NET_ADMIN
-                      drop:
-                        all: ALL
-                    runAsNonRoot: false
-                    runAsUser: 0
               initContainers:
                 config:
                   command:
@@ -615,6 +550,74 @@ spec:
                     fim:
                       mountPath: /fim
                       name: fim
+                fim-sweep:
+                  command:
+                  - python3
+                  - /scripts/fim-finished.py
+                  - --sweep
+                  env:
+                    CATEGORIES: radarr sonarr
+                    PYTHONUNBUFFERED: "1"
+                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
+                  name: fim-sweep
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    downloads:
+                      mountPath: /data/downloads
+                      name: downloads
+                      readOnly: true
+                    fim:
+                      mountPath: /fim
+                      name: fim
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
+                free-space:
+                  command:
+                  - python3
+                  - /scripts/free-space.py
+                  env:
+                    MIN_AGE_HOURS: "2"
+                    MIN_FREE_GB: "50"
+                    PYTHONUNBUFFERED: "1"
+                  image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
+                  name: free-space
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
+                tun2socks:
+                  env:
+                    LOGLEVEL: warn
+                    MTU: "1380"
+                    PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
+                    TUN_EXCLUDED_ROUTES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+                  image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
+                  name: tun2socks
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      add:
+                        admin: NET_ADMIN
+                      drop:
+                        all: ALL
+                    runAsNonRoot: false
+                    runAsUser: 0
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch

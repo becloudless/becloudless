@@ -1,0 +1,40 @@
+suite: Pinchflat pod lifecycle
+templates: [loader.yaml]
+set:
+  app.domain: test.com
+  app.name: test
+  app.lldapdn: dc=test,dc=com
+tests:
+  - it: replaces the pod after the main container exits or its NFS probe fails
+    asserts:
+      - equal:
+          path: spec.values.resources.deployments.pinchflat.template.spec.containers.pinchflat.restartPolicy
+          value: Never
+        documentSelector: &workload
+          path: spec.values.resources.deployments.pinchflat.template.spec.containers.pinchflat.name
+          value: pinchflat
+      - equal:
+          path: spec.values.resources.deployments.pinchflat.template.spec.containers.pinchflat.livenessProbe.exec.command
+          value: [sh, -c, "ls /downloads > /dev/null && curl -fs -m 5 http://127.0.0.1:8945/healthcheck"]
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.pinchflat.template.spec.containers.api
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.pinchflat.template.spec.containers.profiles
+        documentSelector: *workload
+      - equal:
+          path: spec.values.resources.deployments.pinchflat.template.spec.initContainers.api.restartPolicy
+          value: Always
+        documentSelector: *workload
+      - equal:
+          path: spec.values.resources.deployments.pinchflat.template.spec.initContainers.api.startupProbe.enabled
+          value: false
+        documentSelector: *workload
+      - equal:
+          path: spec.values.resources.deployments.pinchflat.template.spec.initContainers.profiles.restartPolicy
+          value: Always
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.pinchflat.template.spec.initContainers.profiles.startupProbe
+        documentSelector: *workload

@@ -1,0 +1,29 @@
+suite: Jellyfin pod lifecycle
+templates: [loader.yaml]
+set:
+  app.domain: test.com
+  app.name: test
+  app.lldapdn: dc=test,dc=com
+tests:
+  - it: replaces the pod after the main container exits or its NFS probe fails
+    asserts:
+      - equal:
+          path: spec.values.resources.deployments.jellyfin.template.spec.containers.jellyfin.restartPolicy
+          value: Never
+        documentSelector: &workload
+          path: spec.values.resources.deployments.jellyfin.template.spec.containers.jellyfin.name
+          value: jellyfin
+      - equal:
+          path: spec.values.resources.deployments.jellyfin.template.spec.containers.jellyfin.livenessProbe.exec.command
+          value: [sh, -c, "test -d /data/Media"]
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.jellyfin.template.spec.containers.configure
+        documentSelector: *workload
+      - equal:
+          path: spec.values.resources.deployments.jellyfin.template.spec.initContainers.configure.restartPolicy
+          value: Always
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.jellyfin.template.spec.initContainers.configure.startupProbe
+        documentSelector: *workload

@@ -186,54 +186,11 @@ resources:
                         fim:
                           name: fim
                           mountPath: /fim
-                  containers:
-                    qbittorrent:
-                      name: qbittorrent
-                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
-                      ports:
-                        http:
-                          containerPort: 8080
-                        peers-tcp:
-                          containerPort: 6881
-                        peers-udp:
-                          containerPort: 6881
-                          protocol: UDP
-                      env:
-                        TZ: Europe/Paris
-                        QBT_LEGAL_NOTICE: confirm
-                        CATEGORIES: radarr sonarr # the torrents that fim sums when they finish (the one of the hook)
-                      probe:
-                        tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
-                      # `Never` + a failing probe = the pod fails and the ReplicaSet makes a new one with a new mount. The probe fails
-                      # when the NFS mount is stale (`test` gets ESTALE, the server restarted with other file handles)
-                      restartPolicy: Never
-                      livenessProbe:
-                        exec:
-                          command: [ sh, -c, "ls /data/downloads > /dev/null" ]
-                        timeoutSeconds: 10
-                      securityContext:
-                        runAsUser: 1000
-                        runAsGroup: 1000
-                        capabilities:
-                          drop:
-                            all: ALL
-                      volumeMounts:
-                        config:
-                          name: config
-                          mountPath: /config
-                        downloads:
-                          name: downloads
-                          mountPath: /data/downloads
-                        fim:
-                          name: fim
-                          mountPath: /fim
-                        scripts:
-                          name: scripts
-                          mountPath: /scripts
-                          readOnly: true
-                    # removes the oldest finished torrents (with their files) while the free space of the downloads is under `MIN_FREE_GB`
+                    # Native sidecars stop when qBittorrent exits, allowing the pod to fail and be replaced.
+                    # Removes old finished torrents when free space is low.
                     free-space:
                       name: free-space
+                      restartPolicy: Always
                       image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
                       command: [ python3, /scripts/free-space.py ]
                       env:
@@ -254,6 +211,7 @@ resources:
                     # sums the video files of the finished torrents that the hook did not (see the header)
                     fim-sweep:
                       name: fim-sweep
+                      restartPolicy: Always
                       image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
                       command: [ python3, /scripts/fim-finished.py, --sweep ]
                       env:
@@ -281,6 +239,7 @@ resources:
                     # sockets are marked and keep the main table, the private ranges too)
                     tun2socks:
                       name: tun2socks
+                      restartPolicy: Always
                       image: ghcr.io/xjasonlyu/tun2socks:v2.7.0
                       env:
                         PROXY: socks5://edge-egress.edge.svc.cluster.local:1080
@@ -295,6 +254,50 @@ resources:
                             all: ALL
                           add:
                             admin: NET_ADMIN
+                  containers:
+                    qbittorrent:
+                      name: qbittorrent
+                      image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
+                      ports:
+                        http:
+                          containerPort: 8080
+                        peers-tcp:
+                          containerPort: 6881
+                        peers-udp:
+                          containerPort: 6881
+                          protocol: UDP
+                      env:
+                        TZ: Europe/Paris
+                        QBT_LEGAL_NOTICE: confirm
+                        CATEGORIES: radarr sonarr # the torrents that fim sums when they finish (the one of the hook)
+                      probe:
+                        tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
+                      # `Never` replaces the pod after a crash, OOM or stale NFS liveness failure, giving it a new mount.
+                      restartPolicy: Never
+                      livenessProbe:
+                        exec:
+                          command: [ sh, -c, "ls /data/downloads > /dev/null" ]
+                        timeoutSeconds: 10
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                        fim:
+                          name: fim
+                          mountPath: /fim
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
                   volumes:
                     config:
                       name: config

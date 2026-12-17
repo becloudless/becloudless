@@ -1,0 +1,55 @@
+suite: qBittorrent pod lifecycle
+templates:
+  - loader.yaml
+set:
+  app.domain: test.com
+  app.name: test
+  app.lldapdn: dc=test,dc=com
+tests:
+  - it: replaces the pod after the main container exits or its NFS probe fails
+    asserts:
+      - notExists:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.fim-sweep
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - notExists:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.free-space
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - notExists:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.tun2socks
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - equal:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.restartPolicy
+          value: Never
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - equal:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.livenessProbe.exec.command
+          value: [sh, -c, "ls /data/downloads > /dev/null"]
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - equal:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.initContainers.fim-sweep.restartPolicy
+          value: Always
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - equal:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.initContainers.free-space.restartPolicy
+          value: Always
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent
+      - equal:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.initContainers.tun2socks.restartPolicy
+          value: Always
+        documentSelector:
+          path: spec.values.resources.deployments.qbittorrent.template.spec.containers.qbittorrent.name
+          value: qbittorrent

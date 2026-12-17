@@ -514,36 +514,6 @@ spec:
                 policy.bcl.tf/skipPodSetHostUsers: "true"
             spec:
               containers:
-                api:
-                  env:
-                    ALLOWED_GROUPS: app_pinchflat
-                    LISTEN_ADDRESS: :8946
-                    OIDC_CLIENT_IDS: bcl-cli
-                    OIDC_ISSUER_URL: https://authelia.test.com
-                    UPSTREAM_BASIC_PASSWORD:
-                      secretKeyRef:
-                        key: password
-                        name: ref:pinchflat-api
-                    UPSTREAM_BASIC_USERNAME:
-                      secretKeyRef:
-                        key: username
-                        name: ref:pinchflat-api
-                    UPSTREAM_URL: http://127.0.0.1:8945
-                  image: ghcr.io/becloudless/oidc-proxy:1.261217.1
-                  name: api
-                  ports:
-                    api:
-                      containerPort: 8946
-                  probe:
-                    httpGet:
-                      path: /healthz
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    readOnlyRootFilesystem: true
-                    runAsGroup: 1000
-                    runAsUser: 1000
                 pinchflat:
                   env:
                     BASIC_AUTH_PASSWORD:
@@ -604,6 +574,41 @@ spec:
                     library:
                       mountPath: /downloads
                       name: library
+              enableServiceLinks: false
+              initContainers:
+                api:
+                  env:
+                    ALLOWED_GROUPS: app_pinchflat
+                    LISTEN_ADDRESS: :8946
+                    OIDC_CLIENT_IDS: bcl-cli
+                    OIDC_ISSUER_URL: https://authelia.test.com
+                    UPSTREAM_BASIC_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:pinchflat-api
+                    UPSTREAM_BASIC_USERNAME:
+                      secretKeyRef:
+                        key: username
+                        name: ref:pinchflat-api
+                    UPSTREAM_URL: http://127.0.0.1:8945
+                  image: ghcr.io/becloudless/oidc-proxy:1.261217.1
+                  name: api
+                  ports:
+                    api:
+                      containerPort: 8946
+                  probe:
+                    httpGet:
+                      path: /healthz
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    readOnlyRootFilesystem: true
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  startupProbe:
+                    enabled: false
                 profiles:
                   command:
                   - bash
@@ -619,33 +624,14 @@ spec:
                         name: ref:pinchflat-api
                     PORT: "8945"
                   image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.0-postgres
-                  livenessProbe:
-                    exec:
-                      command:
-                      - curl
-                      - -fs
-                      - -m
-                      - "5"
-                      - http://127.0.0.1:8945/healthcheck
-                    timeoutSeconds: 10
                   name: profiles
-                  restartPolicy: Never
+                  restartPolicy: Always
                   securityContext:
                     capabilities:
                       drop:
                         all: ALL
                     runAsGroup: 1000
                     runAsUser: 1000
-                  startupProbe:
-                    exec:
-                      command:
-                      - curl
-                      - -fs
-                      - -m
-                      - "5"
-                      - http://127.0.0.1:8945/healthcheck
-                    failureThreshold: 60
-                    timeoutSeconds: 10
                   volumeMounts:
                     profiles:
                       mountPath: /profiles
@@ -655,7 +641,6 @@ spec:
                       mountPath: /scripts
                       name: scripts
                       readOnly: true
-              enableServiceLinks: false
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch
