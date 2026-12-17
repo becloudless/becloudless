@@ -116,7 +116,7 @@ func connect(ctx context.Context, domain string) (*downloads.Pinchflat, error) {
 	}
 	token, err := oidclogin.CachedLogin(ctx, oidclogin.Options{
 		IssuerURL: kube.OIDCIssuerURL(resolved),
-		ClientID:  downloads.ClientID,
+		ClientID:  oidclogin.APIClientID,
 		Show:      oidclogin.ShowInBrowser,
 	})
 	if err != nil {

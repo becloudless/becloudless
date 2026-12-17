@@ -10,10 +10,10 @@
 #   (feed, feed image, media stream) are outside the SSO, and the basic auth applies to them unless `EXPOSE_FEED_ENDPOINTS` is set: it is
 #   set, else the browser asks for the basic auth of the API. The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
 #   generated in `pinchflat-api`) is routed by the Gateway to the sidecar `api` (image `oidc-proxy`): `bcl dl` logs in to authelia (public client
-#   `pinchflat-cli`, PKCE, second factor) and sends its id token as a Bearer, the proxy checks it (audience, group `app_pinchflat`) and calls
+#   `bcl-cli`, PKCE, second factor) and sends its id token as a Bearer, the proxy checks it (audience, group `app_pinchflat`) and calls
 #   Pinchflat with the basic auth. Another app reuses the image the same way: a sidecar (or a Deployment) with `UPSTREAM_URL`,
-#   `OIDC_ISSUER_URL`, `OIDC_CLIENT_IDS`, `ALLOWED_GROUPS` and optionally `UPSTREAM_BASIC_*` or `USER_HEADER`, a route to its port, and a
-#   public client `<app>-cli` in app-authelia;
+#   `OIDC_ISSUER_URL`, `OIDC_CLIENT_IDS`, `ALLOWED_GROUPS` and optionally `UPSTREAM_BASIC_*` or `USER_HEADER`, a route to its port, and the
+#   group of the app in the client `bcl-cli` of app-authelia;
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
 #   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
 #   StorageClass `nfs-media`, app-csi-nfs, the whole `/data/Media`), mounted at `/downloads`: the output templates of the profiles choose
@@ -344,7 +344,7 @@ resources:
                         LISTEN_ADDRESS: :8946
                         UPSTREAM_URL: http://127.0.0.1:8945
                         OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
-                        OIDC_CLIENT_IDS: pinchflat-cli
+                        OIDC_CLIENT_IDS: bcl-cli
                         ALLOWED_GROUPS: app_pinchflat
                         UPSTREAM_BASIC_USERNAME:
                           secretKeyRef:

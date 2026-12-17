@@ -605,7 +605,7 @@ resources:
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
                 su_cli: # app-su reads the username and the groups in the id token sent by `bcl su`
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
-                cli: # the oidc-proxy of an app reads the username and the groups in the id token sent by a CLI (public clients `*-cli`)
+                cli: # the oidc-proxy of an app reads the username and the groups in the id token sent by `bcl-cli`
                   id_token: [ 'email', 'name', 'groups', 'preferred_username' ]
                 immich_policy:
                   custom_claims:
@@ -830,13 +830,13 @@ oidcClients:
       - http://127.0.0.1:8200/callback
       - http://127.0.0.1:18200/callback
 
-  # pinchflat-cli (`bcl dl`): like su-cli, the id token is sent as a Bearer to the oidc-proxy sidecar of Pinchflat (`OIDC_CLIENT_IDS`).
-  # Another app with an oidc-proxy adds a client like this one, with the groups that may use its API.
-  pinchflat-cli:
-    name: Pinchflat (CLI)
+  # bcl-cli (`bcl dl`): the id token is sent as a Bearer to the oidc-proxy of an app (`OIDC_CLIENT_IDS`), which checks the group of its app.
+  # Another app behind an oidc-proxy adds its group here. Not for apps that grant admin (su-cli): a pod could replay the token.
+  bcl-cli:
+    name: bcl (CLI)
     public: true
     claimsPolicy: cli
-    groups: [app_pinchflat] # the group of the app, not the id of the client
+    groups: [app_pinchflat]
     scopes: [openid, profile, email, groups]
     redirectUris:
       - http://127.0.0.1:8200/callback
