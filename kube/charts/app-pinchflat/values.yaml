@@ -33,6 +33,7 @@
 #   filesystem and no capability (yt-dlp is copied in `/tmp`, an emptyDir). The sources (channels) are set in the UI, there is no
 #   declarative configuration for them;
 # - yt-dlp updates itself at each start of the container (egress on the internet).
+# - yt-dlp worker concurrency is limited to one per queue to reduce memory spikes when many sources are indexed at once.
 # Not configured here: the proof of origin provider of YouTube (`POT_PROVIDER_URL`), the Prometheus metrics (`ENABLE_PROMETHEUS`).
 
 resources:
@@ -366,6 +367,7 @@ resources:
                       env:
                         TZ: Europe/Paris
                         PORT: "8945"
+                        YT_DLP_WORKER_CONCURRENCY: "1"
                         DATABASE_ADAPTER: postgres
                         DATABASE_PASSWORD:
                           secretKeyRef:
