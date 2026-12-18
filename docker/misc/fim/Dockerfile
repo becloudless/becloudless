@@ -1,6 +1,6 @@
 # File Integrity Manager (https://github.com/becloudless/file-integrity-manager), the binary only: the init container of app-qbittorrent
 # copies it in the pod, where the hook run when a torrent finishes sums the files with it.
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
