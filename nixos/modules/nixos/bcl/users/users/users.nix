@@ -161,6 +161,7 @@ in
             ".local/state/wireplumber"              # audio setup
             ".local/share/com.unicornsonlsd.finamp"
             ".local/share/jellyfin-desktop"
+            ".config/Element"
             #".config/mozilla/firefox"
             #".config/VSCodium"
           ];
