@@ -390,6 +390,19 @@ resources:
                           secretKeyRef:
                             name: ref:ffmpeg-over-ip-server
                             key: FFMPEG_OVER_IP_SERVER_AUTH_SECRET
+                      # A kubelet restart can start the worker before the GPU plugin registers; retry without exposing it.
+                      startupProbe:
+                        exec:
+                          command:
+                            - sh
+                            - -c
+                            - |-
+                              for device in /dev/dri/renderD*; do
+                                if [ -c "$device" ] && [ -r "$device" ] && [ -w "$device" ]; then exit 0; fi
+                              done
+                              echo "No accessible DRM render node" >&2; exit 1
+                        periodSeconds: 5
+                        failureThreshold: 3
                       securityContext:
                         capabilities:
                           drop:

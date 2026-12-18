@@ -27,3 +27,23 @@ tests:
       - notExists:
           path: spec.values.resources.deployments.jellyfin.template.spec.initContainers.configure.startupProbe
         documentSelector: *workload
+  - it: keeps a GPU-less transcoding worker unready and retries startup
+    asserts:
+      - equal:
+          path: spec.values.resources.daemonSets.ffmpeg-over-ip.template.spec.containers.ffmpeg-over-ip-server.startupProbe.exec.command[0]
+          value: sh
+        documentSelector: &gpuWorker
+          path: spec.values.resources.daemonSets.ffmpeg-over-ip.template.spec.containers.ffmpeg-over-ip-server.name
+          value: ffmpeg-over-ip-server
+      - equal:
+          path: spec.values.resources.daemonSets.ffmpeg-over-ip.template.spec.containers.ffmpeg-over-ip-server.startupProbe.exec.command[1]
+          value: -c
+        documentSelector: *gpuWorker
+      - matchRegex:
+          path: spec.values.resources.daemonSets.ffmpeg-over-ip.template.spec.containers.ffmpeg-over-ip-server.startupProbe.exec.command[2]
+          pattern: '/dev/dri/renderD\*'
+        documentSelector: *gpuWorker
+      - equal:
+          path: spec.values.resources.daemonSets.ffmpeg-over-ip.template.spec.containers.ffmpeg-over-ip-server.startupProbe.failureThreshold
+          value: 3
+        documentSelector: *gpuWorker
