@@ -241,6 +241,28 @@ spec:
       name: RetryOnFailure
       retryInterval: 5m
   interval: 10m
+  postRenderers:
+  - kustomize:
+      patches:
+      - patch: |-
+          apiVersion: monitoring.coreos.com/v1
+          kind: ServiceMonitor
+          metadata:
+            name: any
+          spec:
+            namespaceSelector:
+              matchNames:
+              - coredns
+        target:
+          kind: ServiceMonitor
+          name: .*-coredns
+      - patch: |-
+          - op: replace
+            path: /metadata/namespace
+            value: coredns
+        target:
+          kind: Service
+          name: .*-coredns
   timeout: 10m
   upgrade:
     cleanupOnFail: true

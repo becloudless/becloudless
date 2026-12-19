@@ -31,6 +31,8 @@ but does not load `br_netfilter` or configure the bridge iptables hooks.
 
 Handles all `*.cluster.local` DNS resolution. The default CoreDNS config is overridden via the `coredns` app to add custom stub zones if needed.
 
+The Prometheus stack scrapes CoreDNS on port `9153` in the `coredns` namespace, rather than its upstream default of `kube-system`.
+
 ## Multus
 
 Multus allows pods to have secondary network interfaces (e.g., a dedicated VLAN, macvlan bridge). `NetworkAttachmentDefinitions` are managed in `kube/apps/multus-config/`.

@@ -186,6 +186,30 @@ resources:
           sourceRef:
             kind: HelmRepository
             name: prometheus-community
+      postRenderers:
+        coredns-namespace: # kube-prometheus-stack assumes CoreDNS runs in kube-system.
+          kustomize:
+            patches:
+              service:
+                target:
+                  kind: Service
+                  name: ".*-coredns"
+                patch: |
+                  - op: replace
+                    path: /metadata/namespace
+                    value: coredns
+              monitor:
+                target:
+                  kind: ServiceMonitor
+                  name: ".*-coredns"
+                patch:
+                  apiVersion: monitoring.coreos.com/v1
+                  kind: ServiceMonitor
+                  metadata:
+                    name: any
+                  spec:
+                    namespaceSelector:
+                      matchNames: [coredns]
       values:
         # https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/values.yaml
         kubeProxy:
