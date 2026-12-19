@@ -439,7 +439,7 @@ resources:
                       # 1.5 times the retention (in GB, rounded up): the WAL and the head block are not counted by the retention
                       storage: '{{ $r := .Values.resources.fluxHelmReleases.prometheus.values.prometheus.prometheusSpec.retentionSize | trimSuffix "GB" | int }}{{ div (add (mul $r 3) 1) 2 }}Gi'
         nodeExporter:
-          enabled: true
+          enabled: false
         prometheusOperator:
           kubeletService:
             enabled: true
