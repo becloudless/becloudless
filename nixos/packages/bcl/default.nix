@@ -17,9 +17,9 @@ let
   # nix store prefetch-file --hash-type sha256 --json "https://github.com/becloudless/becloudless/releases/download/v$VERSION/bcl-linux-arm64.tar.gz" | jq -r .hash
   # nix store prefetch-file --hash-type sha256 --json "https://github.com/becloudless/becloudless/releases/download/v$VERSION/bcl-darwin-arm64.tar.gz" | jq -r .hash
   hashes = {
-    "linux-amd64" = "sha256-MJA+omUIsPbYUASSEzj44Mv2PZTD6anmGIB4oMhIBRo=";
-    "linux-arm64" = "sha256-HoLhLNIfXatPuXMlECBkTGlph44Q4M3uBFXULZqsmhc=";
-    "darwin-arm64" = "sha256-/w1t4TrpC+PGvcAwiONQc5EA8fLpJYSFxA/1juhJhys=";
+    "linux-amd64" = "sha256-iyn38GoKpnEcH8i7Uc4W7F2eXm5Tdh5vp4wiAywdpy0=";
+    "linux-arm64" = "sha256-iYxt+1OkOdRhlxvy0Vw09JAxbYbdwcLkNUA4m/uGzAM=";
+    "darwin-arm64" = "sha256-6suestWfssDXOOALkseYSl0DrTKY5/o4AkE39Q2MhmM=";
   };
 in
 
