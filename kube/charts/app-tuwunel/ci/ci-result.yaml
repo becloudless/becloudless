@@ -33,6 +33,15 @@ spec:
         protocol: TCP
   - toEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: mautrix-gmessages
+        k8s:app.kubernetes.io/instance: mautrix-gmessages
+        k8s:io.kubernetes.pod.namespace: mautrix-gmessages
+    toPorts:
+    - ports:
+      - port: "29336"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
         k8s:app.kubernetes.io/component: mautrix-signal
         k8s:app.kubernetes.io/instance: mautrix-signal
         k8s:io.kubernetes.pod.namespace: mautrix-signal
@@ -97,6 +106,15 @@ spec:
         k8s:app.kubernetes.io/component: livekit
         k8s:app.kubernetes.io/instance: livekit
         k8s:io.kubernetes.pod.namespace: livekit
+    toPorts:
+    - ports:
+      - port: "8008"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: mautrix-gmessages
+        k8s:app.kubernetes.io/instance: mautrix-gmessages
+        k8s:io.kubernetes.pod.namespace: mautrix-gmessages
     toPorts:
     - ports:
       - port: "8008"
@@ -255,6 +273,9 @@ spec:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
             namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -267,6 +288,9 @@ spec:
         roles:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
+            namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
             namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
@@ -303,6 +327,9 @@ spec:
             namespace: default
           alertmanager-appservice:
             name: alertmanager-appservice
+            namespace: default
+          mautrix-gmessages-appservice:
+            name: mautrix-gmessages-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -361,6 +388,20 @@ spec:
                         name: ref:alertmanager-appservice
                     TUWUNEL_APPSERVICE__ALERTMANAGER__SENDER_LOCALPART: alertmanager
                     TUWUNEL_APPSERVICE__ALERTMANAGER__USERS: '[{exclusive=true, regex="^@alertmanager:"}]'
+                    TUWUNEL_APPSERVICE__GMESSAGES__AS_TOKEN:
+                      secretKeyRef:
+                        key: as-token
+                        name: ref:mautrix-gmessages-appservice
+                    TUWUNEL_APPSERVICE__GMESSAGES__DEVICE_MANAGEMENT: "true"
+                    TUWUNEL_APPSERVICE__GMESSAGES__HS_TOKEN:
+                      secretKeyRef:
+                        key: hs-token
+                        name: ref:mautrix-gmessages-appservice
+                    TUWUNEL_APPSERVICE__GMESSAGES__MSC3202_TRANSACTION_EXTENSIONS: "true"
+                    TUWUNEL_APPSERVICE__GMESSAGES__RECEIVE_EPHEMERAL: "true"
+                    TUWUNEL_APPSERVICE__GMESSAGES__SENDER_LOCALPART: gmessagesbot
+                    TUWUNEL_APPSERVICE__GMESSAGES__URL: http://mautrix-gmessages.mautrix-gmessages:29336
+                    TUWUNEL_APPSERVICE__GMESSAGES__USERS: '[{exclusive=true, regex="^@gmessages(bot|_[^:]+):"}]'
                     TUWUNEL_APPSERVICE__POSTMOOGLE__AS_TOKEN:
                       secretKeyRef:
                         key: as-token
@@ -563,6 +604,9 @@ spec:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
             namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -575,6 +619,9 @@ spec:
         roles:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
+            namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
             namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
@@ -611,6 +658,9 @@ spec:
             namespace: default
           alertmanager-appservice:
             name: alertmanager-appservice
+            namespace: default
+          mautrix-gmessages-appservice:
+            name: mautrix-gmessages-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -856,6 +906,9 @@ spec:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
             namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -868,6 +921,9 @@ spec:
         roles:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
+            namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
             namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
@@ -904,6 +960,9 @@ spec:
             namespace: default
           alertmanager-appservice:
             name: alertmanager-appservice
+            namespace: default
+          mautrix-gmessages-appservice:
+            name: mautrix-gmessages-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -1065,6 +1124,9 @@ spec:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
             namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
+            namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
             namespace: default
@@ -1077,6 +1139,9 @@ spec:
         roles:
           alertmanager-secrets-reader:
             name: alertmanager-secrets-reader
+            namespace: default
+          mautrix-gmessages-secrets-reader:
+            name: mautrix-gmessages-secrets-reader
             namespace: default
           mautrix-signal-secrets-reader:
             name: mautrix-signal-secrets-reader
@@ -1113,6 +1178,9 @@ spec:
             namespace: default
           alertmanager-appservice:
             name: alertmanager-appservice
+            namespace: default
+          mautrix-gmessages-appservice:
+            name: mautrix-gmessages-appservice
             namespace: default
           mautrix-signal-appservice:
             name: mautrix-signal-appservice
@@ -1165,6 +1233,13 @@ spec:
               kind: ServiceAccount
               name: tuwunel-reader
               namespace: alertmanager-matrix
+        mautrix-gmessages-secrets-reader:
+          roleRef: ref:mautrix-gmessages-secrets-reader
+          subjects:
+            tuwunel-reader:
+              kind: ServiceAccount
+              name: tuwunel-reader
+              namespace: mautrix-gmessages
         mautrix-signal-secrets-reader:
           roleRef: ref:mautrix-signal-secrets-reader
           subjects:
@@ -1194,6 +1269,17 @@ spec:
               - ""
               resourceNames:
               - alertmanager-appservice
+              resources:
+              - secrets
+              verbs:
+              - get
+        mautrix-gmessages-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - mautrix-gmessages-appservice
               resources:
               - secrets
               verbs:
@@ -1288,6 +1374,14 @@ spec:
               encoding: hex
               length: "32"
         alertmanager-appservice:
+          fields:
+            as-token:
+              encoding: hex
+              length: "32"
+            hs-token:
+              encoding: hex
+              length: "32"
+        mautrix-gmessages-appservice:
           fields:
             as-token:
               encoding: hex
