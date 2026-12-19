@@ -247,14 +247,8 @@ in
       };
     };
 
-    boot.kernelModules = [ "overlay" "br_netfilter" "bridge" "tun" ]; # tun: /dev/net/tun for the rootless dockerd of the CI runners (see kubeCrio)
-
-
-    boot.kernel.sysctl = {
-      "net.ipv4.ip_forward" = 1;
-      "net.bridge.bridge-nf-call-ip6tables" = 1;
-      "net.bridge.bridge-nf-call-iptables" = 1;
-    };
+    boot.kernelModules = [ "overlay" "bridge" "tun" ]; # tun: /dev/net/tun for the rootless dockerd of the CI runners (see kubeCrio)
+    boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
 
     networking.extraHosts = ''
       127.0.0.1       ${lib.concatStringsSep " " apiServerPublicDomainNames}
