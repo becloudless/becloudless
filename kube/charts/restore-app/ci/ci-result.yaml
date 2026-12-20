@@ -124,17 +124,28 @@ data:
       exit 0
     fi
 
-    # the backups are listed by the sync of the target: ask for one, and wait for the target and its volumes (a volume being deleted is
-    # never synced again)
+    # the backups are listed by the sync of the target: ask for one, and wait for the target and its volumes. A volume being deleted is
+    # never synced again, and neither is one of the store that Longhorn cannot read (no `volume.cfg`, it has no backup to list): the ones
+    # that were never synced are ignored once the target has been synced for a minute, the others had the time to sync.
     start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     kubectl -n "$LH" patch backuptargets.longhorn.io default --type merge -p "{\"spec\":{\"syncRequestedAt\":\"$start\"}}" > /dev/null
+    target_synced() {
+      kubectl -n "$LH" get backuptargets.longhorn.io default -o json |
+        jq -e --arg s "$start" '.status.available == true and ((.status.lastSyncedAt // "") >= $s)' > /dev/null
+    }
+    volumes_synced() {
+      kubectl -n "$LH" get backupvolumes.longhorn.io -o json |
+        jq -e --arg s "$start" --argjson ignoreNeverSynced "$ignore_never_synced" \
+          'all(.items[]; .metadata.deletionTimestamp != null or (.status.lastSyncedAt // "") >= $s or ($ignoreNeverSynced and .status.lastSyncedAt == null))' > /dev/null
+    }
     n=0
-    until kubectl -n "$LH" get backuptargets.longhorn.io default -o json |
-          jq -e --arg s "$start" '.status.available == true and ((.status.lastSyncedAt // "") >= $s)' > /dev/null &&
-        kubectl -n "$LH" get backupvolumes.longhorn.io -o json |
-          jq -e --arg s "$start" 'all(.items[]; .metadata.deletionTimestamp != null or (.status.lastSyncedAt // "") >= $s)' > /dev/null; do
+    target_synced_count=0
+    ignore_never_synced=false
+    until target_synced && volumes_synced; do
       n=$((n + 1))
       [ "$n" -lt 120 ] || { log 'the backup target is not synced'; exit 1; }
+      if target_synced; then target_synced_count=$((target_synced_count + 1)); fi
+      [ "$target_synced_count" -lt 12 ] || ignore_never_synced=true
       sleep 5
     done
 
@@ -223,7 +234,7 @@ metadata:
     app.kubernetes.io/component: restore-app
     app.kubernetes.io/instance: test-release
     app.kubernetes.io/name: restore-app
-  name: restore-test-7bba3bcdaa
+  name: restore-test-1608b8d0b8
   namespace: default
 spec:
   activeDeadlineSeconds: 3000
