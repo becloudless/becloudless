@@ -1,16 +1,16 @@
 {{- /*
-Prepare the Kyverno ClusterPolicies of the cluster, one file `files/policies/<name>.yaml` each (the content is the policy,
-named after the file), as `kyvernoClusterPolicies` of the `kyverno-post` HelmRelease: they need the Kyverno CRDs, so they are
-installed once kyverno is ready.
+Prepare the Kyverno ClusterPolicies of an app chart, one file `files/policies/<name>.yaml` each (the content is the policy,
+named after the file), as `kyvernoClusterPolicies` of the HelmRelease `release`: they need the Kyverno CRDs, so that release
+waits for kyverno. Returns the values to merge under the defaults of the chart (see the loader of `app-kyverno`).
 
-The `{{ }}` of the Kyverno variables would be rendered as templates by the chart, then by the base-loader of `kyverno-post`,
-so they are escaped twice here. The escaped actions have no space, to survive the line folding of `toYaml` (a newline in
-the quoted string of an action is a parse error).
+The `{{ }}` of the Kyverno variables would be rendered as templates by the chart, then by the base-loader of the release, so
+they are escaped twice here. The escaped actions have no space, to survive the line folding of `toYaml` (a newline in the
+quoted string of an action is a parse error).
 
-Everything is returned as a default: set `resources.fluxHelmReleases.kyverno-post.values.resources.kyvernoClusterPolicies.<name>...`
+Everything is returned as a default: set `resources.fluxHelmReleases.<release>.values.resources.kyvernoClusterPolicies.<name>...`
 to override or extend any generated field.
 */}}
-{{- define "app-kyverno.policies" }}
+{{- define "app.kyvernoPolicies" }}
 {{- $rootContext := .rootContext }}
 
 {{- $policies := dict }}
@@ -27,7 +27,7 @@ to override or extend any generated field.
 
 resources:
   fluxHelmReleases:
-    kyverno-post:
+    {{ .release }}:
       values:
         resources:
           kyvernoClusterPolicies: {{- $json | fromJson | toYaml | nindent 12 }}

@@ -1,0 +1,317 @@
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vpa-admission-controller
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+  ingress:
+  - fromEntities:
+    - kube-apiserver
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8000"
+        protocol: TCP
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vpa-recommender
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: recommender
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vpa-updater
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: updater
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: vertical-pod-autoscaler
+      sourceRef:
+        kind: HelmRepository
+        name: vertical-pod-autoscaler
+      version: 0.18.0
+  dependsOn:
+  - name: app-metrics-server
+    namespace: metrics-server
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    admissionController:
+      podDisruptionBudget:
+        enabled: false
+      replicas: 2
+      resources:
+        limits:
+          memory: 256Mi
+        requests:
+          memory: 64Mi
+    fullnameOverride: vpa
+    recommender:
+      podDisruptionBudget:
+        enabled: false
+      replicas: 1
+      resources:
+        limits:
+          memory: 512Mi
+        requests:
+          memory: 128Mi
+    updater:
+      podDisruptionBudget:
+        enabled: false
+      replicas: 1
+      resources:
+        limits:
+          memory: 256Mi
+        requests:
+          memory: 64Mi
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa-monitoring
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-prometheus
+    namespace: prometheus
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vpa-monitoring:
+        prometheusRules:
+          vpa:
+            name: vpa
+            namespace: default
+      vpa-post:
+        clusterRoles:
+          vpa-kyverno-generate:
+            name: vpa-kyverno-generate
+            namespace: default
+        kyvernoClusterPolicies:
+          vpa-generate:
+            name: vpa-generate
+            namespace: default
+    resources:
+      prometheusRules:
+        vpa:
+          groups:
+          - name: vpa
+            rules:
+            - alert: VerticalPodAutoscalerWithoutRecommendation
+              annotations:
+                summary: A VerticalPodAutoscaler has no recommendation since a day
+              expr: max by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode
+                == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target
+              for: 1d
+              labels:
+                severity: warning
+            - alert: ContainerOOMKilled
+              annotations:
+                summary: A container was killed for lack of memory
+              expr: increase(kube_pod_container_status_restarts_total[10m]) > 0 and
+                on (namespace, pod, container) kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}
+                == 1
+              labels:
+                severity: warning
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa-post
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vpa
+  - name: app-kyverno
+    namespace: kyverno
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vpa-monitoring:
+        prometheusRules:
+          vpa:
+            name: vpa
+            namespace: default
+      vpa-post:
+        clusterRoles:
+          vpa-kyverno-generate:
+            name: vpa-kyverno-generate
+            namespace: default
+        kyvernoClusterPolicies:
+          vpa-generate:
+            name: vpa-generate
+            namespace: default
+    resources:
+      clusterRoles:
+        vpa-kyverno-generate:
+          labels:
+            rbac.kyverno.io/aggregate-to-background-controller: "true"
+          rules:
+            vpas:
+              apiGroups:
+              - autoscaling.k8s.io
+              resources:
+              - verticalpodautoscalers
+              verbs:
+              - create
+              - get
+              - list
+              - watch
+              - update
+              - patch
+              - delete
+      kyvernoClusterPolicies:
+        vpa-generate:
+          failurePolicy: Ignore
+          rules:
+          - exclude:
+              any:
+              - resources:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+            generate:
+              apiVersion: autoscaling.k8s.io/v1
+              data:
+                spec:
+                  targetRef:
+                    apiVersion: apps/v1
+                    kind: '{{"{{"}} request.object.kind {{"}}"}}'
+                    name: '{{"{{"}} request.object.metadata.name {{"}}"}}'
+                  updatePolicy:
+                    updateMode: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/update-mode"
+                      || ''Off'' {{"}}"}}'
+              generateExisting: true
+              kind: VerticalPodAutoscaler
+              name: '{{"{{"}} to_lower(request.object.kind) {{"}}"}}-{{"{{"}} request.object.metadata.name
+                {{"}}"}}'
+              namespace: '{{"{{"}} request.object.metadata.namespace {{"}}"}}'
+              orphanDownstreamOnPolicyDelete: true
+              synchronize: true
+            match:
+              any:
+              - resources:
+                  kinds:
+                  - Deployment
+                  - StatefulSet
+                  - DaemonSet
+                  operations:
+                  - CREATE
+                  - UPDATE
+            name: vpa-generate
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: vertical-pod-autoscaler
+  namespace: default
+spec:
+  interval: 10m
+  url: https://kubernetes.github.io/autoscaler

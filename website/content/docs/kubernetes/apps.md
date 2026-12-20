@@ -67,6 +67,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `tuwunel` | Productivity | Private Matrix homeserver (chat and video calls with LiveKit, no federation), SSO with Authelia |
 | `vaultwarden` | Productivity | Password manager (Bitwarden compatible server), SSO with Authelia |
 | `vikunja` | Productivity | To-do lists and projects (kanban, gantt, reminders, CalDAV), SSO with Authelia |
+| `vpa` | Platform | Vertical Pod Autoscaler: recommends the requests of the containers from their usage (`kubectl get vpa -A`). A policy of `kyverno` generates a VPA for every Deployment, StatefulSet and DaemonSet, in `Off` mode by default (nothing is changed on the pods); the annotations `vpa.bcl.tf/update-mode` and `vpa.bcl.tf/skip` of a workload change its VPA. Alerts and metrics with `prometheus` |
 | `whoami` | Networking | Request echo server to check the Gateway, TLS and the Authelia forward auth headers |
 
 ## App Directory Layout

@@ -88,7 +88,7 @@ resources:
             limits: {memory: 256Mi}
             requests: {memory: 128Mi}
 
-    # The ClusterPolicies (files/policies, see templates/_policies.tpl) need the Kyverno CRDs, so they are installed once kyverno is ready
+    # The ClusterPolicies (files/policies, see `app.kyvernoPolicies` of the `app` chart) need the Kyverno CRDs, so they are installed once kyverno is ready
     kyverno-post:
       dependsOn:
         - ref:kyverno

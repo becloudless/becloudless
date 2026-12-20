@@ -1,0 +1,7 @@
+{{- include "app.loader.init" $ }}
+
+{{- /* The policies are prepared as resources by default, values set by the cluster take precedence. */}}
+{{- $featureValues := include "app.kyvernoPolicies" (dict "rootContext" $ "release" "vpa-post") | fromYaml }}
+{{- $_ := set $ "Values" (mustMergeOverwrite $featureValues $.Values) }}
+
+{{- include "base.resources.renderResources" (dict "rootContext" $) }}

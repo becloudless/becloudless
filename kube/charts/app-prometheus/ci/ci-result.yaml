@@ -463,6 +463,95 @@ spec:
           searchNamespace: ALL
         datasources:
           searchNamespace: ALL
+    kube-state-metrics:
+      customResourceState:
+        config:
+          kind: CustomResourceStateMetrics
+          spec:
+            resources:
+            - groupVersionKind:
+                group: autoscaling.k8s.io
+                kind: VerticalPodAutoscaler
+                version: v1
+              labelsFromPath:
+                namespace:
+                - metadata
+                - namespace
+                target_kind:
+                - spec
+                - targetRef
+                - kind
+                target_name:
+                - spec
+                - targetRef
+                - name
+                verticalpodautoscaler:
+                - metadata
+                - name
+              metricNamePrefix: kube
+              metrics:
+              - each:
+                  stateSet:
+                    labelName: update_mode
+                    list:
+                    - "Off"
+                    - Initial
+                    - Recreate
+                    - InPlaceOrRecreate
+                    - Auto
+                    path:
+                    - spec
+                    - updatePolicy
+                    - updateMode
+                  type: StateSet
+                help: Update mode of the VerticalPodAutoscaler.
+                name: verticalpodautoscaler_spec_updatepolicy_updatemode
+              - commonLabels:
+                  resource: memory
+                  unit: byte
+                each:
+                  gauge:
+                    labelsFromPath:
+                      container:
+                      - containerName
+                    path:
+                    - status
+                    - recommendation
+                    - containerRecommendations
+                    valueFrom:
+                    - target
+                    - memory
+                  type: Gauge
+                help: Recommended memory (bytes) of the container.
+                name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
+              - commonLabels:
+                  resource: cpu
+                  unit: core
+                each:
+                  gauge:
+                    labelsFromPath:
+                      container:
+                      - containerName
+                    path:
+                    - status
+                    - recommendation
+                    - containerRecommendations
+                    valueFrom:
+                    - target
+                    - cpu
+                  type: Gauge
+                help: Recommended CPU (cores) of the container.
+                name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
+        enabled: true
+      rbac:
+        extraRules:
+        - apiGroups:
+          - autoscaling.k8s.io
+          resources:
+          - verticalpodautoscalers
+          verbs:
+          - list
+          - watch
     kubeControllerManager:
       service:
         port: 10257

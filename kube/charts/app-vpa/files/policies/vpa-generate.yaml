@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=../../../base/schema/resources/kyvernoClusterPolicies.json
+
+# One VerticalPodAutoscaler per Deployment, StatefulSet and DaemonSet of the cluster, named `<lower case kind>-<name>` in the namespace of
+# the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`). The VPAs only recommend by default
+# (`updateMode: Off`): nothing is changed on the pods.
+# The workload sets annotations to change its VPA:
+#  - `vpa.bcl.tf/update-mode`: the `updateMode` of the VPA (`Initial`, `Recreate`, `InPlaceOrRecreate`), `Off` by default;
+#  - `vpa.bcl.tf/skip: "true"`: no VPA, e.g. a chart that ships its own for the workload (a workload must not have two).
+# The VPAs are generated for the workloads that exist when the policy is created, kept in sync with the policy, deleted with their
+# workload, and kept (with their history, `VerticalPodAutoscalerCheckpoint`) if the policy is deleted.
+# `Ignore`: a Kyverno outage must not block the creation of workloads. A workload created meanwhile has its VPA the next time it is updated.
+failurePolicy: Ignore
+rules:
+  - name: vpa-generate
+    match:
+      any:
+        - resources:
+            kinds:
+              - Deployment
+              - StatefulSet
+              - DaemonSet
+            operations:
+              - CREATE
+              - UPDATE
+    exclude:
+      any:
+        - resources:
+            annotations:
+              vpa.bcl.tf/skip: "true"
+    generate:
+      generateExisting: true
+      synchronize: true
+      orphanDownstreamOnPolicyDelete: true
+      apiVersion: autoscaling.k8s.io/v1
+      kind: VerticalPodAutoscaler
+      name: "{{ to_lower(request.object.kind) }}-{{ request.object.metadata.name }}"
+      namespace: "{{ request.object.metadata.namespace }}"
+      data:
+        spec:
+          targetRef:
+            apiVersion: apps/v1
+            kind: "{{ request.object.kind }}"
+            name: "{{ request.object.metadata.name }}"
+          updatePolicy:
+            updateMode: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/update-mode\" || 'Off' }}"

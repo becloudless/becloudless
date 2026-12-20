@@ -218,6 +218,57 @@ resources:
           rules:
             kubeProxy: false
 
+        # The recommendations of the VPAs of the app `vpa` (`kube_verticalpodautoscaler_*`): kube-state-metrics no longer has them as a
+        # collector. They appear once the VPA CRD exists.
+        kube-state-metrics:
+          rbac:
+            extraRules:
+              - apiGroups: [autoscaling.k8s.io]
+                resources: [verticalpodautoscalers]
+                verbs: [list, watch]
+          customResourceState:
+            enabled: true
+            config:
+              kind: CustomResourceStateMetrics
+              spec:
+                resources:
+                  - groupVersionKind: {group: autoscaling.k8s.io, version: v1, kind: VerticalPodAutoscaler}
+                    metricNamePrefix: kube
+                    labelsFromPath:
+                      namespace: [metadata, namespace]
+                      verticalpodautoscaler: [metadata, name]
+                      target_kind: [spec, targetRef, kind]
+                      target_name: [spec, targetRef, name]
+                    metrics:
+                      - name: verticalpodautoscaler_spec_updatepolicy_updatemode
+                        help: Update mode of the VerticalPodAutoscaler.
+                        each:
+                          type: StateSet
+                          stateSet:
+                            labelName: update_mode
+                            path: [spec, updatePolicy, updateMode]
+                            list: ["Off", Initial, Recreate, InPlaceOrRecreate, Auto]
+                      - name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
+                        help: Recommended memory (bytes) of the container.
+                        commonLabels: {resource: memory, unit: byte}
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [status, recommendation, containerRecommendations]
+                            labelsFromPath:
+                              container: [containerName]
+                            valueFrom: [target, memory]
+                      - name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
+                        help: Recommended CPU (cores) of the container.
+                        commonLabels: {resource: cpu, unit: core}
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [status, recommendation, containerRecommendations]
+                            labelsFromPath:
+                              container: [containerName]
+                            valueFrom: [target, cpu]
+
         alertmanager:
           ingress:
             enabled: false
