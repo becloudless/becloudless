@@ -25,6 +25,13 @@ rules:
         - resources:
             annotations:
               vpa.bcl.tf/skip: "true"
+    # A workload of an operator (the StatefulSets of the Prometheus operator) is not a valid target, the VPA must point to its owner: see
+    # the VPAs of `vpa-prometheus` in the values.
+    preconditions:
+      all:
+        - key: "{{ length(request.object.metadata.ownerReferences || `[]`) }}"
+          operator: Equals
+          value: 0
     generate:
       generateExisting: true
       synchronize: true

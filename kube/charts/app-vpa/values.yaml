@@ -144,3 +144,27 @@ resources:
                         severity: warning
                       annotations:
                         summary: A container was killed for lack of memory
+
+    # The StatefulSets of Prometheus and Alertmanager belong to the operator: a VPA must target the Prometheus and Alertmanager objects
+    # (they have the scale subresource), not the StatefulSets (`ConfigUnsupported`). The names are the ones of the release `prometheus`
+    # of app-prometheus. The release object is in this namespace, and installs in `prometheus`.
+    vpa-prometheus:
+      targetNamespace: prometheus
+      releaseName: vpa-prometheus
+      install:
+        disableWait: true
+      upgrade:
+        disableWait: true
+      dependsOn:
+        - ref:vpa
+        - name: app-prometheus
+          namespace: prometheus
+      values:
+        resources:
+          verticalPodAutoscalers:
+            prometheus:
+              targetRef: {apiVersion: monitoring.coreos.com/v1, kind: Prometheus, name: prometheus-kube-prometheus-prometheus}
+              updatePolicy: {updateMode: "Off"}
+            alertmanager:
+              targetRef: {apiVersion: monitoring.coreos.com/v1, kind: Alertmanager, name: prometheus-kube-prometheus-alertmanager}
+              updatePolicy: {updateMode: "Off"}
