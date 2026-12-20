@@ -1,3 +1,6 @@
+{{- /* the dashboard of Grafana is a file of the chart (`files/`), put in a ConfigMap of the release that installs it */}}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "vpa-monitoring" "configMap" "vpa-dashboard" "files" (list "vpa.json")) }}
+
 {{- include "app.loader.init" $ }}
 
 {{- /* The policies are prepared as resources by default, values set by the cluster take precedence. */}}

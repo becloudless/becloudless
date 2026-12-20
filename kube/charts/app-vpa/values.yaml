@@ -107,7 +107,7 @@ resources:
                   resources: [verticalpodautoscalers]
                   verbs: [get, list, watch]
 
-    # The alerts on the VPAs, with the metrics of kube-state-metrics (`kube_verticalpodautoscaler_*`, see app-prometheus). They need the
+    # The alerts and the dashboard on the VPAs, with the metrics of kube-state-metrics (`kube_verticalpodautoscaler_*`, see app-prometheus). They need the
     # CRDs of app-prometheus: nothing waits for this release.
     vpa-monitoring:
       install:
@@ -119,6 +119,11 @@ resources:
           namespace: prometheus
       values:
         resources:
+          # the dashboard `VPA recommendations`: the sidecar of Grafana (app-prometheus) loads the ConfigMaps with this label
+          configMaps:
+            vpa-dashboard:
+              labels:
+                grafana_dashboard: "1"
           prometheusRules:
             vpa:
               groups:
