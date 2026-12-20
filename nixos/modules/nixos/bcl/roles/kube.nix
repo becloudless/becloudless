@@ -324,6 +324,9 @@ in
             - {name: listen-client-urls, value: "https://${myIp}:2379"}
             - {name: advertise-client-urls, value: "https://${myIp}:2379"}
             - {name: initial-advertise-peer-urls, value: "https://${myIp}:2380"}
+            # Plain HTTP, only `/metrics` and the health endpoints: 127.0.0.1 for the probes of kubeadm, the node IP for Prometheus
+            # (`kubeEtcd` of `app-prometheus`)
+            - {name: listen-metrics-urls, value: "http://127.0.0.1:2381,http://${myIp}:2381"}
             # The VM disks are consumer NVMe behind thin LVM (fsync 4-65 ms): the defaults (100 ms / 1000 ms) miss heartbeats and
             # trigger elections. Must be the same on every member, the election timeout is 10 times the heartbeat.
             - {name: heartbeat-interval, value: "250"}

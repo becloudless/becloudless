@@ -12,7 +12,7 @@ Chart authoring: [bcl-kube-charts](../bcl-kube-charts/SKILL.md).
 
 - A new terminal has an empty `KUBECONFIG`: export the cluster's kubeconfig first (cluster repos keep them in a git-ignored `.kube/`).
 - A control-plane node also works over ssh: `ssh <node> sudo kubectl --kubeconfig /etc/kubernetes/admin.conf <args>`. Quote remote arguments with `printf '%q '` when wrapping kubectl.
-- Cilium: `kubectl -n <cilium-ns> exec ds/cilium -- cilium-dbg endpoint list`, `hubble observe --verdict DROPPED` per agent. etcd images have no shell: call `etcdctl` directly with explicit `https://<ip>:2379` endpoints and the certs under `/etc/kubernetes/pki/etcd`.
+- Cilium: `kubectl -n <cilium-ns> exec ds/cilium -- cilium-dbg endpoint list`, `hubble observe --verdict DROPPED` per agent. etcd images have no shell: call `etcdctl` directly with explicit `https://<ip>:2379` endpoints and the certs under `/etc/kubernetes/pki/etcd`. Prometheus scrapes etcd (`job="kube-etcd"`, plain HTTP `<node-ip>:2381`): `etcd_server_leader_changes_seen_total`, `etcd_disk_wal_fsync_duration_seconds`, `etcd_network_peer_round_trip_time_seconds`.
 
 ## Diagnosis flow (read-only)
 
