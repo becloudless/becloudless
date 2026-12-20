@@ -1,10 +1,14 @@
 # yaml-language-server: $schema=../../../base/schema/resources/kyvernoClusterPolicies.json
 
 # One VerticalPodAutoscaler per Deployment, StatefulSet and DaemonSet of the cluster, named `<lower case kind>-<name>` in the namespace of
-# the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`). The VPAs only recommend by default
-# (`updateMode: Off`): nothing is changed on the pods.
+# the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`) and the VPA applies them (only the
+# requests of the containers, never the limits): in place when the pod can be resized, otherwise the pod is evicted and created again
+# with them (`updateMode: InPlaceOrRecreate`, the updater only evicts the workloads of 2 replicas or more, and respects the
+# PodDisruptionBudgets). The DaemonSets are only resized in place (`InPlace`, never evicted): they are the components of the nodes.
+# A workload that has a HorizontalPodAutoscaler is sized on the memory only: the HPA computes its CPU utilization from the CPU requests.
 # The workload sets annotations to change its VPA:
-#  - `vpa.bcl.tf/update-mode`: the `updateMode` of the VPA (`Initial`, `Recreate`, `InPlaceOrRecreate`), `Off` by default;
+#  - `vpa.bcl.tf/update-mode`: the `updateMode` of the VPA (`Off` to only recommend, `Initial` to size the pods when they are created,
+#    `InPlace`, `InPlaceOrRecreate`, `Recreate`), `InPlaceOrRecreate` (`InPlace` for a DaemonSet) by default;
 #  - `vpa.bcl.tf/skip: "true"`: no VPA, e.g. a chart that ships its own for the workload (a workload must not have two).
 # The VPAs are generated for the workloads that exist when the policy is created, kept in sync with the policy, deleted with their
 # workload, and kept (with their history, `VerticalPodAutoscalerCheckpoint`) if the policy is deleted.
@@ -32,6 +36,13 @@ rules:
         - key: "{{ length(request.object.metadata.ownerReferences || `[]`) }}"
           operator: Equals
           value: 0
+    # The number of HorizontalPodAutoscalers of the workload (0 when the list is not readable).
+    context:
+      - name: horizontalPodAutoscalerCount
+        apiCall:
+          urlPath: "/apis/autoscaling/v2/namespaces/{{ request.object.metadata.namespace }}/horizontalpodautoscalers"
+          jmesPath: "items[?spec.scaleTargetRef.kind == '{{ request.object.kind }}' && spec.scaleTargetRef.name == '{{ request.object.metadata.name }}'] | length(@)"
+          default: 0
     generate:
       generateExisting: true
       synchronize: true
@@ -47,4 +58,9 @@ rules:
             kind: "{{ request.object.kind }}"
             name: "{{ request.object.metadata.name }}"
           updatePolicy:
-            updateMode: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/update-mode\" || 'Off' }}"
+            updateMode: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/update-mode\" || (request.object.kind == 'DaemonSet' && 'InPlace' || 'InPlaceOrRecreate') }}"
+          resourcePolicy:
+            containerPolicies:
+              - containerName: "*"
+                controlledValues: RequestsOnly
+                controlledResources: "{{ (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory') | split(@, ',') }}"

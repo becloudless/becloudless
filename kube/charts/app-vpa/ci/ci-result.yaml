@@ -96,6 +96,8 @@ spec:
           memory: 256Mi
         requests:
           memory: 64Mi
+    featureGates:
+      InPlace: true
     fullnameOverride: vpa
     recommender:
       podDisruptionBudget:
@@ -421,6 +423,15 @@ spec:
           labels:
             rbac.kyverno.io/aggregate-to-background-controller: "true"
           rules:
+            hpas:
+              apiGroups:
+              - autoscaling
+              resources:
+              - horizontalpodautoscalers
+              verbs:
+              - get
+              - list
+              - watch
             vpas:
               apiGroups:
               - autoscaling.k8s.io
@@ -451,7 +462,16 @@ spec:
         vpa-generate:
           failurePolicy: Ignore
           rules:
-          - exclude:
+          - context:
+            - apiCall:
+                default: 0
+                jmesPath: items[?spec.scaleTargetRef.kind == '{{"{{"}} request.object.kind
+                  {{"}}"}}' && spec.scaleTargetRef.name == '{{"{{"}} request.object.metadata.name
+                  {{"}}"}}'] | length(@)
+                urlPath: /apis/autoscaling/v2/namespaces/{{"{{"}} request.object.metadata.namespace
+                  {{"}}"}}/horizontalpodautoscalers
+              name: horizontalPodAutoscalerCount
+            exclude:
               any:
               - resources:
                   annotations:
@@ -460,13 +480,20 @@ spec:
               apiVersion: autoscaling.k8s.io/v1
               data:
                 spec:
+                  resourcePolicy:
+                    containerPolicies:
+                    - containerName: '*'
+                      controlledResources: '{{"{{"}} (horizontalPodAutoscalerCount
+                        > `0` && ''memory'' || ''cpu,memory'') | split(@, '','') {{"}}"}}'
+                      controlledValues: RequestsOnly
                   targetRef:
                     apiVersion: apps/v1
                     kind: '{{"{{"}} request.object.kind {{"}}"}}'
                     name: '{{"{{"}} request.object.metadata.name {{"}}"}}'
                   updatePolicy:
                     updateMode: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/update-mode"
-                      || ''Off'' {{"}}"}}'
+                      || (request.object.kind == ''DaemonSet'' && ''InPlace'' || ''InPlaceOrRecreate'')
+                      {{"}}"}}'
               generateExisting: true
               kind: VerticalPodAutoscaler
               name: '{{"{{"}} to_lower(request.object.kind) {{"}}"}}-{{"{{"}} request.object.metadata.name
@@ -570,14 +597,14 @@ spec:
             kind: Alertmanager
             name: prometheus-kube-prometheus-alertmanager
           updatePolicy:
-            updateMode: "Off"
+            updateMode: InPlace
         prometheus:
           targetRef:
             apiVersion: monitoring.coreos.com/v1
             kind: Prometheus
             name: prometheus-kube-prometheus-prometheus
           updatePolicy:
-            updateMode: "Off"
+            updateMode: InPlace
 ---
 # Source: app-vpa/templates/loader.yaml
 apiVersion: source.toolkit.fluxcd.io/v1
