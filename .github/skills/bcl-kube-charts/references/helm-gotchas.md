@@ -57,3 +57,8 @@ An unquoted `Off`/`On`/`Yes`/`No` in a list or map of `values.yaml` is rendered 
 ## Kyverno policies with variables in an app chart
 
 Put the policy in `files/policies/<name>.yaml` and call `app.kyvernoPolicies` (library `app`) from `templates/loader.yaml` with the id of the release that creates it (see `app-kyverno` and `app-vpa`): it escapes the `{{ }}` of the Kyverno variables twice (chart, then `base-loader`). Do not write Kyverno variables in `values.yaml`. Check the final text with `helm template base-loader -f <values of the sub-release>`.
+
+## Kyverno generate rules: `generateExisting` and immutable rules
+
+- `operations` in the `match` of a generate rule make `generateExisting` skip every existing resource (only the ones created or updated afterwards get their target). Checked on Kyverno 1.19 with two throwaway policies, one with and one without `operations`. Leave `operations` out.
+- The `match` of a generate rule is immutable ("changes of immutable fields of a rule spec in a generate rule is disallowed"): to change it, delete the live ClusterPolicy and let Flux recreate it. With `orphanDownstreamOnPolicyDelete: true` the generated objects are kept.

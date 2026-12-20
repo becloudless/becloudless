@@ -9,6 +9,7 @@
 # The VPAs are generated for the workloads that exist when the policy is created, kept in sync with the policy, deleted with their
 # workload, and kept (with their history, `VerticalPodAutoscalerCheckpoint`) if the policy is deleted.
 # `Ignore`: a Kyverno outage must not block the creation of workloads. A workload created meanwhile has its VPA the next time it is updated.
+# No `operations` in `match`: with it, `generateExisting` skips every existing workload (checked on Kyverno 1.19).
 failurePolicy: Ignore
 rules:
   - name: vpa-generate
@@ -19,9 +20,6 @@ rules:
               - Deployment
               - StatefulSet
               - DaemonSet
-            operations:
-              - CREATE
-              - UPDATE
     exclude:
       any:
         - resources:
