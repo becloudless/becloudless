@@ -5,7 +5,6 @@ cert-manager. These are the objects that were duplicated in every app `postgresq
   - certManagerIssuers `main`: the issuer of the leaf certificates, backed by the CA
   - certManagerCertificates `main`, `app` and `replication`: server, app client and streaming_replica client certificates
   - cnpgClusters `main`, using the secrets of these certificates
-  - cnpgScheduledBackups `main`, taking volume snapshots
 
 Names come from the base chart: `main` is named after the release, any other id is `<release>-<id>`.
 
@@ -18,7 +17,6 @@ deadlocks (https://github.com/cloudnative-pg/cloudnative-pg/issues/10433). Only 
 {{- $rootContext := .rootContext }}
 {{- $values := $rootContext.Values }}
 {{- $name := $rootContext.Release.Name }}
-{{- $backup := $values.backup | default dict }}
 
 {{- $globalMetadata := tpl (toYaml (($values.defaults | default dict).metadata | default dict)) $rootContext | fromYaml }}
 {{- $namespace := $globalMetadata.namespace | default $rootContext.Release.Namespace }}
@@ -118,25 +116,6 @@ resources:
       {{- if $postgresql }}
       postgresql: {{- $postgresql | toYaml | nindent 8 }}
       {{- end }}
-      {{- if $backup.enabled }}
-      backup:
-        volumeSnapshot:
-          className: {{ $backup.snapshotClass }}
-          {{- /* snapshotOwnerReference: removing the Backup object removes the VolumeSnapshot */}}
-          snapshotOwnerReference: backup
-      {{- end }}
-
-  {{- if $backup.enabled }}
-  cnpgScheduledBackups:
-    main:
-      schedule: {{ $backup.schedule | quote }}
-      {{- /* backupOwnerReference: removing the schedule removes the Backup object */}}
-      backupOwnerReference: self
-      immediate: true
-      method: volumeSnapshot
-      cluster:
-        name: {{ $name }}
-  {{- end }}
 
   {{- /* The instances talk to each other (replication on 5432, status API of the instance manager on 8000) and to the clients.
   The operator and the API server are allowed for every cluster by the cluster wide policy of app-cnpg. */}}
