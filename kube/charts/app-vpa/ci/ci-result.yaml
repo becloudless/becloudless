@@ -167,6 +167,9 @@ spec:
           vpa-kyverno-generate:
             name: vpa-kyverno-generate
             namespace: default
+          vpa-kyverno-validate:
+            name: vpa-kyverno-validate
+            namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
             name: vpa-generate
@@ -244,6 +247,9 @@ spec:
           vpa-kyverno-generate:
             name: vpa-kyverno-generate
             namespace: default
+          vpa-kyverno-validate:
+            name: vpa-kyverno-validate
+            namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
             name: vpa-generate
@@ -267,6 +273,19 @@ spec:
               - update
               - patch
               - delete
+        vpa-kyverno-validate:
+          labels:
+            rbac.kyverno.io/aggregate-to-admission-controller: "true"
+          rules:
+            vpas:
+              apiGroups:
+              - autoscaling.k8s.io
+              resources:
+              - verticalpodautoscalers
+              verbs:
+              - get
+              - list
+              - watch
       kyvernoClusterPolicies:
         vpa-generate:
           failurePolicy: Ignore

@@ -119,14 +119,15 @@ if [ -n "$(latest)" ] && [ -z "$(missing)" ]; then
   exit 0
 fi
 
-# the backups are listed by the sync of the target: ask for one, and wait for the target and its volumes
+# the backups are listed by the sync of the target: ask for one, and wait for the target and its volumes (a volume being deleted is
+# never synced again)
 start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 kubectl -n "$LH" patch backuptargets.longhorn.io default --type merge -p "{\"spec\":{\"syncRequestedAt\":\"$start\"}}" > /dev/null
 n=0
 until kubectl -n "$LH" get backuptargets.longhorn.io default -o json |
       jq -e --arg s "$start" '.status.available == true and ((.status.lastSyncedAt // "") >= $s)' > /dev/null &&
     kubectl -n "$LH" get backupvolumes.longhorn.io -o json |
-      jq -e --arg s "$start" 'all(.items[]; (.status.lastSyncedAt // "") >= $s)' > /dev/null; do
+      jq -e --arg s "$start" 'all(.items[]; .metadata.deletionTimestamp != null or (.status.lastSyncedAt // "") >= $s)' > /dev/null; do
   n=$((n + 1))
   [ "$n" -lt 120 ] || { log 'the backup target is not synced'; exit 1; }
   sleep 5

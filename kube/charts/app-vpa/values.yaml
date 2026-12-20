@@ -87,7 +87,8 @@ resources:
           namespace: kyverno
       values:
         resources:
-          # Kyverno creates and deletes the VPAs: its background controller aggregates this role
+          # Kyverno creates and deletes the VPAs (its background controller aggregates this role), and its admission controller reads the
+          # kind to validate the policy
           clusterRoles:
             vpa-kyverno-generate:
               labels:
@@ -97,6 +98,14 @@ resources:
                   apiGroups: [autoscaling.k8s.io]
                   resources: [verticalpodautoscalers]
                   verbs: [create, get, list, watch, update, patch, delete]
+            vpa-kyverno-validate:
+              labels:
+                rbac.kyverno.io/aggregate-to-admission-controller: "true"
+              rules:
+                vpas:
+                  apiGroups: [autoscaling.k8s.io]
+                  resources: [verticalpodautoscalers]
+                  verbs: [get, list, watch]
 
     # The alerts on the VPAs, with the metrics of kube-state-metrics (`kube_verticalpodautoscaler_*`, see app-prometheus). They need the
     # CRDs of app-prometheus: nothing waits for this release.
