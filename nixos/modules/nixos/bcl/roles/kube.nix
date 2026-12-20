@@ -60,6 +60,18 @@ in
         next to the value set.
       '';
     };
+    apiServerMemoryLimit = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "1800MiB";
+      example = "2GiB";
+      description = ''
+        Soft memory limit of the Go runtime of the apiserver (`GOMEMLIMIT`), `null` to remove it. Without it the heap grows to twice
+        the live objects before a GC (`GOGC=100`): with ~1.1 GB live, 2.5-3 GB RSS. Near the limit the GC runs more often (more CPU,
+        capped at 50% by the runtime) instead of growing: the process is never killed, unlike with a memory limit of the container.
+        Keep it well above the live heap (`go_memstats_next_gc_bytes` / 2 without limit), or the GC runs continuously. Applied at the
+        next boot of the master (`kubeadm init` rewrites the static pod manifest).
+      '';
+    };
     firstNodeIp = lib.mkOption {
       type = lib.types.str;
       default = lib.bcl.net.cidrhost config.bcl.network.cidr 1;
@@ -332,6 +344,8 @@ in
           - {name: etcd-servers, value: "${lib.concatMapStringsSep "," (n: "https://${nodeIp n}:2379") (lib.genList (n: n + 1) cfg.masterNodeCount)}"}
           ${lib.optionalString cfg.oidc.enable "- {name: authentication-config, value: \"${authenticationConfigPath}\"}"}
           ${lib.optionalString cfg.oidc.enable oidcApiServerExtraVolumes}
+          ${lib.optionalString (cfg.apiServerMemoryLimit != null) "extraEnvs:"}
+          ${lib.optionalString (cfg.apiServerMemoryLimit != null) "- {name: GOMEMLIMIT, value: \"${toString cfg.apiServerMemoryLimit}\"}"}
           certSANs:
           - ${apiServerPublicDomainNamesYaml}
           - ${nodeIp 1}
