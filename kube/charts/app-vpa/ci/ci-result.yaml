@@ -254,21 +254,25 @@ spec:
                   },
                   {
                     "id": 7, "type": "table", "title": "Memory: requested against recommended", "gridPos": {"h": 12, "w": 12, "x": 0, "y": 4},
-                    "description": "Ratio = requested / recommended. The containers without a request or without a recommendation are not in the ratio.",
+                    "description": "Ratio = requested / recommended. Used = the working set of the busiest pod of the workload, now and its maximum over the time range. The containers without a request or without a recommendation are not in the ratio.",
                     "datasource": {"type": "prometheus", "uid": "${ds}"},
                     "targets": [
                       {"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"},
-                      {"refId": "B", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"}
+                      {"refId": "B", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
+                      {"refId": "C", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
+                      {"refId": "D", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (max_over_time(container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"}
                     ],
                     "transformations": [
                       {"id": "merge", "options": {}},
                       {"id": "calculateField", "options": {"mode": "binary", "binary": {"left": "Value #B", "operator": "/", "right": "Value #A"}, "alias": "Ratio", "replaceFields": false}},
-                      {"id": "organize", "options": {"excludeByName": {"Time": true}, "renameByName": {"Value #A": "Recommended", "Value #B": "Requested"}}},
+                      {"id": "organize", "options": {"excludeByName": {"Time": true}, "indexByName": {"namespace": 0, "workload": 1, "container": 2, "Value #C": 3, "Value #D": 4, "Value #A": 5, "Value #B": 6, "Ratio": 7}, "renameByName": {"Value #A": "Recommended", "Value #B": "Requested", "Value #C": "Used (now)", "Value #D": "Used (max over the range)"}}},
                       {"id": "sortBy", "options": {"sort": [{"field": "Ratio", "desc": true}]}}
                     ],
                     "fieldConfig": {
                       "defaults": {"custom": {"filterable": true}},
                       "overrides": [
+                        {"matcher": {"id": "byName", "options": "Used (now)"}, "properties": [{"id": "unit", "value": "bytes"}]},
+                        {"matcher": {"id": "byName", "options": "Used (max over the range)"}, "properties": [{"id": "unit", "value": "bytes"}]},
                         {"matcher": {"id": "byName", "options": "Recommended"}, "properties": [{"id": "unit", "value": "bytes"}]},
                         {"matcher": {"id": "byName", "options": "Requested"}, "properties": [{"id": "unit", "value": "bytes"}]},
                         {"matcher": {"id": "byName", "options": "Ratio"}, "properties": [
@@ -281,21 +285,25 @@ spec:
                   },
                   {
                     "id": 8, "type": "table", "title": "CPU: requested against recommended", "gridPos": {"h": 12, "w": 12, "x": 12, "y": 4},
-                    "description": "Ratio = requested / recommended, in cores. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0.",
+                    "description": "Ratio = requested / recommended, in cores. Used = the CPU of the busiest pod of the workload, now and its maximum over the time range. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0.",
                     "datasource": {"type": "prometheus", "uid": "${ds}"},
                     "targets": [
                       {"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"},
-                      {"refId": "B", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"}
+                      {"refId": "B", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
+                      {"refId": "C", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
+                      {"refId": "D", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (max_over_time(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"}
                     ],
                     "transformations": [
                       {"id": "merge", "options": {}},
                       {"id": "calculateField", "options": {"mode": "binary", "binary": {"left": "Value #B", "operator": "/", "right": "Value #A"}, "alias": "Ratio", "replaceFields": false}},
-                      {"id": "organize", "options": {"excludeByName": {"Time": true}, "renameByName": {"Value #A": "Recommended", "Value #B": "Requested"}}},
+                      {"id": "organize", "options": {"excludeByName": {"Time": true}, "indexByName": {"namespace": 0, "workload": 1, "container": 2, "Value #C": 3, "Value #D": 4, "Value #A": 5, "Value #B": 6, "Ratio": 7}, "renameByName": {"Value #A": "Recommended", "Value #B": "Requested", "Value #C": "Used (now)", "Value #D": "Used (max over the range)"}}},
                       {"id": "sortBy", "options": {"sort": [{"field": "Ratio", "desc": true}]}}
                     ],
                     "fieldConfig": {
                       "defaults": {"custom": {"filterable": true}},
                       "overrides": [
+                        {"matcher": {"id": "byName", "options": "Used (now)"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
+                        {"matcher": {"id": "byName", "options": "Used (max over the range)"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
                         {"matcher": {"id": "byName", "options": "Recommended"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
                         {"matcher": {"id": "byName", "options": "Requested"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
                         {"matcher": {"id": "byName", "options": "Ratio"}, "properties": [
