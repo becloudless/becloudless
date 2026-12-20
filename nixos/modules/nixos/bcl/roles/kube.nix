@@ -62,7 +62,7 @@ in
     };
     apiServerMemoryLimit = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = "1800MiB";
+      default = "1400MiB";
       example = "2GiB";
       description = ''
         Soft memory limit of the Go runtime of the apiserver (`GOMEMLIMIT`), `null` to remove it. Without it the heap grows to twice
