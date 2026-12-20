@@ -15,7 +15,18 @@ to override or extend any generated field.
 
 {{- $policies := dict }}
 {{- range $file, $content := $rootContext.Files.Glob "files/policies/*.yaml" }}
-  {{- $_ := set $policies (base $file | trimSuffix ".yaml") ($content | toString | fromYaml) }}
+  {{- $policy := $content | toString | fromYaml }}
+  {{- /* The rules of a generate policy can not be changed (the API server rejects the update): its name has the checksum of its
+         rules, a change is a new policy, and the old one is deleted by the upgrade (the generated resources are kept with
+         `orphanDownstreamOnPolicyDelete`). */}}
+  {{- $hasGenerateRule := false }}
+  {{- range $rule := $policy.rules }}
+    {{- if hasKey $rule "generate" }}{{- $hasGenerateRule = true }}{{- end }}
+  {{- end }}
+  {{- if $hasGenerateRule }}
+    {{- $_ := set $policy "fullNameOverride" (printf "%s-%s" (base $file | trimSuffix ".yaml") ($policy.rules | toJson | sha256sum | trunc 8)) }}
+  {{- end }}
+  {{- $_ := set $policies (base $file | trimSuffix ".yaml") $policy }}
 {{- end }}
 
 {{- if $policies }}
