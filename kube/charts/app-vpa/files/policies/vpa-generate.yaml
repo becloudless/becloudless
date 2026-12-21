@@ -3,7 +3,7 @@
 # One VerticalPodAutoscaler per Deployment, StatefulSet and DaemonSet of the cluster, named `<lower case kind>-<name>` in the namespace of
 # the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`) and the VPA applies them (only the
 # requests of the containers, never the limits): in place when the pod can be resized, otherwise the pod is evicted and created again
-# with them (`updateMode: InPlaceOrRecreate`, the updater only evicts the workloads of 2 replicas or more, and respects the
+# with them (`updateMode: InPlaceOrRecreate`, the updater can evict single-replica workloads, and respects the
 # PodDisruptionBudgets). The DaemonSets are only resized in place (`InPlace`, never evicted): they are the components of the nodes.
 # A workload that has a HorizontalPodAutoscaler is sized on the memory only: the HPA computes its CPU utilization from the CPU requests.
 # The workload sets annotations to change its VPA:
@@ -59,6 +59,7 @@ rules:
             name: "{{ request.object.metadata.name }}"
           updatePolicy:
             updateMode: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/update-mode\" || (request.object.kind == 'DaemonSet' && 'InPlace' || 'InPlaceOrRecreate') }}"
+            minReplicas: 1
           resourcePolicy:
             containerPolicies:
               - containerName: "*"

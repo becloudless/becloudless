@@ -4,9 +4,8 @@
 # `metrics-server`), the VPA of every workload shows them in its status (`kubectl get vpa -A`, the policy `vpa-generate` of this chart
 # creates them) and applies them: `updateMode: InPlaceOrRecreate` by default, `InPlace` for the DaemonSets (see the policy to change one).
 # The pods are resized in place when they can be, otherwise (their QoS class would change, the node cannot fit the resize) a pod of a
-# workload of 2 replicas or more is evicted and created again with the requests (a single replica is never evicted by the updater, it is
-# sized when it is created again: a rollout, a node drain). A DaemonSet is never evicted. The requests of the containers only: the
-# limits are not changed.
+# workload is evicted and created again with the requests, including a single-replica workload (a brief outage). A DaemonSet is never
+# evicted. The VPA only changes requests, not limits.
 # The recommender samples the usage every minute, and a recommendation (the target) is the 90th percentile of the CPU usage and of the
 # daily memory peak, over the last 8 days (the older samples weigh less), plus 15%; the status is rewritten about every minute. The
 # updater looks at the pods every minute: a pod that runs for 12 hours or more is resized when its requests differ from the target by 10%

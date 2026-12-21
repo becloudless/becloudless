@@ -1,0 +1,25 @@
+{{- $namespaces := dict }}
+{{- range $namespace := list "default" "kube-system" "kube-public" "kube-node-lease" }}
+  {{- $_ := set $namespaces $namespace true }}
+{{- end }}
+{{- $_ := set $namespaces .Release.Namespace true }}
+{{- range $name, $app := (.Values.apps | default dict) }}
+  {{- $app = $app | default dict }}
+  {{- if include "base.lib.isEnabled" $app | trim }}
+    {{- $_ := set $namespaces ($app.namespace | default $name) true }}
+  {{- end }}
+{{- end }}
+{{- range $namespace := keys $namespaces | sortAlpha }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-container-requests
+  namespace: {{ $namespace | quote }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 16Mi
+{{- end }}

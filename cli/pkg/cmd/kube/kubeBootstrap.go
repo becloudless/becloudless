@@ -113,20 +113,20 @@ func BootstrapRemote(opts bootstrapRemoteOptions) error {
 		return errs.WithE(err, "Failed to fetch the kubeconfig")
 	}
 
-	apps, gitRepositories, err := renderGroupApps(ctx, opts)
+	apps, appsHelmReleaseResources, err := renderGroupApps(ctx, opts)
 	if err != nil {
 		return errs.WithE(err, "Failed to render the apps of the group")
 	}
 
-	if err := applyRenderedApps(ctx, apps, opts.adoptResources); err != nil {
+	if err := applyRenderedApps(ctx, apps, appsHelmReleaseResources, opts.adoptResources); err != nil {
 		return err
 	}
 
-	return applyBcl(ctx, gitRepositories)
+	return applyBcl(ctx, appsHelmReleaseResources)
 }
 
-// applyBcl hands over to flux: the git repositories of the app-bcl chart with their namespaces, and the apps helm release of the cluster.
-func applyBcl(ctx kube.Context, gitRepositories []map[string]any) error {
+// applyBcl hands over to flux: the resources of the app-bcl chart and the apps helm release of the cluster.
+func applyBcl(ctx kube.Context, appsHelmReleaseResources []map[string]any) error {
 	if err := waitFluxCRDs(ctx); err != nil {
 		return errs.WithE(err, "Failed to wait for the flux CRDs")
 	}
@@ -136,17 +136,16 @@ func applyBcl(ctx kube.Context, gitRepositories []map[string]any) error {
 		return err
 	}
 
-	namespaces := []map[string]any{{
-		"apiVersion": "v1",
-		"kind":       "Namespace",
-		"metadata":   map[string]any{"name": appsHr.Metadata.Namespace},
-	}}
+	var namespaces []map[string]any
 	var repositories []map[string]any
 	var accounts []map[string]any
-	for _, doc := range gitRepositories {
+	var limitRanges []map[string]any
+	for _, doc := range appsHelmReleaseResources {
 		switch doc["kind"] {
 		case "Namespace":
 			namespaces = append(namespaces, doc)
+		case "LimitRange":
+			limitRanges = append(limitRanges, doc)
 		case "ServiceAccount", "ClusterRoleBinding":
 			accounts = append(accounts, doc)
 		default:
@@ -155,6 +154,9 @@ func applyBcl(ctx kube.Context, gitRepositories []map[string]any) error {
 	}
 	if err := applyNamespaces(ctx, namespaces); err != nil {
 		return errs.WithE(err, "Failed to apply the namespaces of the apps helm release and of the git repositories")
+	}
+	if err := applyDocs(ctx, limitRanges, "LimitRanges"); err != nil {
+		return errs.WithE(err, "Failed to apply the default resource requests")
 	}
 	if err := applyDocs(ctx, repositories, "git repositories"); err != nil {
 		return errs.WithE(err, "Failed to apply the git repositories")
@@ -271,7 +273,7 @@ func readAppsHelmRelease(ctx kube.Context) (appsHelmRelease, error) {
 }
 
 // renderGroupApps renders apps with the values of the cluster, restricted to the group, then renders the app chart of each app of the group.
-// It also returns the git repositories of the app-bcl chart, with their namespaces, adopted by the apps helm release: flux needs them to fetch the charts.
+// It also returns the resources of the app-bcl chart that bootstrap must apply before handing over to flux.
 func renderGroupApps(ctx kube.Context, opts bootstrapRemoteOptions) ([]renderedApp, []map[string]any, error) {
 	if bcl.BCL.EmbeddedPath == "" {
 		return nil, nil, errs.With("The charts are not embedded in this build")
@@ -369,7 +371,7 @@ func renderGroupApps(ctx kube.Context, opts bootstrapRemoteOptions) ([]renderedA
 		apps = append(apps, renderedApp{name: name, docs: docs})
 	}
 
-	return apps, gitRepositoryDocs(appsDocs, appsHr), nil
+	return apps, appsHelmReleaseResources(appsDocs, appsHr), nil
 }
 
 // isCiliumPolicy tells whether the doc is a (clusterwide) Cilium network policy.
@@ -474,30 +476,43 @@ func appsServiceAccountDocs(docs []map[string]any, appsHr appsHelmRelease) []map
 	return result
 }
 
-// gitRepositoryDocs returns the GitRepository resources of the docs, the Namespace resources they are in and the service account of
-// the apps helm release with its ClusterRoleBindings.
-// They are marked as owned by the helm release, so it adopts them when flux installs the chart that renders them.
-func gitRepositoryDocs(docs []map[string]any, appsHr appsHelmRelease) []map[string]any {
+// appsHelmReleaseResources returns the resources that bootstrap must apply before the app-bcl HelmRelease: namespaces, LimitRanges,
+// GitRepositories and the service account with its ClusterRoleBindings. They are marked as owned by the release so it adopts them.
+func appsHelmReleaseResources(docs []map[string]any, appsHr appsHelmRelease) []map[string]any {
 	releaseName := appsHr.Metadata.Name
 	releaseNamespace := appsHr.Metadata.Namespace
 	var repositories []map[string]any
+	var limitRanges []map[string]any
 	namespaces := map[string]bool{}
 	for _, doc := range docs {
-		if doc["kind"] != "GitRepository" {
-			continue
-		}
-		repositories = append(repositories, doc)
-		if namespace, _ := nestedValue(doc, "metadata", "namespace").(string); namespace != "" {
-			namespaces[namespace] = true
+		switch doc["kind"] {
+		case "GitRepository":
+			repositories = append(repositories, doc)
+			if namespace, _ := nestedValue(doc, "metadata", "namespace").(string); namespace != "" {
+				namespaces[namespace] = true
+			}
+		case "LimitRange":
+			limitRanges = append(limitRanges, doc)
 		}
 	}
 
 	var result []map[string]any
+	addedNamespaces := map[string]bool{}
 	for _, doc := range docs {
-		if name, _ := nestedValue(doc, "metadata", "name").(string); doc["kind"] == "Namespace" && namespaces[name] {
+		name, _ := nestedValue(doc, "metadata", "name").(string)
+		if doc["kind"] == "Namespace" && (namespaces[name] || name == releaseNamespace) {
 			result = append(result, doc)
+			addedNamespaces[name] = true
 		}
 	}
+	if !addedNamespaces[releaseNamespace] {
+		result = append(result, map[string]any{
+			"apiVersion": "v1",
+			"kind":       "Namespace",
+			"metadata":   map[string]any{"name": releaseNamespace},
+		})
+	}
+	result = append(result, limitRanges...)
 	result = append(result, repositories...)
 	result = append(result, appsServiceAccountDocs(docs, appsHr)...)
 
@@ -672,7 +687,7 @@ func findDocInNamespace(docs []map[string]any, kind string, name string, namespa
 // applyRenderedApps applies the namespaces, then the kustomizations coming from git repositories (ex: the Gateway API CRDs, which cilium needs
 // when it starts), then the helm releases coming from helm repositories, then the flux kustomizations coming from oci repositories.
 // Other resources, like helm releases built from the bcl git repository, are left to flux.
-func applyRenderedApps(ctx kube.Context, apps []renderedApp, adoptResources bool) error {
+func applyRenderedApps(ctx kube.Context, apps []renderedApp, appsHelmReleaseResources []map[string]any, adoptResources bool) error {
 	tmpDir, err := os.MkdirTemp("", "bcl-bootstrap-remote-")
 	if err != nil {
 		return errs.WithE(err, "Failed to create temp directory")
@@ -693,6 +708,7 @@ func applyRenderedApps(ctx kube.Context, apps []renderedApp, adoptResources bool
 		repository map[string]any
 	}
 	var namespaces []map[string]any
+	var limitRanges []map[string]any
 	var dnsPolicies []map[string]any
 	var gitKustomizations []gitKustomization
 	var helmReleases []fluxResource
@@ -755,8 +771,20 @@ func applyRenderedApps(ctx kube.Context, apps []renderedApp, adoptResources bool
 		}
 	}
 
+	for _, doc := range appsHelmReleaseResources {
+		switch doc["kind"] {
+		case "Namespace":
+			namespaces = append(namespaces, doc)
+		case "LimitRange":
+			limitRanges = append(limitRanges, doc)
+		}
+	}
+
 	if err := applyNamespaces(ctx, namespaces); err != nil {
 		return errs.WithE(err, "Failed to apply namespaces")
+	}
+	if err := applyDocs(ctx, limitRanges, "default resource requests"); err != nil {
+		return errs.WithE(err, "Failed to apply the default resource requests")
 	}
 
 	// before the helm releases: cilium detects the Gateway API CRDs only when its operator starts
