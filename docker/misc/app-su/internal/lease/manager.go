@@ -34,6 +34,7 @@ type Snapshot struct {
 
 type Directory interface {
 	Snapshot(ctx context.Context) (Snapshot, error)
+	UserLeases(ctx context.Context, userID string) ([]string, error)
 	SetUserLeases(ctx context.Context, userID string, leaseValues []string) error
 	AddUserToGroup(ctx context.Context, userID string, groupID int) error
 	RemoveUserFromGroup(ctx context.Context, userID string, groupID int) error
@@ -193,6 +194,15 @@ func (manager *Manager) reconcile(ctx context.Context) error {
 			if _, isActive := activeByUser[memberID][app.ID]; isActive {
 				continue
 			}
+			currentLeases, err := manager.directory.UserLeases(ctx, memberID)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			currentActive, _ := manager.classifyLeases(currentLeases)
+			if _, isActive := currentActive[app.ID]; isActive {
+				continue
+			}
 			if err := manager.directory.RemoveUserFromGroup(ctx, memberID, adminGroup.ID); err != nil {
 				failures = append(failures, err)
 				continue
@@ -201,9 +211,20 @@ func (manager *Manager) reconcile(ctx context.Context) error {
 		}
 	}
 
+	// The snapshot can be older than a Grant or a Drop of another replica: re-read leases before writing them or changing group membership.
 	slices.Sort(staleUsers)
 	for _, userID := range staleUsers {
-		if err := manager.directory.SetUserLeases(ctx, userID, formatLeases(activeByUser[userID])); err != nil {
+		currentLeases, err := manager.directory.UserLeases(ctx, userID)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		currentActive, hasStaleValues := manager.classifyLeases(currentLeases)
+		activeByUser[userID] = currentActive
+		if !hasStaleValues {
+			continue
+		}
+		if err := manager.directory.SetUserLeases(ctx, userID, formatLeases(currentActive)); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -215,6 +236,15 @@ func (manager *Manager) reconcile(ctx context.Context) error {
 		}
 		for userID, active := range activeByUser {
 			if _, isActive := active[app.ID]; !isActive || adminGroup.MemberIDs[userID] {
+				continue
+			}
+			currentLeases, err := manager.directory.UserLeases(ctx, userID)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			currentActive, _ := manager.classifyLeases(currentLeases)
+			if _, isStillActive := currentActive[app.ID]; !isStillActive {
 				continue
 			}
 			if err := manager.directory.AddUserToGroup(ctx, userID, adminGroup.ID); err != nil {

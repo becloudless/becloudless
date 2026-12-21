@@ -148,6 +148,8 @@ spec:
       name: RetryOnFailure
       retryInterval: 5m
   values:
+    cainjector:
+      replicaCount: 2
     config:
       gatewayAPI:
         enabled: true
@@ -158,6 +160,9 @@ spec:
       defaultIssuerName: letsencrypt-prod
     prometheus:
       enabled: true
+    replicaCount: 2
+    webhook:
+      replicaCount: 2
 ---
 # Source: app-cert-manager/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2

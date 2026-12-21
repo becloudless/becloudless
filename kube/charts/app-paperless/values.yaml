@@ -235,7 +235,7 @@ resources:
                         claimName: ref:paperless-data
 
             tika:
-              replicas: 1
+              replicas: "{{ .Values.app.scaling.replicas }}"
               template:
                 spec:
                   containers:
@@ -256,7 +256,7 @@ resources:
                             all: ALL
 
             gotenberg:
-              replicas: 1
+              replicas: "{{ .Values.app.scaling.replicas }}"
               template:
                 spec:
                   containers:

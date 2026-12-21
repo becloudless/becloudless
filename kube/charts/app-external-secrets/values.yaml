@@ -39,3 +39,11 @@ resources:
           sourceRef:
             kind: HelmRepository
             name: external-secrets
+      values:
+        # the controller and the cert controller elect a leader (a Lease, the chart creates its Role), the webhook serves from every replica
+        replicaCount: "{{ .Values.app.scaling.replicas }}"
+        leaderElect: true
+        certController:
+          replicaCount: "{{ .Values.app.scaling.replicas }}"
+        webhook:
+          replicaCount: "{{ .Values.app.scaling.replicas }}"

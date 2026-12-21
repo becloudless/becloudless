@@ -45,7 +45,8 @@ Per-app OIDC facts:
   `suApps` of app-lldap (the bootstrap deletes undeclared groups); the lease is the list attribute `suleases` (`<id>=<RFC3339 expiry>`), kept by
   the bootstrap. The `su` lldap user (`lldap_admin`, secret `lldap-su`) is created by `lldap-post`, copied to the `su` namespace like
   `lldap-authelia`.
-- The service: `docker/misc/app-su` (Go, one replica, OIDC client `su` with scopes `groups`, `oidcClients.su.suGroups: true` adds the
+- The service: `docker/misc/app-su` (Go, `app.scaling.replicas` pods; every pod runs the reconciler, which re-reads a user's leases before
+  rewriting them or changing group membership; OIDC client `su` with scopes `groups`, `oidcClients.su.suGroups: true` adds the
   `su_<id>` of `suApps` of app-authelia), chart `app-su`, exposed on `su.<domain>` without forward auth.
 - To add an app: its id in `suApps` (see above), map `adm_<id>` to its admin role (claim `groups`), re-test that it applies the claims at every
   login. Not covered (no group mapping): seafile (admin set in its panel), vaultwarden (no admin

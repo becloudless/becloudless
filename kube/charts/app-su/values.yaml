@@ -10,7 +10,7 @@
 # claims. The app maps `adm_<app>` to its administrators. The duration is fixed, the apps do not choose it. The user is the one of
 # the session of authelia: the one that clicks is the one that elevates.
 # The service has no state besides lldap: its password is `lldap-su` (member of `lldap_admin`, created by `lldap-post`, copied here
-# with external-secrets). One replica: the reconciler (every 30s) removes the groups of the expired leases.
+# with external-secrets). Every pod runs the reconciler (every 30s), which removes the groups of expired leases.
 #
 # The image is built from `docker/misc/app-su` (workflow `docker`).
 
@@ -70,7 +70,6 @@ resources:
         gateway: # the public addresses of the cluster are the gateway for the pods
           toEntities: [ingress]
           toPorts: [443]
-
   fluxHelmReleases:
 
     su-pre:
@@ -145,9 +144,7 @@ resources:
 
           deployments:
             su:
-              replicas: 1 # the reconciler removes the expired groups, one is enough
-              strategy:
-                type: Recreate
+              replicas: "{{ .Values.app.scaling.replicas }}"
               template:
                 spec:
                   securityContext:

@@ -66,6 +66,13 @@ func TestAgainstRealLldap(t *testing.T) {
 	if len(snapshot.UserLeases["suuser"]) != 2 {
 		t.Fatalf("leases after grant: %v, expected 2 like %v", snapshot.UserLeases["suuser"], expectedLeases)
 	}
+	userLeases, err := client.UserLeases(ctx, "suuser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(userLeases, snapshot.UserLeases["suuser"]) {
+		t.Fatalf("leases of the user %v, of the snapshot %v", userLeases, snapshot.UserLeases["suuser"])
+	}
 
 	if err := manager.Reconcile(ctx); err != nil {
 		t.Fatal(err)

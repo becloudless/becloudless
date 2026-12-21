@@ -75,6 +75,12 @@ resources:
       values:
         crds:
           enabled: true
+        # the controller and the cainjector elect a leader, the webhook serves from every replica
+        replicaCount: "{{ .Values.app.scaling.replicas }}"
+        cainjector:
+          replicaCount: "{{ .Values.app.scaling.replicas }}"
+        webhook:
+          replicaCount: "{{ .Values.app.scaling.replicas }}"
         # needed by the `gatewayHTTPRoute` http-01 solver of the issuers. Gateway API CRDs must exist when cert-manager starts, see dependsOn
         config:
           gatewayAPI:

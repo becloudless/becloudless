@@ -42,6 +42,20 @@ func NewClient(baseURL string, username string, password string) *Client {
 	}
 }
 
+type userAttributes []struct {
+	Name  string   `json:"name"`
+	Value []string `json:"value"`
+}
+
+func (attributes userAttributes) leaseValues() []string {
+	for _, attribute := range attributes {
+		if attribute.Name == LeaseAttributeName {
+			return attribute.Value
+		}
+	}
+	return []string{}
+}
+
 type snapshotResponse struct {
 	Groups []struct {
 		ID          int    `json:"id"`
@@ -51,11 +65,8 @@ type snapshotResponse struct {
 		} `json:"users"`
 	} `json:"groups"`
 	Users []struct {
-		ID         string `json:"id"`
-		Attributes []struct {
-			Name  string   `json:"name"`
-			Value []string `json:"value"`
-		} `json:"attributes"`
+		ID         string         `json:"id"`
+		Attributes userAttributes `json:"attributes"`
 	} `json:"users"`
 }
 
@@ -78,15 +89,22 @@ func (client *Client) Snapshot(ctx context.Context) (lease.Snapshot, error) {
 		snapshot.Groups[group.DisplayName] = lease.Group{ID: group.ID, MemberIDs: memberIDs}
 	}
 	for _, user := range response.Users {
-		leaseValues := []string{}
-		for _, attribute := range user.Attributes {
-			if attribute.Name == LeaseAttributeName {
-				leaseValues = attribute.Value
-			}
-		}
-		snapshot.UserLeases[strings.ToLower(user.ID)] = leaseValues
+		snapshot.UserLeases[strings.ToLower(user.ID)] = user.Attributes.leaseValues()
 	}
 	return snapshot, nil
+}
+
+func (client *Client) UserLeases(ctx context.Context, userID string) ([]string, error) {
+	const query = `query UserLeases($user: String!) { user(userId: $user) { attributes { name value } } }`
+	var response struct {
+		User struct {
+			Attributes userAttributes `json:"attributes"`
+		} `json:"user"`
+	}
+	if err := client.graphql(ctx, query, map[string]any{"user": userID}, &response); err != nil {
+		return nil, err
+	}
+	return response.User.Attributes.leaseValues(), nil
 }
 
 // The attribute is a list: lldap replaces the whole list on insert, and an empty list is a removal.

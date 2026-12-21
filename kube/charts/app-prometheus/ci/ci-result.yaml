@@ -34,6 +34,15 @@ spec:
         protocol: TCP
   - toEndpoints:
     - matchLabels:
+        app.kubernetes.io/name: alertmanager
+    toPorts:
+    - ports:
+      - port: "9094"
+        protocol: TCP
+      - port: "9094"
+        protocol: UDP
+  - toEndpoints:
+    - matchLabels:
         k8s:app.kubernetes.io/component: ntfy
         k8s:app.kubernetes.io/instance: ntfy
         k8s:io.kubernetes.pod.namespace: ntfy
@@ -45,6 +54,15 @@ spec:
     matchLabels:
       app.kubernetes.io/name: alertmanager
   ingress:
+  - fromEndpoints:
+    - matchLabels:
+        app.kubernetes.io/name: alertmanager
+    toPorts:
+    - ports:
+      - port: "9094"
+        protocol: TCP
+      - port: "9094"
+        protocol: UDP
   - fromEntities:
     - ingress
     - host
@@ -274,7 +292,7 @@ spec:
       alertmanagerSpec:
         externalUrl: https://alertmanager.test.com
         podAntiAffinity: hard
-        replicas: 1
+        replicas: 2
         secrets:
         - alertmanager-ntfy
         storage:
@@ -589,7 +607,7 @@ spec:
         podAntiAffinity: hard
         podMonitorSelectorNilUsesHelmValues: false
         replicaExternalLabelName: replica
-        replicas: 1
+        replicas: 2
         retentionSize: 20GB
         ruleSelectorNilUsesHelmValues: false
         scrapeConfigSelectorNilUsesHelmValues: false

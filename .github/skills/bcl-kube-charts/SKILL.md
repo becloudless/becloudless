@@ -36,6 +36,7 @@ Do not edit generated files (`_renderResources.tpl`, schemas, goldens). Scripts 
 - Helm lists replace, they do not merge: override the whole list. `defaults` of an app are not inherited by instance/sub-HR releases (set them per release). The apps schema rejects `null` values.
 - A subchart whose defaults contain nulls needs `checkRequiredValues: false`.
 - A value starting with `{{ ... }}` must be quoted in YAML.
+- Replicas of a stateless part (or a controller that elects a leader): `"{{ .Values.app.scaling.replicas }}"` (databases: `dbReplicas`), never a literal `1` without a comment saying why it can not scale. It only works in a chart that depends on the `app` library (`app.loader.init`/`app.loader.all`: the default `2` and the conversion to an integer, also in the values of public subcharts); a chart on `base.loader.*` fails with `nil pointer evaluating ... scaling` (the cluster only sends `app.scaling` when it sets it). Moving a chart to the `app` loader: add the `app` dependency in `Chart.yaml`, switch the include, and give `ci/ci-values.yaml` the `app` block (`domain`, `name`, `lldapdn`).
 
 ## Network policies (Cilium default deny)
 

@@ -56,7 +56,25 @@ resources:
             grafana:
               matchLabels: {app.kubernetes.io/name: grafana}
           toPorts: [9093]
+        cluster: # the gossip of the replicas (silences, notifications sent)
+          fromEndpoints:
+            alertmanager:
+              matchLabels: {app.kubernetes.io/name: alertmanager}
+          toPorts:
+            cluster:
+              ports:
+                tcp: {port: "9094", protocol: TCP}
+                udp: {port: "9094", protocol: UDP}
       egress:
+        cluster:
+          toEndpoints:
+            alertmanager:
+              matchLabels: {app.kubernetes.io/name: alertmanager}
+          toPorts:
+            cluster:
+              ports:
+                tcp: {port: "9094", protocol: TCP}
+                udp: {port: "9094", protocol: UDP}
         alertmanager-matrix: # the receiver of the app `alertmanager-matrix`: the alerts in a Matrix room
           toEndpoints:
             alertmanager-matrix:
@@ -275,7 +293,8 @@ resources:
           alertmanagerSpec:
             podAntiAffinity: hard
             externalUrl: https://alertmanager.{{ .Values.app.domain }}
-            replicas: 1
+            # over 1, the pods form a cluster (port 9094, see the network policy) that shares the silences and sends a notification once
+            replicas: "{{ .Values.app.scaling.replicas }}"
             # the password of ntfy, mounted in /etc/alertmanager/secrets/alertmanager-ntfy (copied by `prometheus-pre`)
             secrets:
               - alertmanager-ntfy
@@ -485,7 +504,8 @@ resources:
             enabled: false
           prometheusSpec:
             podAntiAffinity: hard
-            replicas: 1
+            # each replica scrapes everything and has its own volume; the alerts are the same without the label `replica` (see below)
+            replicas: "{{ .Values.app.scaling.replicas }}"
             externalUrl: https://prometheus.{{ .Values.app.domain }}/
             scrapeInterval: 30s
             evaluationInterval: 30s

@@ -75,15 +75,19 @@ resources:
         admissionController:
           replicas: "{{ .Values.app.scaling.replicas }}"
         # The default limit (128Mi) is the working set: the controller runs at it and reads its pages from the disk again and again (230 MB/s on a node)
+        # the background, reports and cleanup controllers elect a leader: the other replicas wait
         backgroundController:
+          replicas: "{{ .Values.app.scaling.replicas }}"
           resources:
             limits: {memory: 384Mi}
             requests: {memory: 192Mi}
         reportsController:
+          replicas: "{{ .Values.app.scaling.replicas }}"
           resources:
             limits: {memory: 384Mi}
             requests: {memory: 192Mi}
         cleanupController:
+          replicas: "{{ .Values.app.scaling.replicas }}"
           resources:
             limits: {memory: 256Mi}
             requests: {memory: 128Mi}

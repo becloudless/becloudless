@@ -72,10 +72,10 @@ resources:
           resources:
             requests: {memory: 64Mi}
             limits: {memory: 256Mi}
-        # One replica of the recommender and of the updater: the state is restored from the checkpoints when they restart, and nothing
-        # waits for them.
+        # The recommender and the updater run `app.scaling.replicas` pods: the chart enables their leader election when there is more
+        # than one, one works and the others take over when it is gone. The state of the recommender is restored from the checkpoints.
         recommender:
-          replicas: 1
+          replicas: "{{ .Values.app.scaling.replicas }}"
           # The smallest recommendation of a pod (the defaults are 250 MiB and 25m): many pods use less than 10 MiB, and many pods of a
           # DaemonSet run the same container on every node.
           extraArgs:
@@ -87,7 +87,7 @@ resources:
             requests: {memory: 128Mi}
             limits: {memory: 512Mi}
         updater:
-          replicas: 1
+          replicas: "{{ .Values.app.scaling.replicas }}"
           podDisruptionBudget:
             enabled: false
           resources:
