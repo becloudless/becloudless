@@ -1,5 +1,6 @@
 {{- /* the dashboard of Grafana is a file of the chart (`files/`), put in a ConfigMap of the release that installs it */}}
 {{- include "app.files.configMap" (dict "rootContext" $ "release" "vpa-monitoring" "configMap" "vpa-dashboard" "files" (list "vpa.json")) }}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "vpa-cnpg" "configMap" "cnpg-resources" "files" (list "cnpg-resources.sh")) }}
 
 {{- include "app.loader.init" $ }}
 

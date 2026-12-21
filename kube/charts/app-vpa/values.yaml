@@ -25,6 +25,20 @@
 # exists, newly created pods use the VPA-sized request for the limit; the VPA keeps existing limits proportional when it resizes a pod.
 # Set `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits. Generated VPAs leave CPU untouched when an HPA targets the same
 # workload, regardless of mode.
+
+# The CloudNativePG clusters (`Cluster`, its pods are not in a workload that the policy `vpa-generate` handles) are sized by the CronJob
+# `cnpg-resources` (`files/cnpg-resources.sh`), every 10 minutes, with no setup by cluster:
+#  - it creates a VPA `cnpg-<cluster>` in `Off` mode for every `Cluster` (the recommender sizes the container `postgres` through the scale
+#    subresource of the `Cluster`, with at least `MIN_MEMORY`), deleted with the `Cluster`;
+#  - it writes the target of the VPA into `spec.resources.requests` of the `Cluster` when it has no request, or when a request is out of
+#    the bounds of the VPA (the lower and the upper bounds, as the updater does for the pods). Within the bounds nothing changes: a new
+#    request restarts every instance (CloudNativePG rolls the replicas, then restarts the primary: a short outage of a single instance);
+#  - only for a healthy cluster with all its instances ready, `MAX_RESIZES` cluster(s) by run, the clusters without request first, an
+#    event `ResourcesResized` on the `Cluster`;
+#  - it owns the requests with a server-side apply (field manager `cnpg-resources`): Flux does not revert them as long as the chart of
+#    the cluster does not set `spec.resources`. A `Cluster` whose `spec.resources` is set by something else, or with the annotation
+#    `vpa.bcl.tf/skip: "true"`, is left alone.
+# The limits come from the policy `vpa-pod-limits` like any other pod. `DRY_RUN: "true"` in the env of the CronJob only logs.
 resourceMode: RequestsAndMemoryLimits
 limitFactors:
   cpu: 2
@@ -142,6 +156,95 @@ resources:
                   apiGroups: [autoscaling.k8s.io]
                   resources: [verticalpodautoscalers]
                   verbs: [get, list, watch]
+
+    # The CronJob `cnpg-resources` (`files/cnpg-resources.sh`, see the header), nothing when CloudNativePG is not installed.
+    vpa-cnpg:
+      dependsOn:
+        - ref:vpa
+      values:
+        resources:
+          ciliumNetworkPolicies:
+            cnpg-resources:
+              endpointSelector:
+                matchLabels: {app.kubernetes.io/component: cnpg-resources}
+              egress:
+                kube-apiserver:
+                  toEntities: [kube-apiserver]
+
+          serviceAccounts:
+            cnpg-resources:
+              automountServiceAccountToken: true # the API server
+
+          clusterRoles:
+            cnpg-resources:
+              rules:
+                clusters: # the requests are applied to `spec.resources`
+                  apiGroups: [postgresql.cnpg.io]
+                  resources: [clusters]
+                  verbs: [get, list, patch]
+                vpas:
+                  apiGroups: [autoscaling.k8s.io]
+                  resources: [verticalpodautoscalers]
+                  verbs: [get, list, create, patch]
+                events:
+                  apiGroups: [""]
+                  resources: [events]
+                  verbs: [create]
+
+          clusterRoleBindings:
+            cnpg-resources:
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: ClusterRole
+                name: cnpg-resources
+              subjects:
+                cnpg-resources:
+                  kind: ServiceAccount
+                  name: cnpg-resources
+                  namespace: "{{ .Release.Namespace }}"
+
+          cronJobs:
+            cnpg-resources:
+              schedule: "*/10 * * * *"
+              concurrencyPolicy: Forbid
+              jobTemplate:
+                spec:
+                  backoffLimit: 0
+                  activeDeadlineSeconds: 300
+                  template:
+                    metadata:
+                      labels:
+                        app.kubernetes.io/component: cnpg-resources
+                    spec:
+                      restartPolicy: Never
+                      serviceAccountName: cnpg-resources
+                      securityContext:
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                      containers:
+                        resize:
+                          name: resize
+                          image: docker.io/alpine/k8s:1.37.4 # renovate: versioning=loose
+                          command: [bash, /scripts/cnpg-resources.sh]
+                          env:
+                            HOME: /tmp
+                            MAX_RESIZES: "1" # clusters resized (restarted) by run
+                            MIN_MEMORY: 128Mi # the smallest memory request of an instance
+                            DRY_RUN: "false" # "true": only logs what it would do
+                          securityContext:
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            script:
+                              name: script
+                              mountPath: /scripts
+                              readOnly: true
+                      volumes:
+                        script:
+                          name: script
+                          configMap:
+                            name: cnpg-resources
 
     # The alerts and the dashboard on the VPAs, with the metrics of kube-state-metrics (`kube_verticalpodautoscaler_*`, see app-prometheus). They need the
     # CRDs of app-prometheus: nothing waits for this release.

@@ -103,6 +103,12 @@ defaults:
               type: Utilization
               averageUtilization: 70
 
+    cnpgClusters:
+      # A rollout (new requests, image, parameters) ends with a switchover to an updated replica instead of a restart of the primary: a
+      # shorter write outage when the cluster has 2+ instances (a single instance is still restarted). CloudNativePG then rejects a change
+      # of both `imageName` and postgresql parameters in the same update: change them in two steps.
+      primaryUpdateMethod: switchover
+
     persistentVolumeClaims:
       accessModes:
         ReadWriteOnce: ReadWriteOnce # TODO
