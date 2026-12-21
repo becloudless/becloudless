@@ -2,199 +2,990 @@
   "uid": "bcl-vpa",
   "title": "VPA recommendations",
   "description": "The recommendations of the Vertical Pod Autoscaler (kube_verticalpodautoscaler_*) against the requests of the containers. A ratio above 1 is a request bigger than the recommendation (waste), under 1 a request smaller than it.",
-  "tags": ["vpa", "resources"],
+  "tags": [
+    "vpa",
+    "resources"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
   "version": 1,
   "refresh": "5m",
-  "time": {"from": "now-7d", "to": "now"},
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
   "templating": {
     "list": [
-      {"name": "ds", "label": "Datasource", "type": "datasource", "query": "prometheus", "current": {}},
       {
-        "name": "namespace", "label": "Namespace", "type": "query",
-        "datasource": {"type": "prometheus", "uid": "${ds}"},
-        "query": {"query": "label_values(kube_verticalpodautoscaler_spec_updatepolicy_updatemode, namespace)", "refId": "ns"},
-        "refresh": 2, "multi": true, "includeAll": true, "allValue": ".*", "current": {"text": "All", "value": "$__all"}, "sort": 1
+        "name": "ds",
+        "label": "Datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {}
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds}"
+        },
+        "query": {
+          "query": "label_values(kube_verticalpodautoscaler_spec_updatepolicy_updatemode, namespace)",
+          "refId": "ns"
+        },
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "sort": 1
       }
     ]
   },
   "panels": [
     {
-      "id": 1, "type": "stat", "title": "VPAs", "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"}]
+      "id": 1,
+      "type": "stat",
+      "title": "VPAs",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"
+        }
+      ]
     },
     {
-      "id": 2, "type": "stat", "title": "With a recommendation", "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "expr": "count(count by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{namespace=~\"$namespace\"}))"}]
+      "id": 2,
+      "type": "stat",
+      "title": "With a recommendation",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(count by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{namespace=~\"$namespace\"}))"
+        }
+      ]
     },
     {
-      "id": 3, "type": "stat", "title": "Applying (not Off)", "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\", update_mode!=\"Off\"} == 1) or vector(0)"}]
+      "id": 3,
+      "type": "stat",
+      "title": "Applying (not Off)",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\", update_mode!=\"Off\"} == 1) or vector(0)"
+        }
+      ]
     },
     {
-      "id": 6, "type": "piechart", "title": "Update modes", "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "instant": true, "legendFormat": "__auto", "expr": "count by (update_mode) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"}]
+      "id": 6,
+      "type": "piechart",
+      "title": "Update modes",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "instant": true,
+          "legendFormat": "__auto",
+          "expr": "count by (update_mode) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"
+        }
+      ]
     },
     {
-      "id": 11, "type": "table", "title": "VPAs without a recommendation", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 4},
+      "id": 11,
+      "type": "table",
+      "title": "VPAs without a recommendation",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
       "description": "A workload without a pod, or a VPA the recommender does not handle yet.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, verticalpodautoscaler, target_kind, target_name) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target"}],
-      "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": true, "Value": true}}}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, verticalpodautoscaler, target_kind, target_name) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            }
+          }
+        }
+      ]
     },
     {
-      "id": 20, "type": "text", "title": "", "gridPos": {"h": 1, "w": 24, "x": 0, "y": 12},
+      "id": 20,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
       "transparent": true,
-      "options": {"mode": "markdown", "content": ""}
+      "options": {
+        "mode": "markdown",
+        "content": ""
+      }
     },
     {
-      "id": 16, "type": "stat", "title": "Cluster memory allocatable", "gridPos": {"h": 4, "w": 3, "x": 0, "y": 13},
+      "id": 16,
+      "type": "stat",
+      "title": "Cluster memory allocatable",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 13
+      },
       "description": "The memory of all the nodes that pods can request (whole cluster, not filtered by namespace).",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"memory\"})"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_node_status_allocatable{resource=\"memory\"})"
+        }
+      ]
     },
     {
-      "id": 17, "type": "stat", "title": "Cluster memory requested", "gridPos": {"h": 4, "w": 3, "x": 3, "y": 13},
+      "id": 17,
+      "type": "stat",
+      "title": "Cluster memory requested",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 13
+      },
       "description": "The memory requests of the running and pending pods of the whole cluster.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(namespace_memory:kube_pod_container_resource_requests:sum)"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(namespace_memory:kube_pod_container_resource_requests:sum)"
+        }
+      ]
     },
     {
-      "id": 18, "type": "stat", "title": "Cluster memory available", "gridPos": {"h": 4, "w": 3, "x": 6, "y": 13},
+      "id": 18,
+      "type": "stat",
+      "title": "Cluster memory available",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 13
+      },
       "description": "Allocatable minus requested: the memory left for new requests, what the scheduler can still place.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"memory\"}) - sum(namespace_memory:kube_pod_container_resource_requests:sum)"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_node_status_allocatable{resource=\"memory\"}) - sum(namespace_memory:kube_pod_container_resource_requests:sum)"
+        }
+      ]
     },
     {
-      "id": 19, "type": "stat", "title": "Cluster memory used", "gridPos": {"h": 4, "w": 3, "x": 9, "y": 13},
+      "id": 19,
+      "type": "stat",
+      "title": "Cluster memory used",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 13
+      },
       "description": "The working set of all the containers of the cluster.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(node_namespace_pod_container:container_memory_working_set_bytes)"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(node_namespace_pod_container:container_memory_working_set_bytes)"
+        }
+      ]
     },
     {
-      "id": 12, "type": "stat", "title": "Cluster CPU allocatable", "gridPos": {"h": 4, "w": 3, "x": 12, "y": 13},
+      "id": 12,
+      "type": "stat",
+      "title": "Cluster CPU allocatable",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 13
+      },
       "description": "The CPU of all the nodes that pods can request (whole cluster, not filtered by namespace).",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"})"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"})"
+        }
+      ]
     },
     {
-      "id": 13, "type": "stat", "title": "Cluster CPU requested", "gridPos": {"h": 4, "w": 3, "x": 15, "y": 13},
+      "id": 13,
+      "type": "stat",
+      "title": "Cluster CPU requested",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 13
+      },
       "description": "The CPU requests of the running and pending pods of the whole cluster.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(namespace_cpu:kube_pod_container_resource_requests:sum)"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(namespace_cpu:kube_pod_container_resource_requests:sum)"
+        }
+      ]
     },
     {
-      "id": 14, "type": "stat", "title": "Cluster CPU available", "gridPos": {"h": 4, "w": 3, "x": 18, "y": 13},
+      "id": 14,
+      "type": "stat",
+      "title": "Cluster CPU available",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 13
+      },
       "description": "Allocatable minus requested: the CPU left for new requests, what the scheduler can still place.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"}) - sum(namespace_cpu:kube_pod_container_resource_requests:sum)"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"}) - sum(namespace_cpu:kube_pod_container_resource_requests:sum)"
+        }
+      ]
     },
     {
-      "id": 15, "type": "stat", "title": "Cluster CPU used", "gridPos": {"h": 4, "w": 3, "x": 21, "y": 13},
+      "id": 15,
+      "type": "stat",
+      "title": "Cluster CPU used",
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 13
+      },
       "description": "The CPU used by all the containers of the cluster.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)"
+        }
+      ]
     },
     {
-      "id": 4, "type": "stat", "title": "Memory requested", "gridPos": {"h": 4, "w": 6, "x": 0, "y": 17},
+      "id": 4,
+      "type": "stat",
+      "title": "Memory requested",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 17
+      },
       "description": "The requests of the containers that have a recommendation.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel) and on (namespace, workload, container) max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")))"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel) and on (namespace, workload, container) max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")))"
+        }
+      ]
     },
     {
-      "id": 5, "type": "stat", "title": "Memory recommended", "gridPos": {"h": 4, "w": 6, "x": 6, "y": 17},
+      "id": 5,
+      "type": "stat",
+      "title": "Memory recommended",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 17
+      },
       "description": "The recommendations of the containers that have a request.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")) and on (namespace, workload, container) max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel))"}]
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")) and on (namespace, workload, container) max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel))"
+        }
+      ]
     },
     {
-      "id": 7, "type": "table", "title": "Memory: requested against recommended", "gridPos": {"h": 12, "w": 12, "x": 0, "y": 21},
+      "id": 7,
+      "type": "table",
+      "title": "Memory: requested against recommended",
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
       "description": "Ratio = requested / recommended. Used = the working set of the busiest pod of the workload, now and its maximum over the time range. The containers without a request or without a recommendation are not in the ratio.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
       "targets": [
-        {"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"},
-        {"refId": "B", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
-        {"refId": "C", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
-        {"refId": "D", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (max_over_time(container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"}
+        {
+          "refId": "A",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"
+        },
+        {
+          "refId": "B",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+        },
+        {
+          "refId": "C",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+        },
+        {
+          "refId": "D",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (max_over_time(container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+        }
       ],
       "transformations": [
-        {"id": "merge", "options": {}},
-        {"id": "calculateField", "options": {"mode": "binary", "binary": {"left": "Value #B", "operator": "/", "right": "Value #A"}, "alias": "Ratio", "replaceFields": false}},
-        {"id": "organize", "options": {"excludeByName": {"Time": true}, "indexByName": {"namespace": 0, "workload": 1, "container": 2, "Value #C": 3, "Value #D": 4, "Value #A": 5, "Value #B": 6, "Ratio": 7}, "renameByName": {"Value #A": "Recommended", "Value #B": "Requested", "Value #C": "Used (now)", "Value #D": "Used (max over the range)"}}},
-        {"id": "sortBy", "options": {"sort": [{"field": "Ratio", "desc": true}]}}
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "binary": {
+              "left": "Value #B",
+              "operator": "/",
+              "right": "Value #A"
+            },
+            "alias": "Ratio",
+            "replaceFields": false
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "workload": 1,
+              "container": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #A": 5,
+              "Value #B": 6,
+              "Ratio": 7
+            },
+            "renameByName": {
+              "Value #A": "Recommended",
+              "Value #B": "Requested",
+              "Value #C": "Used (now)",
+              "Value #D": "Used (max over the range)"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Ratio",
+                "desc": true
+              }
+            ]
+          }
+        }
       ],
       "fieldConfig": {
-        "defaults": {"custom": {"filterable": true}},
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
         "overrides": [
-          {"matcher": {"id": "byName", "options": "Used (now)"}, "properties": [{"id": "unit", "value": "bytes"}]},
-          {"matcher": {"id": "byName", "options": "Used (max over the range)"}, "properties": [{"id": "unit", "value": "bytes"}]},
-          {"matcher": {"id": "byName", "options": "Recommended"}, "properties": [{"id": "unit", "value": "bytes"}]},
-          {"matcher": {"id": "byName", "options": "Requested"}, "properties": [{"id": "unit", "value": "bytes"}]},
-          {"matcher": {"id": "byName", "options": "Ratio"}, "properties": [
-            {"id": "decimals", "value": 2},
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 0.8}, {"color": "yellow", "value": 2}, {"color": "orange", "value": 4}]}}
-          ]}
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Used (now)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Used (max over the range)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Recommended"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requested"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ratio"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0.8
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 2
+                    },
+                    {
+                      "color": "orange",
+                      "value": 4
+                    }
+                  ]
+                }
+              }
+            ]
+          }
         ]
       }
     },
     {
-      "id": 8, "type": "table", "title": "CPU: requested against recommended", "gridPos": {"h": 16, "w": 12, "x": 12, "y": 17},
+      "id": 8,
+      "type": "table",
+      "title": "CPU: requested against recommended",
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
       "description": "Ratio = requested / recommended, in cores. Used = the CPU of the busiest pod of the workload, now and its maximum over the time range. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
       "targets": [
-        {"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"},
-        {"refId": "B", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
-        {"refId": "C", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"},
-        {"refId": "D", "instant": true, "format": "table", "expr": "max by (namespace, workload, container) (max_over_time(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"}
+        {
+          "refId": "A",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"
+        },
+        {
+          "refId": "B",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+        },
+        {
+          "refId": "C",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+        },
+        {
+          "refId": "D",
+          "instant": true,
+          "format": "table",
+          "expr": "max by (namespace, workload, container) (max_over_time(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+        }
       ],
       "transformations": [
-        {"id": "merge", "options": {}},
-        {"id": "calculateField", "options": {"mode": "binary", "binary": {"left": "Value #B", "operator": "/", "right": "Value #A"}, "alias": "Ratio", "replaceFields": false}},
-        {"id": "organize", "options": {"excludeByName": {"Time": true}, "indexByName": {"namespace": 0, "workload": 1, "container": 2, "Value #C": 3, "Value #D": 4, "Value #A": 5, "Value #B": 6, "Ratio": 7}, "renameByName": {"Value #A": "Recommended", "Value #B": "Requested", "Value #C": "Used (now)", "Value #D": "Used (max over the range)"}}},
-        {"id": "sortBy", "options": {"sort": [{"field": "Ratio", "desc": true}]}}
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "binary",
+            "binary": {
+              "left": "Value #B",
+              "operator": "/",
+              "right": "Value #A"
+            },
+            "alias": "Ratio",
+            "replaceFields": false
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "namespace": 0,
+              "workload": 1,
+              "container": 2,
+              "Value #C": 3,
+              "Value #D": 4,
+              "Value #A": 5,
+              "Value #B": 6,
+              "Ratio": 7
+            },
+            "renameByName": {
+              "Value #A": "Recommended",
+              "Value #B": "Requested",
+              "Value #C": "Used (now)",
+              "Value #D": "Used (max over the range)"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Ratio",
+                "desc": true
+              }
+            ]
+          }
+        }
       ],
       "fieldConfig": {
-        "defaults": {"custom": {"filterable": true}},
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
         "overrides": [
-          {"matcher": {"id": "byName", "options": "Used (now)"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
-          {"matcher": {"id": "byName", "options": "Used (max over the range)"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
-          {"matcher": {"id": "byName", "options": "Recommended"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
-          {"matcher": {"id": "byName", "options": "Requested"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 3}]},
-          {"matcher": {"id": "byName", "options": "Ratio"}, "properties": [
-            {"id": "decimals", "value": 2},
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 0.8}, {"color": "yellow", "value": 2}, {"color": "orange", "value": 4}]}}
-          ]}
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Used (now)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Used (max over the range)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Recommended"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requested"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ratio"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "red",
+                      "value": null
+                    },
+                    {
+                      "color": "green",
+                      "value": 0.8
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 2
+                    },
+                    {
+                      "color": "orange",
+                      "value": 4
+                    }
+                  ]
+                }
+              }
+            ]
+          }
         ]
       }
     },
     {
-      "id": 9, "type": "timeseries", "title": "Memory recommended (target)", "gridPos": {"h": 9, "w": 12, "x": 0, "y": 33},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"})"}]
+      "id": 9,
+      "type": "timeseries",
+      "title": "Memory recommended (target)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 33
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"})"
+        }
+      ]
     },
     {
-      "id": 10, "type": "timeseries", "title": "CPU recommended (target)", "gridPos": {"h": 9, "w": 12, "x": 12, "y": 33},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"})"}]
+      "id": 10,
+      "type": "timeseries",
+      "title": "CPU recommended (target)",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 33
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"})"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "CPU requested",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 17
+      },
+      "description": "The requests of the containers that have a recommendation.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel) and on (namespace, workload, container) max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")))"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "stat",
+      "title": "CPU recommended",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 17
+      },
+      "description": "The recommendations of the containers that have a request.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${ds}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")) and on (namespace, workload, container) max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel))"
+        }
+      ]
     }
   ]
 }
