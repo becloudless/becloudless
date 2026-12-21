@@ -19,9 +19,11 @@
 #  - RequestsOnly: no limits;
 #  - RequestsAndLimits: CPU and memory limits, the requests multiplied by `limitFactors`;
 #  - RequestsAndMemoryLimits: no CPU limit, memory limit, the request multiplied by `limitFactors.memory`.
-# A container whose request is only the default of the LimitRange of its namespace (not replaced by the VPA) gets no limit: one computed
-# from that placeholder would kill it. The VPA keeps the limits proportional to the requests when it resizes a pod. Set
-# `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits. Generated VPAs leave CPU untouched when an HPA targets the same
+# A newly created VPA has no recommendation initially. Until it has one, the pod keeps the requests from its chart (the LimitRange fills
+# in missing requests). In the default mode, the memory limit is 1.5 times that chart memory request. If the only memory request is the
+# LimitRange default of 16Mi, no memory limit is set: a limit computed from that placeholder could kill the pod. Once a recommendation
+# exists, newly created pods use the VPA-sized request for the limit; the VPA keeps existing limits proportional when it resizes a pod.
+# Set `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits. Generated VPAs leave CPU untouched when an HPA targets the same
 # workload, regardless of mode.
 resourceMode: RequestsAndMemoryLimits
 limitFactors:

@@ -21,97 +21,109 @@
   },
   "panels": [
     {
-      "id": 12, "type": "stat", "title": "Cluster CPU allocatable", "gridPos": {"h": 4, "w": 3, "x": 0, "y": 0},
-      "description": "The CPU of all the nodes that pods can request (whole cluster, not filtered by namespace).",
+      "id": 1, "type": "stat", "title": "VPAs", "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"})"}]
+      "targets": [{"refId": "A", "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"}]
     },
     {
-      "id": 13, "type": "stat", "title": "Cluster CPU requested", "gridPos": {"h": 4, "w": 3, "x": 3, "y": 0},
-      "description": "The CPU requests of the running and pending pods of the whole cluster.",
+      "id": 2, "type": "stat", "title": "With a recommendation", "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(namespace_cpu:kube_pod_container_resource_requests:sum)"}]
+      "targets": [{"refId": "A", "expr": "count(count by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{namespace=~\"$namespace\"}))"}]
     },
     {
-      "id": 14, "type": "stat", "title": "Cluster CPU available", "gridPos": {"h": 4, "w": 3, "x": 6, "y": 0},
-      "description": "Allocatable minus requested: the CPU left for new requests, what the scheduler can still place.",
+      "id": 3, "type": "stat", "title": "Applying (not Off)", "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"}) - sum(namespace_cpu:kube_pod_container_resource_requests:sum)"}]
+      "targets": [{"refId": "A", "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\", update_mode!=\"Off\"} == 1) or vector(0)"}]
     },
     {
-      "id": 15, "type": "stat", "title": "Cluster CPU used", "gridPos": {"h": 4, "w": 3, "x": 9, "y": 0},
-      "description": "The CPU used by all the containers of the cluster.",
+      "id": 6, "type": "piechart", "title": "Update modes", "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
-      "targets": [{"refId": "A", "expr": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)"}]
+      "targets": [{"refId": "A", "instant": true, "legendFormat": "__auto", "expr": "count by (update_mode) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"}]
     },
     {
-      "id": 16, "type": "stat", "title": "Cluster memory allocatable", "gridPos": {"h": 4, "w": 3, "x": 12, "y": 0},
+      "id": 11, "type": "table", "title": "VPAs without a recommendation", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 4},
+      "description": "A workload without a pod, or a VPA the recommender does not handle yet.",
+      "datasource": {"type": "prometheus", "uid": "${ds}"},
+      "targets": [{"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, verticalpodautoscaler, target_kind, target_name) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target"}],
+      "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": true, "Value": true}}}]
+    },
+    {
+      "id": 20, "type": "text", "title": "", "gridPos": {"h": 1, "w": 24, "x": 0, "y": 12},
+      "transparent": true,
+      "options": {"mode": "markdown", "content": ""}
+    },
+    {
+      "id": 16, "type": "stat", "title": "Cluster memory allocatable", "gridPos": {"h": 4, "w": 3, "x": 0, "y": 13},
       "description": "The memory of all the nodes that pods can request (whole cluster, not filtered by namespace).",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"memory\"})"}]
     },
     {
-      "id": 17, "type": "stat", "title": "Cluster memory requested", "gridPos": {"h": 4, "w": 3, "x": 15, "y": 0},
+      "id": 17, "type": "stat", "title": "Cluster memory requested", "gridPos": {"h": 4, "w": 3, "x": 3, "y": 13},
       "description": "The memory requests of the running and pending pods of the whole cluster.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "sum(namespace_memory:kube_pod_container_resource_requests:sum)"}]
     },
     {
-      "id": 18, "type": "stat", "title": "Cluster memory available", "gridPos": {"h": 4, "w": 3, "x": 18, "y": 0},
+      "id": 18, "type": "stat", "title": "Cluster memory available", "gridPos": {"h": 4, "w": 3, "x": 6, "y": 13},
       "description": "Allocatable minus requested: the memory left for new requests, what the scheduler can still place.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"memory\"}) - sum(namespace_memory:kube_pod_container_resource_requests:sum)"}]
     },
     {
-      "id": 19, "type": "stat", "title": "Cluster memory used", "gridPos": {"h": 4, "w": 3, "x": 21, "y": 0},
+      "id": 19, "type": "stat", "title": "Cluster memory used", "gridPos": {"h": 4, "w": 3, "x": 9, "y": 13},
       "description": "The working set of all the containers of the cluster.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "sum(node_namespace_pod_container:container_memory_working_set_bytes)"}]
     },
     {
-      "id": 1, "type": "stat", "title": "VPAs", "gridPos": {"h": 4, "w": 4, "x": 0, "y": 4},
+      "id": 12, "type": "stat", "title": "Cluster CPU allocatable", "gridPos": {"h": 4, "w": 3, "x": 12, "y": 13},
+      "description": "The CPU of all the nodes that pods can request (whole cluster, not filtered by namespace).",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"}]
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"})"}]
     },
     {
-      "id": 2, "type": "stat", "title": "With a recommendation", "gridPos": {"h": 4, "w": 4, "x": 4, "y": 4},
+      "id": 13, "type": "stat", "title": "Cluster CPU requested", "gridPos": {"h": 4, "w": 3, "x": 15, "y": 13},
+      "description": "The CPU requests of the running and pending pods of the whole cluster.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "expr": "count(count by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{namespace=~\"$namespace\"}))"}]
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum(namespace_cpu:kube_pod_container_resource_requests:sum)"}]
     },
     {
-      "id": 3, "type": "stat", "title": "Applying (not Off)", "gridPos": {"h": 4, "w": 4, "x": 8, "y": 4},
+      "id": 14, "type": "stat", "title": "Cluster CPU available", "gridPos": {"h": 4, "w": 3, "x": 18, "y": 13},
+      "description": "Allocatable minus requested: the CPU left for new requests, what the scheduler can still place.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\", update_mode!=\"Off\"} == 1) or vector(0)"}]
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"}) - sum(namespace_cpu:kube_pod_container_resource_requests:sum)"}]
     },
     {
-      "id": 4, "type": "stat", "title": "Memory requested", "gridPos": {"h": 4, "w": 4, "x": 12, "y": 4},
+      "id": 15, "type": "stat", "title": "Cluster CPU used", "gridPos": {"h": 4, "w": 3, "x": 21, "y": 13},
+      "description": "The CPU used by all the containers of the cluster.",
+      "datasource": {"type": "prometheus", "uid": "${ds}"},
+      "fieldConfig": {"defaults": {"unit": "none", "decimals": 1}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)"}]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Memory requested", "gridPos": {"h": 4, "w": 6, "x": 0, "y": 17},
       "description": "The requests of the containers that have a recommendation.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "sum(max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel) and on (namespace, workload, container) max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")))"}]
     },
     {
-      "id": 5, "type": "stat", "title": "Memory recommended", "gridPos": {"h": 4, "w": 4, "x": 16, "y": 4},
+      "id": 5, "type": "stat", "title": "Memory recommended", "gridPos": {"h": 4, "w": 6, "x": 6, "y": 17},
       "description": "The recommendations of the containers that have a request.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "sum(max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")) and on (namespace, workload, container) max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel))"}]
     },
     {
-      "id": 6, "type": "piechart", "title": "Update modes", "gridPos": {"h": 4, "w": 4, "x": 20, "y": 4},
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "instant": true, "legendFormat": "__auto", "expr": "count by (update_mode) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"}]
-    },
-    {
-      "id": 7, "type": "table", "title": "Memory: requested against recommended", "gridPos": {"h": 12, "w": 12, "x": 0, "y": 8},
+      "id": 7, "type": "table", "title": "Memory: requested against recommended", "gridPos": {"h": 12, "w": 12, "x": 0, "y": 21},
       "description": "Ratio = requested / recommended. Used = the working set of the busiest pod of the workload, now and its maximum over the time range. The containers without a request or without a recommendation are not in the ratio.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "targets": [
@@ -142,7 +154,7 @@
       }
     },
     {
-      "id": 8, "type": "table", "title": "CPU: requested against recommended", "gridPos": {"h": 12, "w": 12, "x": 12, "y": 8},
+      "id": 8, "type": "table", "title": "CPU: requested against recommended", "gridPos": {"h": 16, "w": 12, "x": 12, "y": 17},
       "description": "Ratio = requested / recommended, in cores. Used = the CPU of the busiest pod of the workload, now and its maximum over the time range. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0.",
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "targets": [
@@ -173,23 +185,16 @@
       }
     },
     {
-      "id": 9, "type": "timeseries", "title": "Memory recommended (target)", "gridPos": {"h": 9, "w": 12, "x": 0, "y": 20},
+      "id": 9, "type": "timeseries", "title": "Memory recommended (target)", "gridPos": {"h": 9, "w": 12, "x": 0, "y": 33},
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"})"}]
     },
     {
-      "id": 10, "type": "timeseries", "title": "CPU recommended (target)", "gridPos": {"h": 9, "w": 12, "x": 12, "y": 20},
+      "id": 10, "type": "timeseries", "title": "CPU recommended (target)", "gridPos": {"h": 9, "w": 12, "x": 12, "y": 33},
       "datasource": {"type": "prometheus", "uid": "${ds}"},
       "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
       "targets": [{"refId": "A", "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"})"}]
-    },
-    {
-      "id": 11, "type": "table", "title": "VPAs without a recommendation", "gridPos": {"h": 8, "w": 24, "x": 0, "y": 29},
-      "description": "A workload without a pod, or a VPA the recommender does not handle yet.",
-      "datasource": {"type": "prometheus", "uid": "${ds}"},
-      "targets": [{"refId": "A", "instant": true, "format": "table", "expr": "max by (namespace, verticalpodautoscaler, target_kind, target_name) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target"}],
-      "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": true, "Value": true}}}]
     }
   ]
 }
