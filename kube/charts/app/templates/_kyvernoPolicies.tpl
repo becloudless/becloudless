@@ -2,6 +2,7 @@
 Prepare the Kyverno ClusterPolicies of an app chart, one file `files/policies/<name>.yaml` each (the content is the policy,
 named after the file), as `kyvernoClusterPolicies` of the HelmRelease `release`: they need the Kyverno CRDs, so that release
 waits for kyverno. Returns the values to merge under the defaults of the chart (see the loader of `app-kyverno`).
+Optional `replacements` are applied to the policy source before it is parsed and hashed.
 
 The `{{ }}` of the Kyverno variables would be rendered as templates by the chart, then by the base-loader of the release, so
 they are escaped twice here. The escaped actions have no space, to survive the line folding of `toYaml` (a newline in the
@@ -15,7 +16,11 @@ to override or extend any generated field.
 
 {{- $policies := dict }}
 {{- range $file, $content := $rootContext.Files.Glob "files/policies/*.yaml" }}
-  {{- $policy := $content | toString | fromYaml }}
+  {{- $source := toString $content }}
+  {{- range $placeholder, $replacement := $.replacements }}
+    {{- $source = replace $placeholder $replacement $source }}
+  {{- end }}
+  {{- $policy := $source | fromYaml }}
   {{- /* The rules of a generate policy can not be changed (the API server rejects the update): its name has the checksum of its
          rules, a change is a new policy, and the old one is deleted by the upgrade (the generated resources are kept with
          `orphanDownstreamOnPolicyDelete`). */}}

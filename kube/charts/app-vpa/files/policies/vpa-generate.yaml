@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=../../../base/schema/resources/kyvernoClusterPolicies.json
 
 # One VerticalPodAutoscaler per Deployment, StatefulSet and DaemonSet of the cluster, named `<lower case kind>-<name>` in the namespace of
-# the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`) and the VPA applies them (only the
-# requests of the containers, never the limits): in place when the pod can be resized, otherwise the pod is evicted and created again
+# the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`) and the VPA applies them according
+# to the chart's `resourceMode`: in place when the pod can be resized, otherwise the pod is evicted and created again
 # with them (`updateMode: InPlaceOrRecreate`, the updater can evict single-replica workloads, and respects the
 # PodDisruptionBudgets). The DaemonSets are only resized in place (`InPlace`, never evicted): they are the components of the nodes.
 # A workload that has a HorizontalPodAutoscaler is sized on the memory only: the HPA computes its CPU utilization from the CPU requests.
@@ -63,5 +63,5 @@ rules:
           resourcePolicy:
             containerPolicies:
               - containerName: "*"
-                controlledValues: RequestsOnly
+                controlledValues: __VPA_CONTROLLED_VALUES__
                 controlledResources: "{{ (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory') | split(@, ',') }}"

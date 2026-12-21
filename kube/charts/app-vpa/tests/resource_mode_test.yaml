@@ -1,0 +1,92 @@
+suite: VPA resource modes
+templates: [loader.yaml]
+set:
+  app.domain: test.com
+  app.name: test
+  app.lldapdn: dc=test,dc=com
+tests:
+  - it: manages both requests, removes CPU limits and sets memory limits by default
+    asserts:
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-generate.rules[0].generate.data.spec.resourcePolicy.containerPolicies[0].controlledValues
+          value: RequestsAndLimits
+        documentSelector: &generated
+          path: metadata.name
+          value: vpa-post
+      - matchRegex:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-generate.rules[0].generate.data.spec.resourcePolicy.containerPolicies[0].controlledResources
+          pattern: "horizontalPodAutoscalerCount.*'memory'.*'cpu,memory'"
+        documentSelector: *generated
+      - lengthEqual:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules
+          count: 2
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[0].name
+          value: remove-cpu-limits
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[1].name
+          value: set-memory-limits
+        documentSelector: *generated
+      - matchRegex:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[1].mutate.foreach[0].patchStrategicMerge.spec.containers[0].resources.limits.memory
+          pattern: "multiply\\(divide\\(element.resources.requests.memory, '1'\\), `1.5`\\)"
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.verticalPodAutoscalers.prometheus.resourcePolicy.containerPolicies[0]
+          value: {containerName: "*", controlledValues: RequestsAndLimits, controlledResources: [cpu, memory]}
+        documentSelector: &operator
+          path: metadata.name
+          value: vpa-prometheus
+  - it: can manage requests only and remove every limit
+    set:
+      resourceMode: RequestsOnly
+    asserts:
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-generate.rules[0].generate.data.spec.resourcePolicy.containerPolicies[0].controlledValues
+          value: RequestsOnly
+        documentSelector: *generated
+      - matchRegex:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-generate.rules[0].generate.data.spec.resourcePolicy.containerPolicies[0].controlledResources
+          pattern: "horizontalPodAutoscalerCount.*'memory'.*'cpu,memory'"
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[0].name
+          value: remove-cpu-limits
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[1].name
+          value: remove-memory-limits
+        documentSelector: *generated
+  - it: can manage both CPU and memory requests and limits with custom factors
+    set:
+      resourceMode: RequestsAndLimits
+      limitFactors: {cpu: 3, memory: 1.2}
+    asserts:
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-generate.rules[0].generate.data.spec.resourcePolicy.containerPolicies[0].controlledValues
+          value: RequestsAndLimits
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[0].name
+          value: set-cpu-limits
+        documentSelector: *generated
+      - matchRegex:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[0].mutate.foreach[0].patchStrategicMerge.spec.containers[0].resources.limits.cpu
+          pattern: "multiply\\(element.resources.requests.cpu, `3`\\)"
+        documentSelector: *generated
+      - matchRegex:
+          path: spec.values.resources.kyvernoClusterPolicies.vpa-pod-limits.rules[1].mutate.foreach[0].patchStrategicMerge.spec.containers[0].resources.limits.memory
+          pattern: "multiply\\(divide\\(element.resources.requests.memory, '1'\\), `1.2`\\)"
+        documentSelector: *generated
+      - equal:
+          path: spec.values.resources.verticalPodAutoscalers.alertmanager.resourcePolicy.containerPolicies[0]
+          value: {containerName: "*", controlledValues: RequestsAndLimits, controlledResources: [cpu, memory]}
+        documentSelector: *operator
+  - it: rejects an unknown mode
+    set:
+      resourceMode: LimitsOnly
+    asserts:
+      - failedTemplate:
+          errorMessage: resourceMode must be RequestsOnly, RequestsAndLimits, or RequestsAndMemoryLimits

@@ -3,8 +3,29 @@
 
 {{- include "app.loader.init" $ }}
 
-{{- /* The policies are prepared as resources by default, values set by the cluster take precedence. */}}
-{{- $featureValues := include "app.kyvernoPolicies" (dict "rootContext" $ "release" "vpa-post") | fromYaml }}
+{{- $mode := .Values.resourceMode }}
+{{- $limitRules := dict
+      "RequestsOnly" (list "remove-cpu-limits" "remove-memory-limits")
+      "RequestsAndLimits" (list "set-cpu-limits" "set-memory-limits")
+      "RequestsAndMemoryLimits" (list "remove-cpu-limits" "set-memory-limits") }}
+{{- if not (hasKey $limitRules $mode) }}
+  {{- fail "resourceMode must be RequestsOnly, RequestsAndLimits, or RequestsAndMemoryLimits" }}
+{{- end }}
+{{- $controlledValues := ternary "RequestsOnly" "RequestsAndLimits" (eq $mode "RequestsOnly") }}
+{{- $replacements := dict "__VPA_CONTROLLED_VALUES__" $controlledValues
+                          "__VPA_CPU_LIMIT_FACTOR__" (toString .Values.limitFactors.cpu)
+                          "__VPA_MEMORY_LIMIT_FACTOR__" (toString .Values.limitFactors.memory) }}
+{{- $featureValues := include "app.kyvernoPolicies" (dict "rootContext" $ "release" "vpa-post" "replacements" $replacements) | fromYaml }}
+{{- $podLimits := get (index $featureValues.resources.fluxHelmReleases "vpa-post").values.resources.kyvernoClusterPolicies "vpa-pod-limits" }}
+{{- $rules := list }}
+{{- range $rule := $podLimits.rules }}
+  {{- if has $rule.name (get $limitRules $mode) }}{{- $rules = append $rules $rule }}{{- end }}
+{{- end }}
+{{- $_ := set $podLimits "rules" $rules }}
+{{- $containerPolicy := dict "containerName" "*" "controlledValues" $controlledValues "controlledResources" (list "cpu" "memory") }}
+{{- $resourcePolicy := dict "containerPolicies" (list $containerPolicy) }}
+{{- $operatorVPAs := dict "prometheus" (dict "resourcePolicy" $resourcePolicy) "alertmanager" (dict "resourcePolicy" (deepCopy $resourcePolicy)) }}
+{{- $_ := set $featureValues.resources.fluxHelmReleases "vpa-prometheus" (dict "values" (dict "resources" (dict "verticalPodAutoscalers" $operatorVPAs))) }}
 {{- $_ := set $ "Values" (mustMergeOverwrite $featureValues $.Values) }}
 
 {{- include "base.resources.renderResources" (dict "rootContext" $) }}

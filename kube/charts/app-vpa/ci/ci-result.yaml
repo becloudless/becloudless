@@ -181,7 +181,10 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-6954f1bc
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
             namespace: default
       vpa-prometheus:
         verticalPodAutoscalers:
@@ -474,7 +477,10 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-6954f1bc
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
             namespace: default
       vpa-prometheus:
         verticalPodAutoscalers:
@@ -528,7 +534,7 @@ spec:
       kyvernoClusterPolicies:
         vpa-generate:
           failurePolicy: Ignore
-          fullNameOverride: vpa-generate-6954f1bc
+          fullNameOverride: vpa-generate-2b393202
           rules:
           - context:
             - apiCall:
@@ -553,7 +559,7 @@ spec:
                     - containerName: '*'
                       controlledResources: '{{"{{"}} (horizontalPodAutoscalerCount
                         > `0` && ''memory'' || ''cpu,memory'') | split(@, '','') {{"}}"}}'
-                      controlledValues: RequestsOnly
+                      controlledValues: RequestsAndLimits
                   targetRef:
                     apiVersion: apps/v1
                     kind: '{{"{{"}} request.object.kind {{"}}"}}'
@@ -584,6 +590,107 @@ spec:
                   {{"}}"}}'
                 operator: Equals
                 value: 0
+        vpa-pod-limits:
+          failurePolicy: Ignore
+          rules:
+          - exclude:
+              any:
+              - resources:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+            match:
+              any:
+              - resources:
+                  kinds:
+                  - Pod
+                  operations:
+                  - CREATE
+            mutate:
+              foreach:
+              - list: request.object.spec.containers
+                patchesJson6902: |-
+                  - op: remove
+                    path: /spec/containers/{{"{{"}} elementIndex {{"}}"}}/resources/limits/cpu
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} contains(keys(element.resources.limits || `{}`),
+                      ''cpu'') {{"}}"}}'
+                    operator: Equals
+                    value: true
+              - list: request.object.spec.initContainers || `[]`
+                patchesJson6902: |-
+                  - op: remove
+                    path: /spec/initContainers/{{"{{"}} elementIndex {{"}}"}}/resources/limits/cpu
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} contains(keys(element.resources.limits || `{}`),
+                      ''cpu'') {{"}}"}}'
+                    operator: Equals
+                    value: true
+            name: remove-cpu-limits
+          - context:
+            - name: limitRanger
+              variable:
+                jmesPath: request.object.metadata.annotations."kubernetes.io/limit-ranger"
+                  || ''
+            - name: vpaUpdates
+              variable:
+                jmesPath: request.object.metadata.annotations.vpaUpdates || ''
+            exclude:
+              any:
+              - resources:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+            match:
+              any:
+              - resources:
+                  kinds:
+                  - Pod
+                  operations:
+                  - CREATE
+            mutate:
+              foreach:
+              - list: request.object.spec.containers
+                patchStrategicMerge:
+                  spec:
+                    containers:
+                    - name: '{{"{{"}} element.name {{"}}"}}'
+                      resources:
+                        limits:
+                          memory: '{{"{{"}} to_string(round(multiply(divide(element.resources.requests.memory,
+                            ''1''), `1.5`), `0`)) {{"}}"}}'
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} element.resources.requests.memory || '''' {{"}}"}}'
+                    operator: NotEquals
+                    value: ""
+                  - key: '{{"{{"}} !regex_match(join('''', [''(: |; )([a-z0-9./-]+,
+                      )*memory(, [a-z0-9./-]+)* request for container '', element.name,
+                      ''(;|$)'']), limitRanger) || regex_match(join('''', [''container
+                      '', to_string(elementIndex), '': ([^;]*, )?memory request(,|;|$)'']),
+                      vpaUpdates) {{"}}"}}'
+                    operator: Equals
+                    value: true
+              - list: request.object.spec.initContainers || `[]`
+                patchStrategicMerge:
+                  spec:
+                    initContainers:
+                    - name: '{{"{{"}} element.name {{"}}"}}'
+                      resources:
+                        limits:
+                          memory: '{{"{{"}} to_string(round(multiply(divide(element.resources.requests.memory,
+                            ''1''), `1.5`), `0`)) {{"}}"}}'
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} element.resources.requests.memory || '''' {{"}}"}}'
+                    operator: NotEquals
+                    value: ""
+                  - key: '{{"{{"}} regex_match(join('''', [''(: |; )([a-z0-9./-]+,
+                      )*memory(, [a-z0-9./-]+)* request for init container '', element.name,
+                      ''(;|$)'']), limitRanger) {{"}}"}}'
+                    operator: Equals
+                    value: false
+            name: set-memory-limits
 ---
 # Source: app-vpa/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -648,7 +755,10 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-6954f1bc
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
             namespace: default
       vpa-prometheus:
         verticalPodAutoscalers:
@@ -661,6 +771,13 @@ spec:
     resources:
       verticalPodAutoscalers:
         alertmanager:
+          resourcePolicy:
+            containerPolicies:
+            - containerName: '*'
+              controlledResources:
+              - cpu
+              - memory
+              controlledValues: RequestsAndLimits
           targetRef:
             apiVersion: monitoring.coreos.com/v1
             kind: Alertmanager
@@ -668,6 +785,13 @@ spec:
           updatePolicy:
             updateMode: InPlace
         prometheus:
+          resourcePolicy:
+            containerPolicies:
+            - containerName: '*'
+              controlledResources:
+              - cpu
+              - memory
+              controlledValues: RequestsAndLimits
           targetRef:
             apiVersion: monitoring.coreos.com/v1
             kind: Prometheus
