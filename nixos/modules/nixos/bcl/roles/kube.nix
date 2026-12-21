@@ -62,14 +62,16 @@ in
     };
     apiServerMemoryLimit = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = "1400MiB";
-      example = "2GiB";
+      default = "2GiB";
+      example = "3GiB";
       description = ''
         Soft memory limit of the Go runtime of the apiserver (`GOMEMLIMIT`), `null` to remove it. Without it the heap grows to twice
         the live objects before a GC (`GOGC=100`): with ~1.1 GB live, 2.5-3 GB RSS. Near the limit the GC runs more often (more CPU,
         capped at 50% by the runtime) instead of growing: the process is never killed, unlike with a memory limit of the container.
-        Keep it well above the live heap (`go_memstats_next_gc_bytes` / 2 without limit), or the GC runs continuously. Applied at the
-        next boot of the master (`kubeadm init` rewrites the static pod manifest).
+        Keep it well above the live heap (`go_gc_heap_live_bytes` of the job `apiserver`, mostly the watch cache and the schemas of
+        the CRDs, it grows with the objects and the CRDs), or the GC runs continuously: with 1400MiB for ~1.1 GB live, 5-6 GCs a
+        second used half of every core of the masters (~45 cores in total instead of ~1). Applied at the next boot of the master
+        (`kubeadm init` rewrites the static pod manifest).
       '';
     };
     firstNodeIp = lib.mkOption {
