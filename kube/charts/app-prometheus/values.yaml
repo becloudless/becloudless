@@ -592,6 +592,87 @@ resources:
           kubeletService:
             enabled: true
 
+    # The dashboard `Cluster resources` and its recording rules: what is free in the cluster and what would be left after the loss of a node.
+    # The nodes of `excludedNodesRegex` have no allocatable series, so they and their pods are not counted.
+    prometheus-post:
+      install:
+        disableWait: true
+      upgrade:
+        disableWait: true
+      dependsOn: # the CRDs
+        - ref:prometheus
+      values:
+        resources:
+          configMaps:
+            cluster-resources-dashboard: # loaded by the sidecar of grafana
+              labels:
+                grafana_dashboard: "1"
+          prometheusRules:
+            cluster-resources:
+              groups:
+                - name: cluster-resources
+                  rules:
+                    - record: node_resource:allocatable:sum
+                      expr: sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"})
+                    # the pods that are scheduled on a counted node and not finished
+                    - record: node_resource:requests:sum
+                      expr: >-
+                        sum by (node, resource) (
+                          kube_pod_container_resource_requests{resource=~"cpu|memory"}
+                          * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
+                        ) and on (node, resource) node_resource:allocatable:sum
+                    # they stay on the node when it is lost: they do not need room elsewhere
+                    - record: node_resource:daemonset_requests:sum
+                      expr: >-
+                        sum by (node, resource) (
+                          kube_pod_container_resource_requests{resource=~"cpu|memory"}
+                          * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
+                          * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_owner{owner_kind="DaemonSet"})
+                        ) and on (node, resource) node_resource:allocatable:sum
+                    - record: node_resource:usage:sum
+                      labels: {resource: memory}
+                      expr: >-
+                        sum by (node) (node_namespace_pod_container:container_memory_working_set_bytes)
+                        and on (node) node_resource:allocatable:sum{resource="memory"}
+                    - record: node_resource:usage:sum
+                      labels: {resource: cpu}
+                      expr: >-
+                        sum by (node) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)
+                        and on (node) node_resource:allocatable:sum{resource="cpu"}
+                    - record: cluster_resource:allocatable:sum
+                      expr: sum by (resource) (node_resource:allocatable:sum)
+                    # with the pods not scheduled yet: they need room too
+                    - record: cluster_resource:requests:sum
+                      expr: >-
+                        sum by (resource) (node_resource:requests:sum)
+                        + on (resource) (
+                          sum by (resource) (
+                            kube_pod_container_resource_requests{resource=~"cpu|memory", node=""}
+                            * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase="Pending"} == 1)
+                          )
+                          or sum by (resource) (node_resource:requests:sum) * 0
+                        )
+                    - record: cluster_resource:usage:sum
+                      expr: sum by (resource) (node_resource:usage:sum)
+                    - record: cluster_resource:available:sum
+                      expr: cluster_resource:allocatable:sum - cluster_resource:requests:sum
+                    # what the scheduler could still place once the node is gone and its pods (except its DaemonSets) moved to the other nodes,
+                    # negative: pods stay Pending. A total: a pod that fits in no single node is not seen.
+                    - record: node_resource:available_after_node_loss
+                      expr: >-
+                        cluster_resource:available:sum
+                        - on (resource) group_right ()
+                        (node_resource:allocatable:sum - (node_resource:daemonset_requests:sum or node_resource:allocatable:sum * 0))
+                    - record: cluster_resource:available_after_worst_node_loss:min
+                      expr: min by (resource) (node_resource:available_after_node_loss)
+                    # the same with the usage instead of the requests: negative, the pods would not run even with their requests lowered
+                    - record: node_resource:usage_headroom_after_node_loss
+                      expr: >-
+                        (cluster_resource:allocatable:sum - cluster_resource:usage:sum)
+                        - on (resource) group_right () node_resource:allocatable:sum
+                    - record: cluster_resource:usage_headroom_after_worst_node_loss:min
+                      expr: min by (resource) (node_resource:usage_headroom_after_node_loss)
+
 expose:
   prometheus:
     release: prometheus

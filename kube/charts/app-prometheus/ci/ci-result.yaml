@@ -772,6 +772,15 @@ spec:
           prometheus:
             name: prometheus
             namespace: default
+      prometheus-post:
+        configMaps:
+          cluster-resources-dashboard:
+            name: cluster-resources-dashboard
+            namespace: default
+        prometheusRules:
+          cluster-resources:
+            name: cluster-resources
+            namespace: default
       prometheus-pre:
         externalSecrets:
           alertmanager-ntfy:
@@ -959,6 +968,1198 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
+  name: prometheus-post
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: prometheus
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      prometheus-integration:
+        certManagerCertificates:
+          alertmanager-gateway:
+            name: alertmanager-gateway
+            namespace: default
+            secretName: tls-alertmanager-gateway
+          grafana-gateway:
+            name: grafana-gateway
+            namespace: default
+            secretName: tls-grafana-gateway
+          prometheus-gateway:
+            name: prometheus-gateway
+            namespace: default
+            secretName: tls-prometheus-gateway
+        httpRoutes:
+          alertmanager:
+            name: alertmanager
+            namespace: default
+          grafana:
+            name: grafana
+            namespace: default
+          prometheus:
+            name: prometheus
+            namespace: default
+        listenerSets:
+          prometheus:
+            name: prometheus
+            namespace: default
+      prometheus-post:
+        configMaps:
+          cluster-resources-dashboard:
+            name: cluster-resources-dashboard
+            namespace: default
+        prometheusRules:
+          cluster-resources:
+            name: cluster-resources
+            namespace: default
+      prometheus-pre:
+        externalSecrets:
+          alertmanager-ntfy:
+            name: alertmanager-ntfy
+            namespace: default
+          grafana-oidc:
+            name: grafana-oidc
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+          ntfy:
+            name: ntfy
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+          ntfy-reader:
+            name: ntfy-reader
+            namespace: default
+    resources:
+      configMaps:
+        cluster-resources-dashboard:
+          data:
+            cluster-resources.json: |-
+              {
+                "title": "Cluster resources",
+                "uid": "bcl-cluster-resources",
+                "tags": [
+                  "resources"
+                ],
+                "description": "The free capacity of the cluster and what would be left after the loss of a node. The nodes excluded from the metrics (app-prometheus `excludedNodesRegex`) are not counted.",
+                "editable": true,
+                "schemaVersion": 39,
+                "time": {
+                  "from": "now-7d",
+                  "to": "now"
+                },
+                "refresh": "5m",
+                "templating": {
+                  "list": [
+                    {
+                      "name": "ds",
+                      "label": "Datasource",
+                      "type": "datasource",
+                      "query": "prometheus",
+                      "current": {}
+                    }
+                  ]
+                },
+                "panels": [
+                  {
+                    "id": 1,
+                    "type": "stat",
+                    "title": "Memory allocatable",
+                    "description": "What the pods can request on the counted nodes.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "color": {
+                          "mode": "fixed",
+                          "fixedColor": "blue"
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "value",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:allocatable:sum{resource=\"memory\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 2,
+                    "type": "stat",
+                    "title": "Memory requested",
+                    "description": "The requests of the running and pending pods.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 4,
+                      "y": 0
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "color": {
+                          "mode": "fixed",
+                          "fixedColor": "blue"
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "value",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:requests:sum{resource=\"memory\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 3,
+                    "type": "stat",
+                    "title": "Memory used",
+                    "description": "What the pods use now.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 8,
+                      "y": 0
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "color": {
+                          "mode": "fixed",
+                          "fixedColor": "blue"
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "value",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:usage:sum{resource=\"memory\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 4,
+                    "type": "stat",
+                    "title": "Memory available",
+                    "description": "Allocatable minus requested: what the scheduler can still place.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 0,
+                      "y": 4
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": null
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "background",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:available:sum{resource=\"memory\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 5,
+                    "type": "stat",
+                    "title": "Memory available after a node loss",
+                    "description": "What would be left after the loss of the node that leaves the least (its pods, except the DaemonSets, moved to the others). Negative: that many requests stay Pending. A total over the nodes: a pod that fits in no single node is not seen.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 4,
+                      "y": 4
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": null
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "background",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:available_after_worst_node_loss:min{resource=\"memory\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 6,
+                    "type": "stat",
+                    "title": "Memory usage headroom after a node loss",
+                    "description": "The same with what the pods use instead of their requests. Negative: the pods of the lost node would not run anywhere, even with lower requests.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 8,
+                      "y": 4
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": null
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "background",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:usage_headroom_after_worst_node_loss:min{resource=\"memory\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 7,
+                    "type": "stat",
+                    "title": "CPU allocatable",
+                    "description": "What the pods can request on the counted nodes.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 12,
+                      "y": 0
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "color": {
+                          "mode": "fixed",
+                          "fixedColor": "blue"
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "value",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:allocatable:sum{resource=\"cpu\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 8,
+                    "type": "stat",
+                    "title": "CPU requested",
+                    "description": "The requests of the running and pending pods.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 16,
+                      "y": 0
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "color": {
+                          "mode": "fixed",
+                          "fixedColor": "blue"
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "value",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:requests:sum{resource=\"cpu\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 9,
+                    "type": "stat",
+                    "title": "CPU used",
+                    "description": "What the pods use now.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 20,
+                      "y": 0
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "color": {
+                          "mode": "fixed",
+                          "fixedColor": "blue"
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "value",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:usage:sum{resource=\"cpu\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 10,
+                    "type": "stat",
+                    "title": "CPU available",
+                    "description": "Allocatable minus requested: what the scheduler can still place.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 12,
+                      "y": 4
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": null
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "background",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:available:sum{resource=\"cpu\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 11,
+                    "type": "stat",
+                    "title": "CPU available after a node loss",
+                    "description": "What would be left after the loss of the node that leaves the least (its pods, except the DaemonSets, moved to the others). Negative: that many requests stay Pending. A total over the nodes: a pod that fits in no single node is not seen.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 16,
+                      "y": 4
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": null
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "background",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:available_after_worst_node_loss:min{resource=\"cpu\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 12,
+                    "type": "stat",
+                    "title": "CPU usage headroom after a node loss",
+                    "description": "The same with what the pods use instead of their requests. Negative: the pods of the lost node would not run anywhere, even with lower requests.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "gridPos": {
+                      "h": 4,
+                      "w": 4,
+                      "x": 20,
+                      "y": 4
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": null
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "colorMode": "background",
+                      "graphMode": "area",
+                      "reduceOptions": {
+                        "calcs": [
+                          "lastNotNull"
+                        ],
+                        "fields": "",
+                        "values": false
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:usage_headroom_after_worst_node_loss:min{resource=\"cpu\"}"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 13,
+                    "type": "table",
+                    "title": "Per node: what is left if it is lost",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "description": "After its loss: what the scheduler could still place once its pods (except its DaemonSets) moved to the other nodes. Red: that many requests would stay Pending.",
+                    "gridPos": {
+                      "h": 10,
+                      "w": 24,
+                      "x": 0,
+                      "y": 8
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:allocatable:sum{resource=\"memory\"})"
+                      },
+                      {
+                        "refId": "B",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:requests:sum{resource=\"memory\"})"
+                      },
+                      {
+                        "refId": "C",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:usage:sum{resource=\"memory\"})"
+                      },
+                      {
+                        "refId": "D",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:available_after_node_loss{resource=\"memory\"})"
+                      },
+                      {
+                        "refId": "E",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:allocatable:sum{resource=\"cpu\"})"
+                      },
+                      {
+                        "refId": "F",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:requests:sum{resource=\"cpu\"})"
+                      },
+                      {
+                        "refId": "G",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:usage:sum{resource=\"cpu\"})"
+                      },
+                      {
+                        "refId": "H",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "sum by (node) (node_resource:available_after_node_loss{resource=\"cpu\"})"
+                      }
+                    ],
+                    "transformations": [
+                      {
+                        "id": "merge",
+                        "options": {}
+                      },
+                      {
+                        "id": "organize",
+                        "options": {
+                          "excludeByName": {
+                            "Time": true
+                          },
+                          "indexByName": {
+                            "node": 0,
+                            "Value #A": 1,
+                            "Value #B": 2,
+                            "Value #C": 3,
+                            "Value #D": 4,
+                            "Value #E": 5,
+                            "Value #F": 6,
+                            "Value #G": 7,
+                            "Value #H": 8
+                          },
+                          "renameByName": {
+                            "Value #A": "Memory allocatable",
+                            "Value #B": "Memory requested",
+                            "Value #C": "Memory used",
+                            "Value #D": "Memory available after its loss",
+                            "Value #E": "CPU allocatable",
+                            "Value #F": "CPU requested",
+                            "Value #G": "CPU used",
+                            "Value #H": "CPU available after its loss"
+                          }
+                        }
+                      },
+                      {
+                        "id": "sortBy",
+                        "options": {
+                          "sort": [
+                            {
+                              "field": "Memory available after its loss"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "fieldConfig": {
+                      "defaults": {
+                        "custom": {
+                          "filterable": true
+                        }
+                      },
+                      "overrides": [
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Memory allocatable"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Memory requested"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Memory used"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Memory available after its loss"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "CPU allocatable"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "none"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 2
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "CPU requested"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "none"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 2
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "CPU used"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "none"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 2
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "CPU available after its loss"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "none"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 2
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Memory available after its loss"
+                          },
+                          "properties": [
+                            {
+                              "id": "thresholds",
+                              "value": {
+                                "mode": "absolute",
+                                "steps": [
+                                  {
+                                    "color": "red",
+                                    "value": null
+                                  },
+                                  {
+                                    "color": "green",
+                                    "value": 0
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "id": "custom.cellOptions",
+                              "value": {
+                                "type": "color-background"
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "CPU available after its loss"
+                          },
+                          "properties": [
+                            {
+                              "id": "thresholds",
+                              "value": {
+                                "mode": "absolute",
+                                "steps": [
+                                  {
+                                    "color": "red",
+                                    "value": null
+                                  },
+                                  {
+                                    "color": "green",
+                                    "value": 0
+                                  }
+                                ]
+                              }
+                            },
+                            {
+                              "id": "custom.cellOptions",
+                              "value": {
+                                "type": "color-background"
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": 14,
+                    "type": "timeseries",
+                    "title": "Memory: free capacity",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "description": "Below the red line, the cluster can not take the loss of its worst node.",
+                    "gridPos": {
+                      "h": 9,
+                      "w": 12,
+                      "x": 0,
+                      "y": 18
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes",
+                        "custom": {
+                          "thresholdsStyle": {
+                            "mode": "line"
+                          }
+                        },
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "transparent",
+                              "value": null
+                            },
+                            {
+                              "color": "red",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "legend": {
+                        "displayMode": "list",
+                        "placement": "bottom"
+                      },
+                      "tooltip": {
+                        "mode": "multi"
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:available:sum{resource=\"memory\"}",
+                        "legendFormat": "Available"
+                      },
+                      {
+                        "refId": "B",
+                        "expr": "cluster_resource:available_after_worst_node_loss:min{resource=\"memory\"}",
+                        "legendFormat": "Available after a node loss"
+                      },
+                      {
+                        "refId": "C",
+                        "expr": "cluster_resource:usage_headroom_after_worst_node_loss:min{resource=\"memory\"}",
+                        "legendFormat": "Usage headroom after a node loss"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 15,
+                    "type": "timeseries",
+                    "title": "CPU: free capacity",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "description": "Below the red line, the cluster can not take the loss of its worst node.",
+                    "gridPos": {
+                      "h": 9,
+                      "w": 12,
+                      "x": 12,
+                      "y": 18
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2,
+                        "custom": {
+                          "thresholdsStyle": {
+                            "mode": "line"
+                          }
+                        },
+                        "thresholds": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "transparent",
+                              "value": null
+                            },
+                            {
+                              "color": "red",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      },
+                      "overrides": []
+                    },
+                    "options": {
+                      "legend": {
+                        "displayMode": "list",
+                        "placement": "bottom"
+                      },
+                      "tooltip": {
+                        "mode": "multi"
+                      }
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "cluster_resource:available:sum{resource=\"cpu\"}",
+                        "legendFormat": "Available"
+                      },
+                      {
+                        "refId": "B",
+                        "expr": "cluster_resource:available_after_worst_node_loss:min{resource=\"cpu\"}",
+                        "legendFormat": "Available after a node loss"
+                      },
+                      {
+                        "refId": "C",
+                        "expr": "cluster_resource:usage_headroom_after_worst_node_loss:min{resource=\"cpu\"}",
+                        "legendFormat": "Usage headroom after a node loss"
+                      }
+                    ]
+                  }
+                ]
+              }
+          labels:
+            grafana_dashboard: "1"
+      prometheusRules:
+        cluster-resources:
+          groups:
+          - name: cluster-resources
+            rules:
+            - expr: sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"})
+              record: node_resource:allocatable:sum
+            - expr: |-
+                sum by (node, resource) (
+                  kube_pod_container_resource_requests{resource=~"cpu|memory"}
+                  * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
+                ) and on (node, resource) node_resource:allocatable:sum
+              record: node_resource:requests:sum
+            - expr: |-
+                sum by (node, resource) (
+                  kube_pod_container_resource_requests{resource=~"cpu|memory"}
+                  * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
+                  * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_owner{owner_kind="DaemonSet"})
+                ) and on (node, resource) node_resource:allocatable:sum
+              record: node_resource:daemonset_requests:sum
+            - expr: sum by (node) (node_namespace_pod_container:container_memory_working_set_bytes)
+                and on (node) node_resource:allocatable:sum{resource="memory"}
+              labels:
+                resource: memory
+              record: node_resource:usage:sum
+            - expr: sum by (node) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)
+                and on (node) node_resource:allocatable:sum{resource="cpu"}
+              labels:
+                resource: cpu
+              record: node_resource:usage:sum
+            - expr: sum by (resource) (node_resource:allocatable:sum)
+              record: cluster_resource:allocatable:sum
+            - expr: |-
+                sum by (resource) (node_resource:requests:sum) + on (resource) (
+                  sum by (resource) (
+                    kube_pod_container_resource_requests{resource=~"cpu|memory", node=""}
+                    * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase="Pending"} == 1)
+                  )
+                  or sum by (resource) (node_resource:requests:sum) * 0
+                )
+              record: cluster_resource:requests:sum
+            - expr: sum by (resource) (node_resource:usage:sum)
+              record: cluster_resource:usage:sum
+            - expr: cluster_resource:allocatable:sum - cluster_resource:requests:sum
+              record: cluster_resource:available:sum
+            - expr: cluster_resource:available:sum - on (resource) group_right ()
+                (node_resource:allocatable:sum - (node_resource:daemonset_requests:sum
+                or node_resource:allocatable:sum * 0))
+              record: node_resource:available_after_node_loss
+            - expr: min by (resource) (node_resource:available_after_node_loss)
+              record: cluster_resource:available_after_worst_node_loss:min
+            - expr: (cluster_resource:allocatable:sum - cluster_resource:usage:sum)
+                - on (resource) group_right () node_resource:allocatable:sum
+              record: node_resource:usage_headroom_after_node_loss
+            - expr: min by (resource) (node_resource:usage_headroom_after_node_loss)
+              record: cluster_resource:usage_headroom_after_worst_node_loss:min
+---
+# Source: app-prometheus/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
   name: prometheus-pre
   namespace: default
 spec:
@@ -1025,6 +2226,15 @@ spec:
         listenerSets:
           prometheus:
             name: prometheus
+            namespace: default
+      prometheus-post:
+        configMaps:
+          cluster-resources-dashboard:
+            name: cluster-resources-dashboard
+            namespace: default
+        prometheusRules:
+          cluster-resources:
+            name: cluster-resources
             namespace: default
       prometheus-pre:
         externalSecrets:
