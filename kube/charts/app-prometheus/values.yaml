@@ -10,6 +10,9 @@
 # (`alertmanagerSpec.configSecret`), which replaces this one: start from the receivers and the route below.
 # Not configured (needs secrets): the receivers with secrets (healthchecks.io).
 
+# For matching nodes, drop kubelet series without a pod and core node capacity/info; retain pod metrics and node health.
+excludedNodesRegex: ""
+
 resources:
 
   fluxHelmRepositories:
@@ -239,6 +242,15 @@ resources:
         # The recommendations of the VPAs of the app `vpa` (`kube_verticalpodautoscaler_*`): kube-state-metrics no longer has them as a
         # collector. They appear once the VPA CRD exists.
         kube-state-metrics:
+          prometheus:
+            monitor:
+              metricRelabelings:
+                - action: drop
+                  sourceLabels: [node, __name__]
+                  regex: '^({{ .Values.excludedNodesRegex }});kube_node_info$'
+                - action: drop
+                  sourceLabels: [node, __name__, resource]
+                  regex: '^({{ .Values.excludedNodesRegex }});kube_node_status_(capacity|allocatable);(cpu|memory|pods|ephemeral_storage)$'
           rbac:
             extraRules:
               - apiGroups: [autoscaling.k8s.io]
@@ -286,6 +298,48 @@ resources:
                             labelsFromPath:
                               container: [containerName]
                             valueFrom: [target, cpu]
+
+        kubelet:
+          serviceMonitor:
+            metricRelabelings:
+              - action: drop
+                sourceLabels: [node, pod]
+                regex: '^({{ .Values.excludedNodesRegex }});$'
+              - action: drop
+                sourceLabels: [__name__, le]
+                regex: '(csi_operations|storage_operation_duration)_seconds_bucket;(0.25|2.5|15|25|120|600)(\.0)?'
+            cAdvisorMetricRelabelings:
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_memory_mapped_file'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_(file_descriptors|tasks_state|threads_max)'
+              - action: drop
+                sourceLabels: [__name__, scope]
+                regex: 'container_memory_failures_total;hierarchy'
+              - action: drop
+                sourceLabels: [__name__, interface]
+                regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_spec.*'
+              - action: drop
+                sourceLabels: [id, pod]
+                regex: '.+;'
+              - action: drop
+                sourceLabels: [node, pod]
+                regex: '^({{ .Values.excludedNodesRegex }});$'
+            probesMetricRelabelings:
+              - action: drop
+                sourceLabels: [node, pod]
+                regex: '^({{ .Values.excludedNodesRegex }});$'
 
         alertmanager:
           ingress:
