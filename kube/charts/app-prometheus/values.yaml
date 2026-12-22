@@ -673,6 +673,19 @@ resources:
                     - record: cluster_resource:usage_headroom_after_worst_node_loss:min
                       expr: min by (resource) (node_resource:usage_headroom_after_node_loss)
 
+                    # on the requests (what the scheduler places, sized by the VPA), not on the usage; `for` skips the rollouts that briefly
+                    # run the old and the new pods together
+                    - alert: NodeLossMemoryShortage
+                      expr: cluster_resource:available_after_worst_node_loss:min{resource="memory"} < 0
+                      for: 1h
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: Losing a node would leave pods Pending for lack of memory
+                        description: >-
+                          After the loss of the worst node, the memory left for the pod requests would be {{ "{{ `{{ $value | humanize1024 }}` }}" }}B:
+                          some pods would stay Pending (dashboard `Cluster resources`). Add memory or a node, or lower requests.
+
 expose:
   prometheus:
     release: prometheus

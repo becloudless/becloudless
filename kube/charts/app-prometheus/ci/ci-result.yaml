@@ -2155,6 +2155,18 @@ spec:
               record: node_resource:usage_headroom_after_node_loss
             - expr: min by (resource) (node_resource:usage_headroom_after_node_loss)
               record: cluster_resource:usage_headroom_after_worst_node_loss:min
+            - alert: NodeLossMemoryShortage
+              annotations:
+                description: 'After the loss of the worst node, the memory left for
+                  the pod requests would be {{ `{{ $value | humanize1024 }}` }}B:
+                  some pods would stay Pending (dashboard `Cluster resources`). Add
+                  memory or a node, or lower requests.'
+                summary: Losing a node would leave pods Pending for lack of memory
+              expr: cluster_resource:available_after_worst_node_loss:min{resource="memory"}
+                < 0
+              for: 1h
+              labels:
+                severity: warning
 ---
 # Source: app-prometheus/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
