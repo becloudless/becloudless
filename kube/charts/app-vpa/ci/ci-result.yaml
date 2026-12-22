@@ -1027,7 +1027,7 @@ spec:
                       "x": 0,
                       "y": 21
                     },
-                    "description": "Ratio = requested / recommended. Used = the working set of the busiest pod of the workload, now and its maximum over the time range. The containers without a request or without a recommendation are not in the ratio.",
+                    "description": "Ratio = requested / recommended. Used = the working set of the busiest pod of the workload, now and its maximum over the time range. The containers without a request or without a recommendation are not in the ratio. Limit = the highest limit of the pods of the workload, empty without a limit.",
                     "datasource": {
                       "type": "prometheus",
                       "uid": "${ds}"
@@ -1056,6 +1056,12 @@ spec:
                         "instant": true,
                         "format": "table",
                         "expr": "max by (namespace, workload, container) (max_over_time(container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "E",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (kube_pod_container_resource_limits{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
                       }
                     ],
                     "transformations": [
@@ -1090,13 +1096,15 @@ spec:
                             "Value #D": 4,
                             "Value #A": 5,
                             "Value #B": 6,
-                            "Ratio": 7
+                            "Ratio": 8,
+                            "Value #E": 7
                           },
                           "renameByName": {
                             "Value #A": "Recommended",
                             "Value #B": "Requested",
                             "Value #C": "Used (now)",
-                            "Value #D": "Used (max over the range)"
+                            "Value #D": "Used (max over the range)",
+                            "Value #E": "Limit"
                           }
                         }
                       },
@@ -1208,6 +1216,18 @@ spec:
                               }
                             }
                           ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Limit"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
                         }
                       ]
                     }
@@ -1222,7 +1242,7 @@ spec:
                       "x": 12,
                       "y": 21
                     },
-                    "description": "Ratio = requested / recommended, in cores. Used = the CPU of the busiest pod of the workload, now and its maximum over the time range. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0.",
+                    "description": "Ratio = requested / recommended, in cores. Used = the CPU of the busiest pod of the workload, now and its maximum over the time range. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0. Limit = the highest limit of the pods of the workload, empty without a limit.",
                     "datasource": {
                       "type": "prometheus",
                       "uid": "${ds}"
@@ -1251,6 +1271,12 @@ spec:
                         "instant": true,
                         "format": "table",
                         "expr": "max by (namespace, workload, container) (max_over_time(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "E",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (kube_pod_container_resource_limits{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
                       }
                     ],
                     "transformations": [
@@ -1285,13 +1311,15 @@ spec:
                             "Value #D": 4,
                             "Value #A": 5,
                             "Value #B": 6,
-                            "Ratio": 7
+                            "Ratio": 8,
+                            "Value #E": 7
                           },
                           "renameByName": {
                             "Value #A": "Recommended",
                             "Value #B": "Requested",
                             "Value #C": "Used (now)",
-                            "Value #D": "Used (max over the range)"
+                            "Value #D": "Used (max over the range)",
+                            "Value #E": "Limit"
                           }
                         }
                       },
@@ -1417,6 +1445,22 @@ spec:
                                   }
                                 ]
                               }
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Limit"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "short"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 3
                             }
                           ]
                         }
