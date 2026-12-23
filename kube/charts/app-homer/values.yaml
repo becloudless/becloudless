@@ -288,7 +288,7 @@ resources:
                             url: https://frigate.{{ .Values.app.domain }}
                             class: access-frigate
                       {{- end }}
-                      {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) }}
+                      {{- if or (has "seafile" $a) (has "syncthing" $a) (has "paperless" $a) (has "vikunja" $a) (has "vaultwarden" $a) (has "mailu" $a) (has "element" $a) (has "tuwunel" $a) }}
                       - name: "Personal"
                         icon: "fas fa-user"
                         items:
@@ -340,6 +340,13 @@ resources:
                             logo: assets/logos/element.svg
                             url: https://element.{{ .Values.app.domain }}
                             class: access-element
+                          {{- end }}
+                          {{- if has "tuwunel" $a }}
+                          - name: Tuwunel
+                            subtitle: Matrix sessions
+                            icon: fas fa-user-cog
+                            url: https://matrix.{{ .Values.app.domain }}/_tuwunel/oidc/account?action=org.matrix.sessions_list
+                            class: access-tuwunel
                           {{- end }}
                       {{- end }}
                       {{- if has "forgejo" $a }}
@@ -448,6 +455,7 @@ resources:
                         "seerr" "app_seerr"
                         "sonarr" "app_sonarr"
                         "syncthing" "app_syncthing"
+                        "tuwunel" "app_tuwunel"
                         "vaultwarden" "app_vaultwarden"
                         "vikunja" "app_vikunja" }}
                   {{- /* the hover of Homer (`.card-wrapper:hover`: the card lifts, the text takes the colour of the link on hover) is cancelled: the wrapper, which has the class, is still hovered */}}

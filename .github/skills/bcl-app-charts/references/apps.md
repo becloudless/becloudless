@@ -10,6 +10,7 @@
 
 ## homer / app-homer
 
+- The Tuwunel tile opens Matrix session management; the Element tile opens the chat client.
 - Dashboard filtered by what is installed: `app-bcl` puts the sorted ids of the enabled apps in `.Values.app.enabledApps` (global values, schema in the `app` library); `config.yml` skips a tile (and a group left empty) when its app is not listed. A new app = add its tile guarded by `has "<id>" $a`.
 - Greying out is cosmetic only (Authelia still enforces): a gated tile has `class: access-<id>` (Homer puts it on the root of the card) and the pod runs nginx (port 8080, uid 101) in front of Homer (`PORT=8081`). nginx builds `/assets/access.css` per request from the `Remote-Groups` header sent by Authelia forward auth (a `map` per tile, regex on the exact group name, `no-store`). A new gated tile = add its `<id>: <groups regex>` entry in the `$access` dict of `values.yaml` (the group of the Authelia access rule of the app).
 - Authelia, su and whoami are never greyed. A change of `enabledApps` is only seen at the next HelmRelease reconcile (valuesFrom without the Flux watch label).
