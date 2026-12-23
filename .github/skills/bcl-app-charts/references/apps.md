@@ -34,6 +34,8 @@ vaultwarden + CloudNativePG (`sslmode=require` in `DATABASE_URL`, `DATABASE_PASS
 
 ## pinchflat
 
+Keep the `-postgres` suffix when upgrading Pinchflat NGX: the same version without the suffix is the SQLite build. The Renovate extraction regex only accepts PostgreSQL tags.
+
 `ghcr.io/thebadfella/pinchflat-ngx:<version>-postgres` (Pinchflat fork, Elixir, port 8945, probe `/healthcheck`) + CloudNativePG: `DATABASE_ADAPTER=postgres`, `DATABASE_URL=ecto://app:$(DATABASE_PASSWORD)@<app>-postgresql-rw:5432/app` WITHOUT `ssl=true` (Postgrex verifies the server certificate against the system CAs: `selfsigned_peer` with the CNPG CA, checked in docker with a self-signed server; no `sslmode`). The image starts as root and drops to `PUID`/`PGID`, but uid 1000 directly, read-only rootfs and drop ALL work (checked in docker): it copies yt-dlp to `/tmp/pinchflat-runtime-<uid>` and needs an exec tmpfs (`--tmpfs /tmp:exec`, an emptyDir is fine). `/config` (volume `pinchflat-config`, the session key `.secret_key_base` is generated there) and `/downloads` = `YouTube` subPath of the `nfs-media` library (jellyfin adds `/data/Media/YouTube`). SSO: `OIDC_ISSUER`/`OIDC_CLIENT_ID`/`OIDC_CLIENT_SECRET` (all three or none) + fixed `OIDC_REDIRECT_URI` (`/auth/oidc/callback`), PKCE, `client_secret_basic`; no forward auth. Feeds and management API closed (no `EXPOSE_FEED_ENDPOINTS`, no `BASIC_AUTH_*`). Egress to the internet (YouTube, yt-dlp updates). The OIDC login itself was not run (no issuer in docker); the image start, migrations and rootless mode were.
 
 ## frigate

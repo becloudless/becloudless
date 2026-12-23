@@ -2,7 +2,7 @@ module github.com/becloudless/becloudless
 
 go 1.26.8
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Mic92/ssh-to-age v1.3.0
@@ -32,9 +32,9 @@ require (
 	golang.org/x/lint v0.0.0-20241112194109-818c5a804067
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
-	helm.sh/helm/v4 v4.3.2
-	k8s.io/apimachinery v0.37.3
-	k8s.io/cli-runtime v0.37.3
+	helm.sh/helm/v4 v4.3.3
+	k8s.io/apimachinery v0.37.4
+	k8s.io/cli-runtime v0.37.4
 )
 
 require (
@@ -435,10 +435,10 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	helm.sh/helm/v3 v3.22.1 // indirect
 	honnef.co/go/tools v0.8.2 // indirect
-	k8s.io/api v0.37.3 // indirect
+	k8s.io/api v0.37.4 // indirect
 	k8s.io/apiextensions-apiserver v0.37.2 // indirect
 	k8s.io/apiserver v0.37.2 // indirect
-	k8s.io/client-go v0.37.3 // indirect
+	k8s.io/client-go v0.37.4 // indirect
 	k8s.io/component-base v0.37.2 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
