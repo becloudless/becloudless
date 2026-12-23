@@ -30,6 +30,7 @@ resources:
             kind: HelmRepository
             name: metrics-server
       values:
+        replicas: "{{ .Values.app.scaling.replicas }}" # each replica scrapes the kubelets, the API server uses any of them
         args:
           - --kubelet-insecure-tls
           - --metric-resolution=10s

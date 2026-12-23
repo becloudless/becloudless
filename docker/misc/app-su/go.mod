@@ -1,6 +1,6 @@
 module github.com/becloudless/becloudless/docker/misc/app-su
 
-go 1.26.0
+go 1.27.0
 
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0

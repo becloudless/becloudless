@@ -176,6 +176,42 @@ resources:
                   securityContext:
                     fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
                     fsGroupChangePolicy: OnRootMismatch
+                  initContainers:
+                    # sets the root folder and the download client, once Radarr answers (the image has bash, curl and jq)
+                    connect:
+                      name: connect
+                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls173 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
+                      command: [ bash, /scripts/connect.sh ]
+                      restartPolicy: Always
+                      env:
+                        PORT: "7878"
+                        API_KEY:
+                          secretKeyRef:
+                            name: ref:radarr-api
+                            key: api-key
+                        ROOT_FOLDERS: /data/Media/Movies /data/Media/Anime-Movies # the first is the default one
+                        QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
+                        CATEGORY: radarr
+                        CATEGORY_FIELD: movieCategory
+                        NAMING: '{"renameMovies": true, "movieFolderFormat": "{Movie Title} ({Release Year})", "standardMovieFormat": "{Original Filename}"}' # the imported file keeps its name, see `files/connect.sh`; the folder of a movie is the default one, with the year in ()
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                        # the same paths as Radarr: `files/import.sh` tests that the folders of the files can be written
+                        downloads:
+                          name: downloads
+                          mountPath: /data/downloads
+                        library:
+                          name: library
+                          mountPath: /data/Media
                   containers:
                     radarr:
                       name: radarr
@@ -227,51 +263,6 @@ resources:
                         config:
                           name: config
                           mountPath: /config
-                        downloads:
-                          name: downloads
-                          mountPath: /data/downloads
-                        library:
-                          name: library
-                          mountPath: /data/Media
-                    # sets the root folder and the download client, once Radarr answers (the image has bash, curl and jq)
-                    connect:
-                      name: connect
-                      image: ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls173 # renovate: datasource=docker packageName=linuxserver/prowlarr extractVersion=^(?<version>\d+\.\d+\.\d+\.\d+-ls\d+)$ versioning=loose
-                      command: [ bash, /scripts/connect.sh ]
-                      # the pod fails only when all its containers ended: this one ends when Radarr does not answer (it ends first when the mount is stale)
-                      restartPolicy: Never
-                      startupProbe:
-                        exec:
-                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:7878/ping" ]
-                        timeoutSeconds: 10
-                        failureThreshold: 60
-                      livenessProbe:
-                        exec:
-                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:7878/ping" ]
-                        timeoutSeconds: 10
-                      env:
-                        PORT: "7878"
-                        API_KEY:
-                          secretKeyRef:
-                            name: ref:radarr-api
-                            key: api-key
-                        ROOT_FOLDERS: /data/Media/Movies /data/Media/Anime-Movies # the first is the default one
-                        QBITTORRENT_URL: http://qbittorrent.qbittorrent:8080
-                        CATEGORY: radarr
-                        CATEGORY_FIELD: movieCategory
-                        NAMING: '{"renameMovies": true, "movieFolderFormat": "{Movie Title} ({Release Year})", "standardMovieFormat": "{Original Filename}"}' # the imported file keeps its name, see `files/connect.sh`; the folder of a movie is the default one, with the year in ()
-                      securityContext:
-                        runAsUser: 1000
-                        runAsGroup: 1000
-                        capabilities:
-                          drop:
-                            all: ALL
-                      volumeMounts:
-                        scripts:
-                          name: scripts
-                          mountPath: /scripts
-                          readOnly: true
-                        # the same paths as Radarr: `files/import.sh` tests that the folders of the files can be written
                         downloads:
                           name: downloads
                           mountPath: /data/downloads

@@ -60,6 +60,20 @@ in
         next to the value set.
       '';
     };
+    apiServerMemoryLimit = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "2GiB";
+      example = "3GiB";
+      description = ''
+        Soft memory limit of the Go runtime of the apiserver (`GOMEMLIMIT`), `null` to remove it. Without it the heap grows to twice
+        the live objects before a GC (`GOGC=100`): with ~1.1 GB live, 2.5-3 GB RSS. Near the limit the GC runs more often (more CPU,
+        capped at 50% by the runtime) instead of growing: the process is never killed, unlike with a memory limit of the container.
+        Keep it well above the live heap (`go_gc_heap_live_bytes` of the job `apiserver`, mostly the watch cache and the schemas of
+        the CRDs, it grows with the objects and the CRDs), or the GC runs continuously: with 1400MiB for ~1.1 GB live, 5-6 GCs a
+        second used half of every core of the masters (~45 cores in total instead of ~1). Applied at the next boot of the master
+        (`kubeadm init` rewrites the static pod manifest).
+      '';
+    };
     firstNodeIp = lib.mkOption {
       type = lib.types.str;
       default = lib.bcl.net.cidrhost config.bcl.network.cidr 1;
@@ -247,14 +261,8 @@ in
       };
     };
 
-    boot.kernelModules = [ "overlay" "br_netfilter" "bridge" "tun" ]; # tun: /dev/net/tun for the rootless dockerd of the CI runners (see kubeCrio)
-
-
-    boot.kernel.sysctl = {
-      "net.ipv4.ip_forward" = 1;
-      "net.bridge.bridge-nf-call-ip6tables" = 1;
-      "net.bridge.bridge-nf-call-iptables" = 1;
-    };
+    boot.kernelModules = [ "overlay" "bridge" "tun" ]; # tun: /dev/net/tun for the rootless dockerd of the CI runners (see kubeCrio)
+    boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
 
     networking.extraHosts = ''
       127.0.0.1       ${lib.concatStringsSep " " apiServerPublicDomainNames}
@@ -318,6 +326,9 @@ in
             - {name: listen-client-urls, value: "https://${myIp}:2379"}
             - {name: advertise-client-urls, value: "https://${myIp}:2379"}
             - {name: initial-advertise-peer-urls, value: "https://${myIp}:2380"}
+            # Plain HTTP, only `/metrics` and the health endpoints: 127.0.0.1 for the probes of kubeadm, the node IP for Prometheus
+            # (`kubeEtcd` of `app-prometheus`)
+            - {name: listen-metrics-urls, value: "http://127.0.0.1:2381,http://${myIp}:2381"}
             # The VM disks are consumer NVMe behind thin LVM (fsync 4-65 ms): the defaults (100 ms / 1000 ms) miss heartbeats and
             # trigger elections. Must be the same on every member, the election timeout is 10 times the heartbeat.
             - {name: heartbeat-interval, value: "250"}
@@ -338,6 +349,8 @@ in
           - {name: etcd-servers, value: "${lib.concatMapStringsSep "," (n: "https://${nodeIp n}:2379") (lib.genList (n: n + 1) cfg.masterNodeCount)}"}
           ${lib.optionalString cfg.oidc.enable "- {name: authentication-config, value: \"${authenticationConfigPath}\"}"}
           ${lib.optionalString cfg.oidc.enable oidcApiServerExtraVolumes}
+          ${lib.optionalString (cfg.apiServerMemoryLimit != null) "extraEnvs:"}
+          ${lib.optionalString (cfg.apiServerMemoryLimit != null) "- {name: GOMEMLIMIT, value: \"${toString cfg.apiServerMemoryLimit}\"}"}
           certSANs:
           - ${apiServerPublicDomainNamesYaml}
           - ${nodeIp 1}

@@ -1,0 +1,314 @@
+# yaml-language-server: $schema=./schema/values.schema.json
+
+# The Vertical Pod Autoscaler: the recommender computes the requests of the containers from their usage (the metrics API of
+# `metrics-server`), the VPA of every workload shows them in its status (`kubectl get vpa -A`, the policy `vpa-generate` of this chart
+# creates them) and applies them: `updateMode: InPlaceOrRecreate` by default, `InPlace` for the DaemonSets (see the policy to change one).
+# The pods are resized in place when they can be, otherwise (their QoS class would change, the node cannot fit the resize) a pod of a
+# workload is evicted and created again with the requests, including a single-replica workload (a brief outage). A DaemonSet is never
+# evicted.
+# The recommender samples the usage every minute, and a recommendation (the target) is the 90th percentile of the CPU usage and of the
+# daily memory peak, over the last 8 days (the older samples weigh less), plus 15%; the status is rewritten about every minute. The
+# updater looks at the pods every minute: a pod that runs for 12 hours or more is resized when its requests differ from the target by 10%
+# or more, and a pod whose requests are out of the bounds (the 50th and the 95th percentiles), or that was killed for lack of memory, at
+# once.
+# The state is the VPA objects and their `VerticalPodAutoscalerCheckpoint` (the histograms, restored by the recommender when it restarts):
+# there is nothing to back up. Deleting a VPA loses its history.
+
+# The VPA sets the CPU and memory requests, and the policy `vpa-pod-limits` sets the limits of the containers and init containers of
+# every pod when it is created, whatever the chart of the workload sets (Jobs and pods of operators included):
+#  - RequestsOnly: no limits;
+#  - RequestsAndLimits: CPU and memory limits, the requests multiplied by `limitFactors`;
+#  - RequestsAndMemoryLimits: no CPU limit, memory limit, the request multiplied by `limitFactors.memory`.
+# A newly created VPA has no recommendation initially. Until it has one, the pod keeps the requests from its chart (the LimitRange fills
+# in missing requests). In the default mode, the memory limit is 1.5 times that chart memory request. If the only memory request is the
+# LimitRange default of 16Mi, no memory limit is set: a limit computed from that placeholder could kill the pod. Once a recommendation
+# exists, newly created pods use the VPA-sized request for the limit; the VPA keeps existing limits proportional when it resizes a pod.
+# Set `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits. Generated VPAs leave CPU untouched when an HPA targets the same
+# workload, regardless of mode.
+
+# The CloudNativePG clusters (`Cluster`, its pods are not in a workload that the policy `vpa-generate` handles) are sized by the CronJob
+# `cnpg-resources` (`files/cnpg-resources.sh`), every 10 minutes, with no setup by cluster:
+#  - it creates a VPA `cnpg-<cluster>` in `Off` mode for every `Cluster` (the recommender sizes the container `postgres` through the scale
+#    subresource of the `Cluster`, with at least `MIN_MEMORY`), deleted with the `Cluster`;
+#  - it writes the target of the VPA into `spec.resources.requests` of the `Cluster` when it has no request, or when a request is out of
+#    the bounds of the VPA (the lower and the upper bounds, as the updater does for the pods). Within the bounds nothing changes: a new
+#    request restarts every instance (CloudNativePG rolls the replicas, then restarts the primary: a short outage of a single instance);
+#  - only for a healthy cluster with all its instances ready, `MAX_RESIZES` cluster(s) by run, the clusters without request first, an
+#    event `ResourcesResized` on the `Cluster`;
+#  - it owns the requests with a server-side apply (field manager `cnpg-resources`): Flux does not revert them as long as the chart of
+#    the cluster does not set `spec.resources`. A `Cluster` whose `spec.resources` is set by something else, or with the annotation
+#    `vpa.bcl.tf/skip: "true"`, is left alone.
+# The limits come from the policy `vpa-pod-limits` like any other pod. `DRY_RUN: "true"` in the env of the CronJob only logs.
+resourceMode: RequestsAndMemoryLimits
+limitFactors:
+  cpu: 2
+  memory: 1.5
+
+resources:
+  fluxHelmRepositories:
+    vertical-pod-autoscaler:
+      url: https://kubernetes.github.io/autoscaler
+
+  ciliumNetworkPolicies:
+    vpa-recommender:
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/component: recommender}
+      egress:
+        kube-apiserver: # the workloads, the VPAs, the checkpoints and the metrics API
+          toEntities: [kube-apiserver]
+
+    vpa-updater:
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/component: updater}
+      egress:
+        kube-apiserver:
+          toEntities: [kube-apiserver]
+
+    vpa-admission-controller:
+      endpointSelector:
+        matchLabels: {app.kubernetes.io/component: admission-controller}
+      ingress:
+        kube-apiserver: # the webhook
+          fromEntities: [kube-apiserver, host, remote-node]
+          toPorts: [8000]
+      egress:
+        kube-apiserver:
+          toEntities: [kube-apiserver]
+
+  fluxHelmReleases:
+    vpa:
+      dependsOn:
+        - name: app-metrics-server # the usage of the containers
+          namespace: metrics-server
+      chart:
+        spec:
+          chart: vertical-pod-autoscaler
+          version: 0.18.0
+          sourceRef:
+            kind: HelmRepository
+            name: vertical-pod-autoscaler
+      values:
+        # https://github.com/kubernetes/autoscaler/blob/master/charts/vertical-pod-autoscaler/values.yaml
+        fullnameOverride: vpa
+        # `InPlace` (the mode of the DaemonSets): the updater resizes the running pods and never evicts them (alpha, VPA 1.7+).
+        featureGates:
+          InPlace: true
+        # The certificate of the webhook is generated by the chart and kept in the secret `vpa-tls-certs` (found again when it is upgraded).
+        # A webhook that fails is ignored (`failurePolicy: Ignore`), after its timeout of 5 seconds.
+        admissionController:
+          replicas: "{{ .Values.app.scaling.replicas }}"
+          podDisruptionBudget:
+            enabled: false # it would block the drain of a node (kured) when the cluster has a single replica
+          resources:
+            requests: {memory: 64Mi}
+            limits: {memory: 256Mi}
+        # The recommender and the updater run `app.scaling.replicas` pods: the chart enables their leader election when there is more
+        # than one, one works and the others take over when it is gone. The state of the recommender is restored from the checkpoints.
+        recommender:
+          replicas: "{{ .Values.app.scaling.replicas }}"
+          # The smallest recommendation of a pod (the defaults are 250 MiB and 25m): many pods use less than 10 MiB, and many pods of a
+          # DaemonSet run the same container on every node.
+          extraArgs:
+            - --pod-recommendation-min-memory-mb=10
+            - --pod-recommendation-min-cpu-millicores=5
+          podDisruptionBudget:
+            enabled: false
+          resources:
+            requests: {memory: 128Mi}
+            limits: {memory: 512Mi}
+        updater:
+          replicas: "{{ .Values.app.scaling.replicas }}"
+          podDisruptionBudget:
+            enabled: false
+          resources:
+            requests: {memory: 64Mi}
+            limits: {memory: 256Mi}
+
+    # The ClusterPolicies (files/policies, see `app.kyvernoPolicies` of the `app` chart) need the Kyverno CRDs and the VPA CRDs, so they
+    # are installed once kyverno and the VPA are ready.
+    vpa-post:
+      dependsOn:
+        - ref:vpa
+        - name: app-kyverno
+          namespace: kyverno
+      values:
+        resources:
+          # Kyverno creates and deletes the VPAs (its background controller aggregates this role), and its admission controller reads the
+          # kind to validate the policy
+          clusterRoles:
+            vpa-kyverno-generate:
+              labels:
+                rbac.kyverno.io/aggregate-to-background-controller: "true"
+              rules:
+                vpas:
+                  apiGroups: [autoscaling.k8s.io]
+                  resources: [verticalpodautoscalers]
+                  verbs: [create, get, list, watch, update, patch, delete]
+                hpas: # the policy leaves the CPU of the workloads that have one to it
+                  apiGroups: [autoscaling]
+                  resources: [horizontalpodautoscalers]
+                  verbs: [get, list, watch]
+            vpa-kyverno-validate:
+              labels:
+                rbac.kyverno.io/aggregate-to-admission-controller: "true"
+              rules:
+                vpas:
+                  apiGroups: [autoscaling.k8s.io]
+                  resources: [verticalpodautoscalers]
+                  verbs: [get, list, watch]
+
+    # The CronJob `cnpg-resources` (`files/cnpg-resources.sh`, see the header), nothing when CloudNativePG is not installed.
+    vpa-cnpg:
+      dependsOn:
+        - ref:vpa
+      values:
+        resources:
+          ciliumNetworkPolicies:
+            cnpg-resources:
+              endpointSelector:
+                matchLabels: {app.kubernetes.io/component: cnpg-resources}
+              egress:
+                kube-apiserver:
+                  toEntities: [kube-apiserver]
+
+          serviceAccounts:
+            cnpg-resources:
+              automountServiceAccountToken: true # the API server
+
+          clusterRoles:
+            cnpg-resources:
+              rules:
+                clusters: # the requests are applied to `spec.resources`
+                  apiGroups: [postgresql.cnpg.io]
+                  resources: [clusters]
+                  verbs: [get, list, patch]
+                vpas:
+                  apiGroups: [autoscaling.k8s.io]
+                  resources: [verticalpodautoscalers]
+                  verbs: [get, list, create, patch]
+                events:
+                  apiGroups: [""]
+                  resources: [events]
+                  verbs: [create]
+
+          clusterRoleBindings:
+            cnpg-resources:
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: ClusterRole
+                name: cnpg-resources
+              subjects:
+                cnpg-resources:
+                  kind: ServiceAccount
+                  name: cnpg-resources
+                  namespace: "{{ .Release.Namespace }}"
+
+          cronJobs:
+            cnpg-resources:
+              schedule: "*/10 * * * *"
+              concurrencyPolicy: Forbid
+              jobTemplate:
+                spec:
+                  backoffLimit: 0
+                  activeDeadlineSeconds: 300
+                  template:
+                    metadata:
+                      labels:
+                        app.kubernetes.io/component: cnpg-resources
+                    spec:
+                      restartPolicy: Never
+                      serviceAccountName: cnpg-resources
+                      securityContext:
+                        runAsUser: 65534
+                        runAsGroup: 65534
+                      containers:
+                        resize:
+                          name: resize
+                          image: docker.io/alpine/k8s:1.37.4 # renovate: versioning=loose
+                          command: [bash, /scripts/cnpg-resources.sh]
+                          env:
+                            HOME: /tmp
+                            MAX_RESIZES: "1" # clusters resized (restarted) by run
+                            MIN_MEMORY: 128Mi # the smallest memory request of an instance
+                            DRY_RUN: "false" # "true": only logs what it would do
+                          securityContext:
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            script:
+                              name: script
+                              mountPath: /scripts
+                              readOnly: true
+                      volumes:
+                        script:
+                          name: script
+                          configMap:
+                            name: cnpg-resources
+
+    # The alerts and the dashboard on the VPAs, with the metrics of kube-state-metrics (`kube_verticalpodautoscaler_*`, see app-prometheus). They need the
+    # CRDs of app-prometheus: nothing waits for this release.
+    vpa-monitoring:
+      install:
+        disableWait: true
+      upgrade:
+        disableWait: true
+      dependsOn:
+        - name: app-prometheus
+          namespace: prometheus
+      values:
+        resources:
+          # the dashboard `VPA recommendations`: the sidecar of Grafana (app-prometheus) loads the ConfigMaps with this label
+          configMaps:
+            vpa-dashboard:
+              labels:
+                grafana_dashboard: "1"
+          prometheusRules:
+            vpa:
+              groups:
+                - name: vpa
+                  rules:
+                    - alert: VerticalPodAutoscalerWithoutRecommendation # the recommender has nothing for a VPA, e.g. it is down or the workload has no pod
+                      expr: >-
+                        max by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode == 1)
+                        unless on (namespace, verticalpodautoscaler)
+                        kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target
+                      for: 1d
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: A VerticalPodAutoscaler has no recommendation since a day
+
+                    - alert: ContainerOOMKilled # the recommender raises the memory recommendation of the container
+                      expr: >-
+                        increase(kube_pod_container_status_restarts_total[10m]) > 0
+                        and on (namespace, pod, container)
+                        kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: A container was killed for lack of memory
+
+    # The StatefulSets of Prometheus and Alertmanager belong to the operator: a VPA must target the Prometheus and Alertmanager objects
+    # (they have the scale subresource), not the StatefulSets (`ConfigUnsupported`). The names are the ones of the release `prometheus`
+    # of app-prometheus. The release object is in this namespace, and installs in `prometheus`.
+    vpa-prometheus:
+      targetNamespace: prometheus
+      releaseName: vpa-prometheus
+      install:
+        disableWait: true
+      upgrade:
+        disableWait: true
+      dependsOn:
+        - ref:vpa
+        - name: app-prometheus
+          namespace: prometheus
+      values:
+        resources:
+          verticalPodAutoscalers:
+            prometheus:
+              targetRef: {apiVersion: monitoring.coreos.com/v1, kind: Prometheus, name: prometheus-kube-prometheus-prometheus}
+              updatePolicy: {updateMode: InPlace}
+            alertmanager:
+              targetRef: {apiVersion: monitoring.coreos.com/v1, kind: Alertmanager, name: prometheus-kube-prometheus-alertmanager}
+              updatePolicy: {updateMode: InPlace}

@@ -49,3 +49,16 @@ After renaming a chart or generator directory, an old copy (`build/`, `generate/
 - Moving a StringSecret/CNP between Helm releases gives an ownership error until the old release drops it; it self-heals on retry. An unowned pre-existing Secret is skipped by the secret generator (it keeps its values and stays orphan).
 - A RWO PVC + RollingUpdate strategy deadlocks when the new pod lands on another node: scale the Deployment to 0 then 1.
 - Bash used in chart scripts: `set -o pipefail` with `cmd | grep -q` fails on SIGPIPE; capture to a variable.
+
+## YAML 1.1 booleans in values
+
+An unquoted `Off`/`On`/`Yes`/`No` in a list or map of `values.yaml` is rendered as a boolean (`false`/`true`) in the golden. A list of enum names (a kube-state-metrics `stateSet.list` with `Off`) needs `"Off"`. Read the golden after adding such a value.
+
+## Kyverno policies with variables in an app chart
+
+Put the policy in `files/policies/<name>.yaml` and call `app.kyvernoPolicies` (library `app`) from `templates/loader.yaml` with the id of the release that creates it (see `app-kyverno` and `app-vpa`): it escapes the `{{ }}` of the Kyverno variables twice (chart, then `base-loader`). Do not write Kyverno variables in `values.yaml`. Check the final text with `helm template base-loader -f <values of the sub-release>`.
+
+## Kyverno generate rules: `generateExisting` and immutable rules
+
+- `operations` in the `match` of a generate rule make `generateExisting` skip every existing resource (only the ones created or updated afterwards get their target). Checked on Kyverno 1.19 with two throwaway policies, one with and one without `operations`. Leave `operations` out.
+- The rules of a generate rule are immutable ("changes of immutable fields of a rule spec in a generate rule is disallowed"). `app.kyvernoPolicies` names every policy that has a generate rule `<file>-<checksum of its rules>`: a change is a new policy, the upgrade deletes the old one, and the generated objects are kept with `orphanDownstreamOnPolicyDelete: true` (a rename that was not made by the helper needs `kubectl delete clusterpolicy <name>` first). Both policies exist for a few seconds: they generate the same objects.

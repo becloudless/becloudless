@@ -22,6 +22,8 @@ type fakeDirectory struct {
 	userLeases map[string][]string
 	failOn     string
 	calls      []string
+	// afterSnapshot changes the directory once the snapshot is taken, like another replica does.
+	afterSnapshot func()
 }
 
 func newFakeDirectory(groupNames ...string) *fakeDirectory {
@@ -54,7 +56,17 @@ func (directory *fakeDirectory) Snapshot(context.Context) (Snapshot, error) {
 	for userID, leaseValues := range directory.userLeases {
 		snapshot.UserLeases[userID] = slices.Clone(leaseValues)
 	}
+	if directory.afterSnapshot != nil {
+		directory.afterSnapshot()
+	}
 	return snapshot, nil
+}
+
+func (directory *fakeDirectory) UserLeases(_ context.Context, userID string) ([]string, error) {
+	if directory.failOn == "read" {
+		return nil, errors.New("read failed")
+	}
+	return slices.Clone(directory.userLeases[userID]), nil
 }
 
 func (directory *fakeDirectory) SetUserLeases(_ context.Context, userID string, leaseValues []string) error {
@@ -248,6 +260,43 @@ func TestReconcileRevokesBeforeItGrants(t *testing.T) {
 	expected := []string{"remove expired adm_paperless", "set expired", "add restored adm_forgejo"}
 	if !slices.Equal(directory.calls, expected) {
 		t.Fatalf("calls %v, expected %v", directory.calls, expected)
+	}
+}
+
+func TestReconcileKeepsAGrantMadeAfterItsSnapshot(t *testing.T) {
+	directory := newFakeDirectory("adm_paperless", "adm_forgejo")
+	directory.userLeases["n0rad"] = []string{leaseValue("paperless", testNow.Add(-time.Second))}
+	grantedLease := leaseValue("forgejo", testNow.Add(time.Hour))
+	directory.afterSnapshot = func() {
+		directory.userLeases["n0rad"] = append(directory.userLeases["n0rad"], grantedLease)
+		directory.members["adm_forgejo"]["n0rad"] = true
+	}
+	manager := newTestManager(t, directory)
+
+	if err := manager.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(directory.userLeases["n0rad"], []string{grantedLease}) {
+		t.Fatalf("leases %v, the grant of the other replica is lost", directory.userLeases["n0rad"])
+	}
+	if !directory.members["adm_forgejo"]["n0rad"] {
+		t.Fatal("the group of the grant is revoked")
+	}
+}
+
+func TestReconcileDoesNotRestoreADropMadeAfterItsSnapshot(t *testing.T) {
+	directory := newFakeDirectory("adm_paperless", "adm_forgejo")
+	directory.userLeases["n0rad"] = []string{leaseValue("paperless", testNow.Add(time.Hour))}
+	directory.afterSnapshot = func() { directory.userLeases["n0rad"] = nil }
+	manager := newTestManager(t, directory)
+
+	if err := manager.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if directory.members["adm_paperless"]["n0rad"] {
+		t.Fatalf("the dropped group is given back: %v", directory.calls)
 	}
 }
 

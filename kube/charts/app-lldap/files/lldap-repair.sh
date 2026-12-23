@@ -13,23 +13,28 @@ POOL_ERROR='Connection pool timed out'
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 
-# The number of lines of the log of lldap of the last `$1` seconds with the error of the pool.
+# The label selector of the pods of lldap.
+pod_selector() {
+  kubectl -n "$NAMESPACE" get deploy "$DEPLOYMENT" -o json \
+    | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")'
+}
+
+# The number of lines of the log of all the pods of lldap of the last `$1` seconds with the error of the pool
+# (`logs deploy/...` only reads one pod).
 pool_errors() {
   local out
-  out=$(kubectl -n "$NAMESPACE" logs "deploy/$DEPLOYMENT" --since="${1}s" --tail=-1 2>&1) || return 1
+  out=$(kubectl -n "$NAMESPACE" logs -l "$selector" --since="${1}s" --tail=-1 --max-log-requests=20 2>&1) || return 1
   grep -c "$POOL_ERROR" <<<"$out" || true
 }
 
 # The age in seconds of the youngest running container of lldap, empty when none is running.
 youngest_age() {
-  local selector
-  selector=$(kubectl -n "$NAMESPACE" get deploy "$DEPLOYMENT" -o json \
-    | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")') || return 1
   kubectl -n "$NAMESPACE" get pods -l "$selector" -o json \
     | jq -r '[.items[] | select(.metadata.deletionTimestamp == null) | .status.containerStatuses[]?
         | .state.running.startedAt // empty | (now - fromdateiso8601)] | min // empty | floor'
 }
 
+selector=$(pod_selector) || { log "cannot read the deployment $DEPLOYMENT"; exit 1; }
 age=$(youngest_age) || { log "cannot read the pods of $DEPLOYMENT"; exit 1; }
 if [ -z "$age" ]; then
   log "no running pod of $DEPLOYMENT"

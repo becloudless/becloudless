@@ -210,6 +210,23 @@ spec:
       configMaps:
         pinchflat-profiles:
           data:
+            History.json: |-
+              {
+                "name": "History",
+                "preferred_resolution": "2160p",
+                "output_path_template": "History/{{ `{{ uploader_id }}` }}/{{ `{{ upload_year }}` }}/s{{ `{{ upload_year }}` }}.e{{ `{{ upload_month }}` }}{{ `{{ upload_day }}` }} - {{ `{{ title }}` }} [{{ `{{ id }}` }}].{{ `{{ ext }}` }}",
+                "sub_langs": "en,fr",
+                "download_subs": true,
+                "embed_subs": true,
+                "download_thumbnail": true,
+                "embed_thumbnail": true,
+                "download_source_images": true,
+                "download_metadata": true,
+                "embed_metadata": true,
+                "download_nfo": true,
+                "retention_period_days" : 730,
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
+              }
             Interviews.json: |-
               {
                 "name": "Interviews",
@@ -224,7 +241,8 @@ spec:
                 "download_metadata": true,
                 "embed_metadata": true,
                 "download_nfo": true,
-                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                "retention_period_days" : 730,
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
               }
             Music-Videos.json: |-
               {
@@ -240,7 +258,24 @@ spec:
                 "download_metadata": true,
                 "embed_metadata": true,
                 "download_nfo": true,
-                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
+              }
+            Science.json: |-
+              {
+                "name": "Science",
+                "preferred_resolution": "2160p",
+                "output_path_template": "Science/{{ `{{ uploader_id }}` }}/{{ `{{ upload_year }}` }}/s{{ `{{ upload_year }}` }}.e{{ `{{ upload_month }}` }}{{ `{{ upload_day }}` }} - {{ `{{ title }}` }} [{{ `{{ id }}` }}].{{ `{{ ext }}` }}",
+                "sub_langs": "en,fr",
+                "download_subs": true,
+                "embed_subs": true,
+                "download_thumbnail": true,
+                "embed_thumbnail": true,
+                "download_source_images": true,
+                "download_metadata": true,
+                "embed_metadata": true,
+                "download_nfo": true,
+                "retention_period_days" : 730,
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
               }
             Techno-Videos.json: |-
               {
@@ -256,7 +291,7 @@ spec:
                 "download_metadata": true,
                 "embed_metadata": true,
                 "download_nfo": true,
-                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
               }
             Techno.json: |-
               {
@@ -268,7 +303,7 @@ spec:
                 "download_metadata": true,
                 "embed_metadata": true,
                 "sponsorblock_behaviour": "remove",
-                "sponsorblock_remove_categories": ["sponsor", "selfpromo", "interaction", "music_offtopic"]
+                "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
               }
         pinchflat-scripts:
           data:
@@ -464,7 +499,7 @@ spec:
                         JELLYFIN_USER: favorites
                         PINCHFLAT_URL: http://pinchflat:8945
                         PROFILE: Music-Videos
-                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1-postgres
                       name: favorites
                       securityContext:
                         capabilities:
@@ -496,36 +531,6 @@ spec:
                 policy.bcl.tf/skipPodSetHostUsers: "true"
             spec:
               containers:
-                api:
-                  env:
-                    ALLOWED_GROUPS: app_pinchflat
-                    LISTEN_ADDRESS: :8946
-                    OIDC_CLIENT_IDS: pinchflat-cli
-                    OIDC_ISSUER_URL: https://authelia.test.com
-                    UPSTREAM_BASIC_PASSWORD:
-                      secretKeyRef:
-                        key: password
-                        name: ref:pinchflat-api
-                    UPSTREAM_BASIC_USERNAME:
-                      secretKeyRef:
-                        key: username
-                        name: ref:pinchflat-api
-                    UPSTREAM_URL: http://127.0.0.1:8945
-                  image: ghcr.io/becloudless/oidc-proxy:0.0.0
-                  name: api
-                  ports:
-                    api:
-                      containerPort: 8946
-                  probe:
-                    httpGet:
-                      path: /healthz
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    readOnlyRootFilesystem: true
-                    runAsGroup: 1000
-                    runAsUser: 1000
                 pinchflat:
                   env:
                     BASIC_AUTH_PASSWORD:
@@ -557,7 +562,8 @@ spec:
                     PORT: "8945"
                     SECURE_SESSION_COOKIE: "true"
                     TZ: Europe/Paris
-                  image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1
+                    YT_DLP_WORKER_CONCURRENCY: "1"
+                  image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1-postgres
                   livenessProbe:
                     exec:
                       command:
@@ -586,6 +592,41 @@ spec:
                     library:
                       mountPath: /downloads
                       name: library
+              enableServiceLinks: false
+              initContainers:
+                api:
+                  env:
+                    ALLOWED_GROUPS: app_pinchflat
+                    LISTEN_ADDRESS: :8946
+                    OIDC_CLIENT_IDS: bcl-cli
+                    OIDC_ISSUER_URL: https://authelia.test.com
+                    UPSTREAM_BASIC_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:pinchflat-api
+                    UPSTREAM_BASIC_USERNAME:
+                      secretKeyRef:
+                        key: username
+                        name: ref:pinchflat-api
+                    UPSTREAM_URL: http://127.0.0.1:8945
+                  image: ghcr.io/becloudless/oidc-proxy:1.261217.1
+                  name: api
+                  ports:
+                    api:
+                      containerPort: 8946
+                  probe:
+                    httpGet:
+                      path: /healthz
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    readOnlyRootFilesystem: true
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  startupProbe:
+                    enabled: false
                 profiles:
                   command:
                   - bash
@@ -600,34 +641,15 @@ spec:
                         key: username
                         name: ref:pinchflat-api
                     PORT: "8945"
-                  image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1
-                  livenessProbe:
-                    exec:
-                      command:
-                      - curl
-                      - -fs
-                      - -m
-                      - "5"
-                      - http://127.0.0.1:8945/healthcheck
-                    timeoutSeconds: 10
+                  image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1-postgres
                   name: profiles
-                  restartPolicy: Never
+                  restartPolicy: Always
                   securityContext:
                     capabilities:
                       drop:
                         all: ALL
                     runAsGroup: 1000
                     runAsUser: 1000
-                  startupProbe:
-                    exec:
-                      command:
-                      - curl
-                      - -fs
-                      - -m
-                      - "5"
-                      - http://127.0.0.1:8945/healthcheck
-                    failureThreshold: 60
-                    timeoutSeconds: 10
                   volumeMounts:
                     profiles:
                       mountPath: /profiles
@@ -637,7 +659,6 @@ spec:
                       mountPath: /scripts
                       name: scripts
                       readOnly: true
-              enableServiceLinks: false
               securityContext:
                 fsGroup: 1000
                 fsGroupChangePolicy: OnRootMismatch

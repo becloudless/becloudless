@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=../../../base/schema/resources/kyvernoClusterPolicies.json
+
+# One VerticalPodAutoscaler per Deployment, StatefulSet and DaemonSet of the cluster, named `<lower case kind>-<name>` in the namespace of
+# the workload, so the recommender computes the requests of every container (`kubectl get vpa -A`) and the VPA applies them according
+# to the chart's `resourceMode`: in place when the pod can be resized, otherwise the pod is evicted and created again
+# with them (`updateMode: InPlaceOrRecreate`, the updater can evict single-replica workloads, and respects the
+# PodDisruptionBudgets). The DaemonSets are only resized in place (`InPlace`, never evicted): they are the components of the nodes.
+# A workload that has a HorizontalPodAutoscaler is sized on the memory only: the HPA computes its CPU utilization from the CPU requests.
+# The workload sets annotations to change its VPA:
+#  - `vpa.bcl.tf/update-mode`: the `updateMode` of the VPA (`Off` to only recommend, `Initial` to size the pods when they are created,
+#    `InPlace`, `InPlaceOrRecreate`, `Recreate`), `InPlaceOrRecreate` (`InPlace` for a DaemonSet) by default;
+#  - `vpa.bcl.tf/skip: "true"`: no VPA, e.g. a chart that ships its own for the workload (a workload must not have two).
+# The VPAs are generated for the workloads that exist when the policy is created, kept in sync with the policy, deleted with their
+# workload, and kept (with their history, `VerticalPodAutoscalerCheckpoint`) if the policy is deleted.
+# `Ignore`: a Kyverno outage must not block the creation of workloads. A workload created meanwhile has its VPA the next time it is updated.
+# No `operations` in `match`: with it, `generateExisting` skips every existing workload (checked on Kyverno 1.19).
+failurePolicy: Ignore
+rules:
+  - name: vpa-generate
+    match:
+      any:
+        - resources:
+            kinds:
+              - Deployment
+              - StatefulSet
+              - DaemonSet
+    exclude:
+      any:
+        - resources:
+            annotations:
+              vpa.bcl.tf/skip: "true"
+    # A workload of an operator (the StatefulSets of the Prometheus operator) is not a valid target, the VPA must point to its owner: see
+    # the VPAs of `vpa-prometheus` in the values.
+    preconditions:
+      all:
+        - key: "{{ length(request.object.metadata.ownerReferences || `[]`) }}"
+          operator: Equals
+          value: 0
+    # The number of HorizontalPodAutoscalers of the workload (0 when the list is not readable).
+    context:
+      - name: horizontalPodAutoscalerCount
+        apiCall:
+          urlPath: "/apis/autoscaling/v2/namespaces/{{ request.object.metadata.namespace }}/horizontalpodautoscalers"
+          jmesPath: "items[?spec.scaleTargetRef.kind == '{{ request.object.kind }}' && spec.scaleTargetRef.name == '{{ request.object.metadata.name }}'] | length(@)"
+          default: 0
+    generate:
+      generateExisting: true
+      synchronize: true
+      orphanDownstreamOnPolicyDelete: true
+      apiVersion: autoscaling.k8s.io/v1
+      kind: VerticalPodAutoscaler
+      name: "{{ to_lower(request.object.kind) }}-{{ request.object.metadata.name }}"
+      namespace: "{{ request.object.metadata.namespace }}"
+      data:
+        spec:
+          targetRef:
+            apiVersion: apps/v1
+            kind: "{{ request.object.kind }}"
+            name: "{{ request.object.metadata.name }}"
+          updatePolicy:
+            updateMode: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/update-mode\" || (request.object.kind == 'DaemonSet' && 'InPlace' || 'InPlaceOrRecreate') }}"
+            minReplicas: 1
+          resourcePolicy:
+            containerPolicies:
+              - containerName: "*"
+                controlledValues: __VPA_CONTROLLED_VALUES__
+                controlledResources: "{{ (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory') | split(@, ',') }}"

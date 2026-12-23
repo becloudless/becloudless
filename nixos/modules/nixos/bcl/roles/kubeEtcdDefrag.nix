@@ -8,7 +8,7 @@ let
 in
 {
   # etcd never gives freed space back to the filesystem: defragment the local member when the db is mostly free space.
-  # A defrag blocks the member for a few seconds, so the timers are staggered (one member per hour).
+  # A defrag blocks the member for a few seconds, so the timers are staggered (one member per hour, every 8 hours).
   config = lib.mkIf (config.bcl.role.name == "kube" && !cfg.worker) {
     systemd.services."etcd-defrag" = {
       description = "Defragment the local etcd member when it is mostly free space";
@@ -36,8 +36,8 @@ in
     systemd.timers."etcd-defrag" = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        OnCalendar = "*-*-* ${lib.fixedWidthNumber 2 nodeNumber}:30:00"; # node 1 at 01:30, node 2 at 02:30, ...
-        Persistent = true;
+        OnCalendar = "*-*-* ${lib.fixedWidthNumber 2 (nodeNumber - 1)}/8:30:00";
+        Persistent = false; # avoid catch-up runs that could defrag every member together after an outage
       };
     };
   };

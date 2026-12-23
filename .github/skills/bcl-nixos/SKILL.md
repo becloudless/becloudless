@@ -55,6 +55,7 @@ nix eval '.#nixosConfigurations.<host>.config.<attr>' --json \
 Deploying is done by the maintainer, not the agent. After a deploy, verify on the host: `readlink /run/current-system`, `uptime`, `systemctl is-active <unit>`, and the effective setting. Environment variables from `environment.sessionVariables` only reach new login sessions; a kernel module blacklist or `boot.kernelModules` change needs a reboot.
 
 Known deploy failures:
+- Installer host discovery must evaluate `nixosConfigurations` names directly, not `nix flake show --all-systems`: the latter forces unrelated packages and fails on x86_64-darwin with nixpkgs 26.11. Verified with `nix eval --json --apply builtins.attrNames '.#nixosConfigurations'`.
 - `lacks a signature by a trusted key` on a remote `--git` deploy of a host still on an old generation: bootstrap issue; run `bcl nix up --git` locally on that host once.
 - Flake eval `syntax error, unexpected end of file` at `«github:.../<rev>»/flake.nix:1:1`, or `error parsing derivation ... file is empty`: corrupted store paths (often after an unclean shutdown). See [store repair](./references/nix-gotchas.md#store-corruption).
 - `sops-install-secrets` is built on the host: it is in no binary cache, expected.

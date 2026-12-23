@@ -126,10 +126,6 @@ metadata:
   name: test-release
   namespace: default
 spec:
-  backup:
-    volumeSnapshot:
-      className: my-snapshot-class
-      snapshotOwnerReference: backup
   certificates:
     clientCASecret: test-release-ca
     replicationTLSSecret: test-release-replication-tls
@@ -145,6 +141,7 @@ spec:
       wal_keep_size: 512MB
     pg_hba:
     - hostssl app all all cert
+  primaryUpdateMethod: switchover
   storage:
     size: 5Gi
     storageClass: longhorn-db
@@ -158,17 +155,3 @@ metadata:
 spec:
   ca:
     secretName: test-release-ca
----
-# Source: postgresql/templates/loader.yaml
-apiVersion: postgresql.cnpg.io/v1
-kind: ScheduledBackup
-metadata:
-  name: test-release
-  namespace: default
-spec:
-  backupOwnerReference: self
-  cluster:
-    name: test-release
-  immediate: true
-  method: volumeSnapshot
-  schedule: 0 0 2 * * *

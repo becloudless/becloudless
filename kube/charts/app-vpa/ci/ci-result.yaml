@@ -1,0 +1,2053 @@
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vpa-admission-controller
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+  ingress:
+  - fromEntities:
+    - kube-apiserver
+    - host
+    - remote-node
+    toPorts:
+    - ports:
+      - port: "8000"
+        protocol: TCP
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vpa-recommender
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: recommender
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vpa-updater
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: updater
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: vertical-pod-autoscaler
+      sourceRef:
+        kind: HelmRepository
+        name: vertical-pod-autoscaler
+      version: 0.18.0
+  dependsOn:
+  - name: app-metrics-server
+    namespace: metrics-server
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    admissionController:
+      podDisruptionBudget:
+        enabled: false
+      replicas: 2
+      resources:
+        limits:
+          memory: 256Mi
+        requests:
+          memory: 64Mi
+    featureGates:
+      InPlace: true
+    fullnameOverride: vpa
+    recommender:
+      extraArgs:
+      - --pod-recommendation-min-memory-mb=10
+      - --pod-recommendation-min-cpu-millicores=5
+      podDisruptionBudget:
+        enabled: false
+      replicas: 2
+      resources:
+        limits:
+          memory: 512Mi
+        requests:
+          memory: 128Mi
+    updater:
+      podDisruptionBudget:
+        enabled: false
+      replicas: 2
+      resources:
+        limits:
+          memory: 256Mi
+        requests:
+          memory: 64Mi
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa-cnpg
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vpa
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vpa-cnpg:
+        ciliumNetworkPolicies:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoleBindings:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoles:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        configMaps:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        cronJobs:
+          cnpg-resources:
+            labels:
+              app.kubernetes.io/component: cnpg-resources
+              app.kubernetes.io/instance: vpa-cnpg
+            name: cnpg-resources
+            namespace: default
+        serviceAccounts:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+      vpa-monitoring:
+        configMaps:
+          vpa-dashboard:
+            name: vpa-dashboard
+            namespace: default
+        prometheusRules:
+          vpa:
+            name: vpa
+            namespace: default
+      vpa-post:
+        clusterRoles:
+          vpa-kyverno-generate:
+            name: vpa-kyverno-generate
+            namespace: default
+          vpa-kyverno-validate:
+            name: vpa-kyverno-validate
+            namespace: default
+        kyvernoClusterPolicies:
+          vpa-generate:
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
+            namespace: default
+      vpa-prometheus:
+        verticalPodAutoscalers:
+          alertmanager:
+            name: alertmanager
+            namespace: prometheus
+          prometheus:
+            name: prometheus
+            namespace: prometheus
+    resources:
+      ciliumNetworkPolicies:
+        cnpg-resources:
+          egress:
+            kube-apiserver:
+              toEntities:
+              - kube-apiserver
+          endpointSelector:
+            matchLabels:
+              app.kubernetes.io/component: cnpg-resources
+      clusterRoleBindings:
+        cnpg-resources:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: cnpg-resources
+          subjects:
+            cnpg-resources:
+              kind: ServiceAccount
+              name: cnpg-resources
+              namespace: default
+      clusterRoles:
+        cnpg-resources:
+          rules:
+            clusters:
+              apiGroups:
+              - postgresql.cnpg.io
+              resources:
+              - clusters
+              verbs:
+              - get
+              - list
+              - patch
+            events:
+              apiGroups:
+              - ""
+              resources:
+              - events
+              verbs:
+              - create
+            vpas:
+              apiGroups:
+              - autoscaling.k8s.io
+              resources:
+              - verticalpodautoscalers
+              verbs:
+              - get
+              - list
+              - create
+              - patch
+      configMaps:
+        cnpg-resources:
+          data:
+            cnpg-resources.sh: |-
+              #!/usr/bin/env bash
+              # Sizes the CloudNativePG clusters from their VPA, see the header of the values of the chart app-vpa.
+              set -uo pipefail
+
+              DRY_RUN=${DRY_RUN:-false}
+              MAX_RESIZES=${MAX_RESIZES:-1} # clusters resized by run, each resize restarts all the instances of the cluster
+              MIN_MEMORY=${MIN_MEMORY:-128Mi}
+              MANAGER=cnpg-resources
+              HEALTHY='Cluster in healthy state'
+
+              log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
+
+              if ! kubectl api-resources --api-group=postgresql.cnpg.io -o name 2>/dev/null | grep -qx clusters.postgresql.cnpg.io; then
+                log "no CloudNativePG, nothing to do"
+                exit 0
+              fi
+
+              dry_run=()
+              [ "$DRY_RUN" = true ] && dry_run=(--dry-run=server)
+
+              clusters=$(kubectl get clusters.postgresql.cnpg.io -A -o json) || exit 1
+
+              # One VPA by cluster, `Off`: the recommender computes the requests of the instances (the Cluster has the scale subresource), nothing
+              # evicts them. It is deleted with the cluster (ownerReference).
+              vpas=$(jq --arg manager "$MANAGER" --arg minMemory "$MIN_MEMORY" '{apiVersion: "v1", kind: "List", items: [.items[]
+                | select(.metadata.deletionTimestamp == null)
+                | {
+                    apiVersion: "autoscaling.k8s.io/v1",
+                    kind: "VerticalPodAutoscaler",
+                    metadata: {
+                      name: "cnpg-\(.metadata.name)",
+                      namespace: .metadata.namespace,
+                      labels: {"app.kubernetes.io/managed-by": $manager, "cnpg.io/cluster": .metadata.name},
+                      ownerReferences: [{apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster", name: .metadata.name, uid: .metadata.uid}]
+                    },
+                    spec: {
+                      targetRef: {apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster", name: .metadata.name},
+                      updatePolicy: {updateMode: "Off"},
+                      resourcePolicy: {containerPolicies: [{containerName: "postgres", controlledResources: ["cpu", "memory"], minAllowed: {memory: $minMemory}}]}
+                    }
+                  }]}' <<<"$clusters") || exit 1
+              if [ "$(jq '.items | length' <<<"$vpas")" -gt 0 ]; then
+                kubectl apply --server-side --field-manager="$MANAGER" --force-conflicts "${dry_run[@]}" -f - <<<"$vpas" >/dev/null || exit 1
+              fi
+
+              recommendations=$(kubectl get verticalpodautoscalers.autoscaling.k8s.io -A -l "app.kubernetes.io/managed-by=$MANAGER" -o json) || exit 1
+
+              # The decision, by cluster, as a TSV: namespace, name, action (resize or the reason not to), current and new requests.
+              # A cluster is resized when it has no request, or when a request is out of the bounds of the VPA (its lower and upper bounds, as the
+              # updater of the VPA does for the pods), to the target. Within the bounds, it is kept: a resize restarts the instances.
+              decisions=$(jq -r --arg manager "$MANAGER" --arg healthy "$HEALTHY" --argjson vpas "$recommendations" '
+                def qty: tostring | capture("^(?<n>[0-9.]+)(?<u>[a-zA-Z]*)$")
+                  | (.n | tonumber) * ({"": 1, "m": 0.001, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12,
+                                        "Ki": 1024, "Mi": 1048576, "Gi": 1073741824, "Ti": 1099511627776}[.u]);
+                def mebi: (qty / 1048576 | ceil | tostring) + "Mi";
+                def show: "cpu=\(.cpu // "none") memory=\(.memory // "none")";
+                ($vpas.items | map({key: "\(.metadata.namespace)/\(.metadata.labels["cnpg.io/cluster"])",
+                  value: (.status.recommendation.containerRecommendations // [] | map(select(.containerName == "postgres")) | .[0])}) | from_entries) as $recs
+                | .items[]
+                | select(.metadata.deletionTimestamp == null)
+                | .metadata.namespace as $ns | .metadata.name as $name
+                | (.spec.resources.requests // {}) as $requests
+                | $recs["\($ns)/\($name)"] as $rec
+                | ([.metadata.managedFields[]? | select(.manager != $manager and .fieldsV1["f:spec"]["f:resources"] != null) | .manager] | unique) as $owners
+                | (if .metadata.annotations["vpa.bcl.tf/skip"] == "true" then "skip: annotation vpa.bcl.tf/skip"
+                   elif ($owners | length) > 0 then "skip: spec.resources is set by \($owners | join(","))"
+                   elif $rec == null or $rec.target == null then "wait: no recommendation yet"
+                   else
+                     ([("cpu", "memory") as $r
+                       | select($requests[$r] == null
+                           or ($requests[$r] | qty) < ($rec.lowerBound[$r] | qty)
+                           or ($requests[$r] | qty) > ($rec.upperBound[$r] | qty))
+                       | $r]) as $out
+                     | if ($out | length) == 0 then "keep: within the bounds"
+                       elif .status.phase != $healthy or .status.readyInstances != .spec.instances then "wait: not healthy (\(.status.phase // "unknown"), \(.status.readyInstances // 0)/\(.spec.instances) ready)"
+                       elif ($requests | length) == 0 then "resize-0: no request"
+                       else "resize-1: \($out | join(",")) out of [\($rec.lowerBound | show)] - [\($rec.upperBound | show)]"
+                       end
+                   end) as $action
+                | [$ns, $name, $action, ($requests | show),
+                   (if $rec.target then ({cpu: $rec.target.cpu, memory: ($rec.target.memory | mebi)} | tojson) else "" end)]
+                | @tsv' <<<"$clusters") || exit 1
+
+              resized=0
+              # the clusters without requests first (BestEffort or only the LimitRange default)
+              while IFS=$'\t' read -r ns name action current target; do
+                ctx="$ns/$name ($current)"
+                case "$action" in
+                  resize-*) ;;
+                  *) log "$ctx: ${action}"; continue ;;
+                esac
+                reason=${action#resize-?: }
+                new=$(jq -r '"cpu=\(.cpu) memory=\(.memory)"' <<<"$target")
+                if [ "$resized" -ge "$MAX_RESIZES" ]; then
+                  log "$ctx: $reason, $MAX_RESIZES cluster(s) already resized by this run, next time"; continue
+                fi
+                if [ "$DRY_RUN" = true ]; then
+                  log "$ctx: DRY RUN, $reason, would resize to $new"
+                else
+                  log "$ctx: $reason, resizing to $new (the instances restart)"
+                fi
+                jq -n --arg ns "$ns" --arg name "$name" --argjson requests "$target" \
+                  '{apiVersion: "postgresql.cnpg.io/v1", kind: "Cluster", metadata: {name: $name, namespace: $ns}, spec: {resources: {requests: $requests}}}' \
+                  | kubectl apply --server-side --field-manager="$MANAGER" "${dry_run[@]}" -f - >/dev/null || continue
+                resized=$((resized + 1))
+                [ "$DRY_RUN" = true ] && continue
+                kubectl create -f - <<EOF >/dev/null || true
+              apiVersion: v1
+              kind: Event
+              metadata:
+                generateName: cnpg-resources-
+                namespace: $ns
+              type: Normal
+              reason: ResourcesResized
+              message: "requests $current -> $new: $reason"
+              involvedObject: {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: $name, namespace: $ns}
+              source: {component: cnpg-resources}
+              EOF
+              done < <(sort -t$'\t' -k3,3 <<<"$decisions")
+      cronJobs:
+        cnpg-resources:
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 300
+              backoffLimit: 0
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/component: cnpg-resources
+                spec:
+                  containers:
+                    resize:
+                      command:
+                      - bash
+                      - /scripts/cnpg-resources.sh
+                      env:
+                        DRY_RUN: "false"
+                        HOME: /tmp
+                        MAX_RESIZES: "1"
+                        MIN_MEMORY: 128Mi
+                      image: docker.io/alpine/k8s:1.37.4
+                      name: resize
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        script:
+                          mountPath: /scripts
+                          name: script
+                          readOnly: true
+                  restartPolicy: Never
+                  securityContext:
+                    runAsGroup: 65534
+                    runAsUser: 65534
+                  serviceAccountName: cnpg-resources
+                  volumes:
+                    script:
+                      configMap:
+                        name: cnpg-resources
+                      name: script
+          schedule: '*/10 * * * *'
+      serviceAccounts:
+        cnpg-resources:
+          automountServiceAccountToken: true
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa-monitoring
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: app-prometheus
+    namespace: prometheus
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vpa-cnpg:
+        ciliumNetworkPolicies:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoleBindings:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoles:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        configMaps:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        cronJobs:
+          cnpg-resources:
+            labels:
+              app.kubernetes.io/component: cnpg-resources
+              app.kubernetes.io/instance: vpa-cnpg
+            name: cnpg-resources
+            namespace: default
+        serviceAccounts:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+      vpa-monitoring:
+        configMaps:
+          vpa-dashboard:
+            name: vpa-dashboard
+            namespace: default
+        prometheusRules:
+          vpa:
+            name: vpa
+            namespace: default
+      vpa-post:
+        clusterRoles:
+          vpa-kyverno-generate:
+            name: vpa-kyverno-generate
+            namespace: default
+          vpa-kyverno-validate:
+            name: vpa-kyverno-validate
+            namespace: default
+        kyvernoClusterPolicies:
+          vpa-generate:
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
+            namespace: default
+      vpa-prometheus:
+        verticalPodAutoscalers:
+          alertmanager:
+            name: alertmanager
+            namespace: prometheus
+          prometheus:
+            name: prometheus
+            namespace: prometheus
+    resources:
+      configMaps:
+        vpa-dashboard:
+          data:
+            vpa.json: |-
+              {
+                "uid": "bcl-vpa",
+                "title": "VPA recommendations",
+                "description": "The recommendations of the Vertical Pod Autoscaler (kube_verticalpodautoscaler_*) against the requests of the containers. A ratio above 1 is a request bigger than the recommendation (waste), under 1 a request smaller than it.",
+                "tags": [
+                  "vpa",
+                  "resources"
+                ],
+                "timezone": "browser",
+                "schemaVersion": 39,
+                "version": 1,
+                "refresh": "5m",
+                "time": {
+                  "from": "now-7d",
+                  "to": "now"
+                },
+                "templating": {
+                  "list": [
+                    {
+                      "name": "ds",
+                      "label": "Datasource",
+                      "type": "datasource",
+                      "query": "prometheus",
+                      "current": {}
+                    },
+                    {
+                      "name": "namespace",
+                      "label": "Namespace",
+                      "type": "query",
+                      "datasource": {
+                        "type": "prometheus",
+                        "uid": "${ds}"
+                      },
+                      "query": {
+                        "query": "label_values(kube_verticalpodautoscaler_spec_updatepolicy_updatemode, namespace)",
+                        "refId": "ns"
+                      },
+                      "refresh": 2,
+                      "multi": true,
+                      "includeAll": true,
+                      "allValue": ".*",
+                      "current": {
+                        "text": "All",
+                        "value": "$__all"
+                      },
+                      "sort": 1
+                    }
+                  ]
+                },
+                "panels": [
+                  {
+                    "id": 1,
+                    "type": "stat",
+                    "title": "VPAs",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 0,
+                      "y": 4
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 2,
+                    "type": "stat",
+                    "title": "With a recommendation",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 6,
+                      "y": 4
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "count(count by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{namespace=~\"$namespace\"}))"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 3,
+                    "type": "stat",
+                    "title": "Applying (not Off)",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 12,
+                      "y": 4
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "count(kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\", update_mode!=\"Off\"} == 1) or vector(0)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 6,
+                    "type": "piechart",
+                    "title": "Update modes",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 18,
+                      "y": 4
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "instant": true,
+                        "legendFormat": "__auto",
+                        "expr": "count by (update_mode) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 11,
+                    "type": "table",
+                    "title": "VPAs without a recommendation",
+                    "gridPos": {
+                      "h": 8,
+                      "w": 24,
+                      "x": 0,
+                      "y": 8
+                    },
+                    "description": "A workload without a pod, or a VPA the recommender does not handle yet.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, verticalpodautoscaler, target_kind, target_name) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode{namespace=~\"$namespace\"} == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target"
+                      }
+                    ],
+                    "transformations": [
+                      {
+                        "id": "organize",
+                        "options": {
+                          "excludeByName": {
+                            "Time": true,
+                            "Value": true
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": 20,
+                    "type": "text",
+                    "title": "",
+                    "gridPos": {
+                      "h": 1,
+                      "w": 24,
+                      "x": 0,
+                      "y": 16
+                    },
+                    "transparent": true,
+                    "options": {
+                      "mode": "markdown",
+                      "content": ""
+                    }
+                  },
+                  {
+                    "id": 16,
+                    "type": "stat",
+                    "title": "Cluster memory allocatable",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 0,
+                      "y": 0
+                    },
+                    "description": "The memory of all the nodes that pods can request (whole cluster, not filtered by namespace).",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(kube_node_status_allocatable{resource=\"memory\"})"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 17,
+                    "type": "stat",
+                    "title": "Cluster memory requested",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 3,
+                      "y": 0
+                    },
+                    "description": "The memory requests of the running and pending pods of the whole cluster.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(namespace_memory:kube_pod_container_resource_requests:sum)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 18,
+                    "type": "stat",
+                    "title": "Cluster memory available",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 6,
+                      "y": 0
+                    },
+                    "description": "Allocatable minus requested: the memory left for new requests, what the scheduler can still place.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(kube_node_status_allocatable{resource=\"memory\"}) - sum(namespace_memory:kube_pod_container_resource_requests:sum)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 19,
+                    "type": "stat",
+                    "title": "Cluster memory used",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 9,
+                      "y": 0
+                    },
+                    "description": "The working set of all the containers of the cluster.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(node_namespace_pod_container:container_memory_working_set_bytes)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 12,
+                    "type": "stat",
+                    "title": "Cluster CPU allocatable",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 12,
+                      "y": 0
+                    },
+                    "description": "The CPU of all the nodes that pods can request (whole cluster, not filtered by namespace).",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 1
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"})"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 13,
+                    "type": "stat",
+                    "title": "Cluster CPU requested",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 15,
+                      "y": 0
+                    },
+                    "description": "The CPU requests of the running and pending pods of the whole cluster.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 1
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(namespace_cpu:kube_pod_container_resource_requests:sum)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 14,
+                    "type": "stat",
+                    "title": "Cluster CPU available",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 18,
+                      "y": 0
+                    },
+                    "description": "Allocatable minus requested: the CPU left for new requests, what the scheduler can still place.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 1
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(kube_node_status_allocatable{resource=\"cpu\"}) - sum(namespace_cpu:kube_pod_container_resource_requests:sum)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 15,
+                    "type": "stat",
+                    "title": "Cluster CPU used",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 3,
+                      "x": 21,
+                      "y": 0
+                    },
+                    "description": "The CPU used by all the containers of the cluster.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 1
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 4,
+                    "type": "stat",
+                    "title": "Memory requested",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 0,
+                      "y": 17
+                    },
+                    "description": "The requests of the containers that have a recommendation.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel) and on (namespace, workload, container) max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")))"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 5,
+                    "type": "stat",
+                    "title": "Memory recommended",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 6,
+                      "y": 17
+                    },
+                    "description": "The recommendations of the containers that have a request.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")) and on (namespace, workload, container) max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel))"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 7,
+                    "type": "table",
+                    "title": "Memory: requested against recommended",
+                    "gridPos": {
+                      "h": 12,
+                      "w": 12,
+                      "x": 0,
+                      "y": 21
+                    },
+                    "description": "Ratio = requested / recommended. Used = the working set of the busiest pod of the workload, now and its maximum over the time range. The containers without a request or without a recommendation are not in the ratio. Limit = the highest limit of the pods of the workload, empty without a limit.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"
+                      },
+                      {
+                        "refId": "B",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "C",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "D",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (max_over_time(container_memory_working_set_bytes{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "E",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (kube_pod_container_resource_limits{resource=\"memory\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      }
+                    ],
+                    "transformations": [
+                      {
+                        "id": "merge",
+                        "options": {}
+                      },
+                      {
+                        "id": "calculateField",
+                        "options": {
+                          "mode": "binary",
+                          "binary": {
+                            "left": "Value #B",
+                            "operator": "/",
+                            "right": "Value #A"
+                          },
+                          "alias": "Ratio",
+                          "replaceFields": false
+                        }
+                      },
+                      {
+                        "id": "organize",
+                        "options": {
+                          "excludeByName": {
+                            "Time": true
+                          },
+                          "indexByName": {
+                            "namespace": 0,
+                            "workload": 1,
+                            "container": 2,
+                            "Value #C": 3,
+                            "Value #D": 4,
+                            "Value #A": 5,
+                            "Value #B": 6,
+                            "Ratio": 8,
+                            "Value #E": 7
+                          },
+                          "renameByName": {
+                            "Value #A": "Recommended",
+                            "Value #B": "Requested",
+                            "Value #C": "Used (now)",
+                            "Value #D": "Used (max over the range)",
+                            "Value #E": "Limit"
+                          }
+                        }
+                      },
+                      {
+                        "id": "sortBy",
+                        "options": {
+                          "sort": [
+                            {
+                              "field": "Ratio",
+                              "desc": true
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "fieldConfig": {
+                      "defaults": {
+                        "custom": {
+                          "filterable": true
+                        }
+                      },
+                      "overrides": [
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Used (now)"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Used (max over the range)"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Recommended"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Requested"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Ratio"
+                          },
+                          "properties": [
+                            {
+                              "id": "decimals",
+                              "value": 2
+                            },
+                            {
+                              "id": "custom.cellOptions",
+                              "value": {
+                                "type": "color-background"
+                              }
+                            },
+                            {
+                              "id": "thresholds",
+                              "value": {
+                                "mode": "absolute",
+                                "steps": [
+                                  {
+                                    "color": "red",
+                                    "value": null
+                                  },
+                                  {
+                                    "color": "green",
+                                    "value": 0.8
+                                  },
+                                  {
+                                    "color": "yellow",
+                                    "value": 2
+                                  },
+                                  {
+                                    "color": "orange",
+                                    "value": 4
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Limit"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "bytes"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": 8,
+                    "type": "table",
+                    "title": "CPU: requested against recommended",
+                    "gridPos": {
+                      "h": 12,
+                      "w": 12,
+                      "x": 12,
+                      "y": 21
+                    },
+                    "description": "Ratio = requested / recommended, in cores. Used = the CPU of the busiest pod of the workload, now and its maximum over the time range. A request of 0 (the policy that removes the CPU requests) gives a ratio of 0. Limit = the highest limit of the pods of the workload, empty without a limit.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\"))"
+                      },
+                      {
+                        "refId": "B",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "C",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "D",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (max_over_time(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{container!=\"\", namespace=~\"$namespace\"}[$__range]) * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      },
+                      {
+                        "refId": "E",
+                        "instant": true,
+                        "format": "table",
+                        "expr": "max by (namespace, workload, container) (kube_pod_container_resource_limits{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel)"
+                      }
+                    ],
+                    "transformations": [
+                      {
+                        "id": "merge",
+                        "options": {}
+                      },
+                      {
+                        "id": "calculateField",
+                        "options": {
+                          "mode": "binary",
+                          "binary": {
+                            "left": "Value #B",
+                            "operator": "/",
+                            "right": "Value #A"
+                          },
+                          "alias": "Ratio",
+                          "replaceFields": false
+                        }
+                      },
+                      {
+                        "id": "organize",
+                        "options": {
+                          "excludeByName": {
+                            "Time": true
+                          },
+                          "indexByName": {
+                            "namespace": 0,
+                            "workload": 1,
+                            "container": 2,
+                            "Value #C": 3,
+                            "Value #D": 4,
+                            "Value #A": 5,
+                            "Value #B": 6,
+                            "Ratio": 8,
+                            "Value #E": 7
+                          },
+                          "renameByName": {
+                            "Value #A": "Recommended",
+                            "Value #B": "Requested",
+                            "Value #C": "Used (now)",
+                            "Value #D": "Used (max over the range)",
+                            "Value #E": "Limit"
+                          }
+                        }
+                      },
+                      {
+                        "id": "sortBy",
+                        "options": {
+                          "sort": [
+                            {
+                              "field": "Ratio",
+                              "desc": true
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "fieldConfig": {
+                      "defaults": {
+                        "custom": {
+                          "filterable": true
+                        }
+                      },
+                      "overrides": [
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Used (now)"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "short"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 3
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Used (max over the range)"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "short"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 3
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Recommended"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "short"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 3
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Requested"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "short"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 3
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Ratio"
+                          },
+                          "properties": [
+                            {
+                              "id": "decimals",
+                              "value": 2
+                            },
+                            {
+                              "id": "custom.cellOptions",
+                              "value": {
+                                "type": "color-background"
+                              }
+                            },
+                            {
+                              "id": "thresholds",
+                              "value": {
+                                "mode": "absolute",
+                                "steps": [
+                                  {
+                                    "color": "red",
+                                    "value": null
+                                  },
+                                  {
+                                    "color": "green",
+                                    "value": 0.8
+                                  },
+                                  {
+                                    "color": "yellow",
+                                    "value": 2
+                                  },
+                                  {
+                                    "color": "orange",
+                                    "value": 4
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "matcher": {
+                            "id": "byName",
+                            "options": "Limit"
+                          },
+                          "properties": [
+                            {
+                              "id": "unit",
+                              "value": "short"
+                            },
+                            {
+                              "id": "decimals",
+                              "value": 3
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": 9,
+                    "type": "timeseries",
+                    "title": "Memory recommended (target)",
+                    "gridPos": {
+                      "h": 9,
+                      "w": 12,
+                      "x": 0,
+                      "y": 33
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "bytes"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"memory\", namespace=~\"$namespace\"})"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 10,
+                    "type": "timeseries",
+                    "title": "CPU recommended (target)",
+                    "gridPos": {
+                      "h": 9,
+                      "w": 12,
+                      "x": 12,
+                      "y": 33
+                    },
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "short"
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "max by (namespace, target_name, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"})"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 21,
+                    "type": "stat",
+                    "title": "CPU requested",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 12,
+                      "y": 17
+                    },
+                    "description": "The requests of the containers that have a recommendation.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\", namespace=~\"$namespace\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel) and on (namespace, workload, container) max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")))"
+                      }
+                    ]
+                  },
+                  {
+                    "id": 22,
+                    "type": "stat",
+                    "title": "CPU recommended",
+                    "gridPos": {
+                      "h": 4,
+                      "w": 6,
+                      "x": 18,
+                      "y": 17
+                    },
+                    "description": "The recommendations of the containers that have a request.",
+                    "datasource": {
+                      "type": "prometheus",
+                      "uid": "${ds}"
+                    },
+                    "fieldConfig": {
+                      "defaults": {
+                        "unit": "none",
+                        "decimals": 2
+                      },
+                      "overrides": []
+                    },
+                    "targets": [
+                      {
+                        "refId": "A",
+                        "expr": "sum(max by (namespace, workload, container) (label_replace(kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource=\"cpu\", namespace=~\"$namespace\"}, \"workload\", \"$1\", \"target_name\", \"(.*)\")) and on (namespace, workload, container) max by (namespace, workload, container) (kube_pod_container_resource_requests{resource=\"cpu\", container!=\"\"} * on (namespace, pod) group_left (workload) namespace_workload_pod:kube_pod_owner:relabel))"
+                      }
+                    ]
+                  }
+                ]
+              }
+          labels:
+            grafana_dashboard: "1"
+      prometheusRules:
+        vpa:
+          groups:
+          - name: vpa
+            rules:
+            - alert: VerticalPodAutoscalerWithoutRecommendation
+              annotations:
+                summary: A VerticalPodAutoscaler has no recommendation since a day
+              expr: max by (namespace, verticalpodautoscaler) (kube_verticalpodautoscaler_spec_updatepolicy_updatemode
+                == 1) unless on (namespace, verticalpodautoscaler) kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target
+              for: 1d
+              labels:
+                severity: warning
+            - alert: ContainerOOMKilled
+              annotations:
+                summary: A container was killed for lack of memory
+              expr: increase(kube_pod_container_status_restarts_total[10m]) > 0 and
+                on (namespace, pod, container) kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}
+                == 1
+              labels:
+                severity: warning
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa-post
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vpa
+  - name: app-kyverno
+    namespace: kyverno
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vpa-cnpg:
+        ciliumNetworkPolicies:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoleBindings:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoles:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        configMaps:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        cronJobs:
+          cnpg-resources:
+            labels:
+              app.kubernetes.io/component: cnpg-resources
+              app.kubernetes.io/instance: vpa-cnpg
+            name: cnpg-resources
+            namespace: default
+        serviceAccounts:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+      vpa-monitoring:
+        configMaps:
+          vpa-dashboard:
+            name: vpa-dashboard
+            namespace: default
+        prometheusRules:
+          vpa:
+            name: vpa
+            namespace: default
+      vpa-post:
+        clusterRoles:
+          vpa-kyverno-generate:
+            name: vpa-kyverno-generate
+            namespace: default
+          vpa-kyverno-validate:
+            name: vpa-kyverno-validate
+            namespace: default
+        kyvernoClusterPolicies:
+          vpa-generate:
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
+            namespace: default
+      vpa-prometheus:
+        verticalPodAutoscalers:
+          alertmanager:
+            name: alertmanager
+            namespace: prometheus
+          prometheus:
+            name: prometheus
+            namespace: prometheus
+    resources:
+      clusterRoles:
+        vpa-kyverno-generate:
+          labels:
+            rbac.kyverno.io/aggregate-to-background-controller: "true"
+          rules:
+            hpas:
+              apiGroups:
+              - autoscaling
+              resources:
+              - horizontalpodautoscalers
+              verbs:
+              - get
+              - list
+              - watch
+            vpas:
+              apiGroups:
+              - autoscaling.k8s.io
+              resources:
+              - verticalpodautoscalers
+              verbs:
+              - create
+              - get
+              - list
+              - watch
+              - update
+              - patch
+              - delete
+        vpa-kyverno-validate:
+          labels:
+            rbac.kyverno.io/aggregate-to-admission-controller: "true"
+          rules:
+            vpas:
+              apiGroups:
+              - autoscaling.k8s.io
+              resources:
+              - verticalpodautoscalers
+              verbs:
+              - get
+              - list
+              - watch
+      kyvernoClusterPolicies:
+        vpa-generate:
+          failurePolicy: Ignore
+          fullNameOverride: vpa-generate-2b393202
+          rules:
+          - context:
+            - apiCall:
+                default: 0
+                jmesPath: items[?spec.scaleTargetRef.kind == '{{"{{"}} request.object.kind
+                  {{"}}"}}' && spec.scaleTargetRef.name == '{{"{{"}} request.object.metadata.name
+                  {{"}}"}}'] | length(@)
+                urlPath: /apis/autoscaling/v2/namespaces/{{"{{"}} request.object.metadata.namespace
+                  {{"}}"}}/horizontalpodautoscalers
+              name: horizontalPodAutoscalerCount
+            exclude:
+              any:
+              - resources:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+            generate:
+              apiVersion: autoscaling.k8s.io/v1
+              data:
+                spec:
+                  resourcePolicy:
+                    containerPolicies:
+                    - containerName: '*'
+                      controlledResources: '{{"{{"}} (horizontalPodAutoscalerCount
+                        > `0` && ''memory'' || ''cpu,memory'') | split(@, '','') {{"}}"}}'
+                      controlledValues: RequestsAndLimits
+                  targetRef:
+                    apiVersion: apps/v1
+                    kind: '{{"{{"}} request.object.kind {{"}}"}}'
+                    name: '{{"{{"}} request.object.metadata.name {{"}}"}}'
+                  updatePolicy:
+                    minReplicas: 1
+                    updateMode: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/update-mode"
+                      || (request.object.kind == ''DaemonSet'' && ''InPlace'' || ''InPlaceOrRecreate'')
+                      {{"}}"}}'
+              generateExisting: true
+              kind: VerticalPodAutoscaler
+              name: '{{"{{"}} to_lower(request.object.kind) {{"}}"}}-{{"{{"}} request.object.metadata.name
+                {{"}}"}}'
+              namespace: '{{"{{"}} request.object.metadata.namespace {{"}}"}}'
+              orphanDownstreamOnPolicyDelete: true
+              synchronize: true
+            match:
+              any:
+              - resources:
+                  kinds:
+                  - Deployment
+                  - StatefulSet
+                  - DaemonSet
+            name: vpa-generate
+            preconditions:
+              all:
+              - key: '{{"{{"}} length(request.object.metadata.ownerReferences || `[]`)
+                  {{"}}"}}'
+                operator: Equals
+                value: 0
+        vpa-pod-limits:
+          failurePolicy: Ignore
+          rules:
+          - exclude:
+              any:
+              - resources:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+            match:
+              any:
+              - resources:
+                  kinds:
+                  - Pod
+                  operations:
+                  - CREATE
+            mutate:
+              foreach:
+              - list: request.object.spec.containers
+                patchesJson6902: |-
+                  - op: remove
+                    path: /spec/containers/{{"{{"}} elementIndex {{"}}"}}/resources/limits/cpu
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} contains(keys(element.resources.limits || `{}`),
+                      ''cpu'') {{"}}"}}'
+                    operator: Equals
+                    value: true
+              - list: request.object.spec.initContainers || `[]`
+                patchesJson6902: |-
+                  - op: remove
+                    path: /spec/initContainers/{{"{{"}} elementIndex {{"}}"}}/resources/limits/cpu
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} contains(keys(element.resources.limits || `{}`),
+                      ''cpu'') {{"}}"}}'
+                    operator: Equals
+                    value: true
+            name: remove-cpu-limits
+          - context:
+            - name: limitRanger
+              variable:
+                jmesPath: request.object.metadata.annotations."kubernetes.io/limit-ranger"
+                  || ''
+            - name: vpaUpdates
+              variable:
+                jmesPath: request.object.metadata.annotations.vpaUpdates || ''
+            exclude:
+              any:
+              - resources:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+            match:
+              any:
+              - resources:
+                  kinds:
+                  - Pod
+                  operations:
+                  - CREATE
+            mutate:
+              foreach:
+              - list: request.object.spec.containers
+                patchStrategicMerge:
+                  spec:
+                    containers:
+                    - name: '{{"{{"}} element.name {{"}}"}}'
+                      resources:
+                        limits:
+                          memory: '{{"{{"}} to_string(round(multiply(divide(element.resources.requests.memory,
+                            ''1''), `1.5`), `0`)) {{"}}"}}'
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} element.resources.requests.memory || '''' {{"}}"}}'
+                    operator: NotEquals
+                    value: ""
+                  - key: '{{"{{"}} !regex_match(join('''', [''(: |; )([a-z0-9./-]+,
+                      )*memory(, [a-z0-9./-]+)* request for container '', element.name,
+                      ''(;|$)'']), limitRanger) || regex_match(join('''', [''container
+                      '', to_string(elementIndex), '': ([^;]*, )?memory request(,|;|$)'']),
+                      vpaUpdates) {{"}}"}}'
+                    operator: Equals
+                    value: true
+              - list: request.object.spec.initContainers || `[]`
+                patchStrategicMerge:
+                  spec:
+                    initContainers:
+                    - name: '{{"{{"}} element.name {{"}}"}}'
+                      resources:
+                        limits:
+                          memory: '{{"{{"}} to_string(round(multiply(divide(element.resources.requests.memory,
+                            ''1''), `1.5`), `0`)) {{"}}"}}'
+                preconditions:
+                  all:
+                  - key: '{{"{{"}} element.resources.requests.memory || '''' {{"}}"}}'
+                    operator: NotEquals
+                    value: ""
+                  - key: '{{"{{"}} regex_match(join('''', [''(: |; )([a-z0-9./-]+,
+                      )*memory(, [a-z0-9./-]+)* request for init container '', element.name,
+                      ''(;|$)'']), limitRanger) {{"}}"}}'
+                    operator: Equals
+                    value: false
+            name: set-memory-limits
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: vpa-prometheus
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: vpa
+  - name: app-prometheus
+    namespace: prometheus
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  releaseName: vpa-prometheus
+  targetNamespace: prometheus
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    disableWait: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      vpa-cnpg:
+        ciliumNetworkPolicies:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoleBindings:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        clusterRoles:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        configMaps:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+        cronJobs:
+          cnpg-resources:
+            labels:
+              app.kubernetes.io/component: cnpg-resources
+              app.kubernetes.io/instance: vpa-cnpg
+            name: cnpg-resources
+            namespace: default
+        serviceAccounts:
+          cnpg-resources:
+            name: cnpg-resources
+            namespace: default
+      vpa-monitoring:
+        configMaps:
+          vpa-dashboard:
+            name: vpa-dashboard
+            namespace: default
+        prometheusRules:
+          vpa:
+            name: vpa
+            namespace: default
+      vpa-post:
+        clusterRoles:
+          vpa-kyverno-generate:
+            name: vpa-kyverno-generate
+            namespace: default
+          vpa-kyverno-validate:
+            name: vpa-kyverno-validate
+            namespace: default
+        kyvernoClusterPolicies:
+          vpa-generate:
+            name: vpa-generate-2b393202
+            namespace: default
+          vpa-pod-limits:
+            name: vpa-pod-limits
+            namespace: default
+      vpa-prometheus:
+        verticalPodAutoscalers:
+          alertmanager:
+            name: alertmanager
+            namespace: prometheus
+          prometheus:
+            name: prometheus
+            namespace: prometheus
+    resources:
+      verticalPodAutoscalers:
+        alertmanager:
+          resourcePolicy:
+            containerPolicies:
+            - containerName: '*'
+              controlledResources:
+              - cpu
+              - memory
+              controlledValues: RequestsAndLimits
+          targetRef:
+            apiVersion: monitoring.coreos.com/v1
+            kind: Alertmanager
+            name: prometheus-kube-prometheus-alertmanager
+          updatePolicy:
+            updateMode: InPlace
+        prometheus:
+          resourcePolicy:
+            containerPolicies:
+            - containerName: '*'
+              controlledResources:
+              - cpu
+              - memory
+              controlledValues: RequestsAndLimits
+          targetRef:
+            apiVersion: monitoring.coreos.com/v1
+            kind: Prometheus
+            name: prometheus-kube-prometheus-prometheus
+          updatePolicy:
+            updateMode: InPlace
+---
+# Source: app-vpa/templates/loader.yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: vertical-pod-autoscaler
+  namespace: default
+spec:
+  interval: 10m
+  url: https://kubernetes.github.io/autoscaler

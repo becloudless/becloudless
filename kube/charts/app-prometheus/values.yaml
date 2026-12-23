@@ -10,6 +10,9 @@
 # (`alertmanagerSpec.configSecret`), which replaces this one: start from the receivers and the route below.
 # Not configured (needs secrets): the receivers with secrets (healthchecks.io).
 
+# For matching nodes, drop kubelet series without a pod and core node capacity/info; retain pod metrics and node health.
+excludedNodesRegex: ""
+
 resources:
 
   fluxHelmRepositories:
@@ -56,7 +59,25 @@ resources:
             grafana:
               matchLabels: {app.kubernetes.io/name: grafana}
           toPorts: [9093]
+        cluster: # the gossip of the replicas (silences, notifications sent)
+          fromEndpoints:
+            alertmanager:
+              matchLabels: {app.kubernetes.io/name: alertmanager}
+          toPorts:
+            cluster:
+              ports:
+                tcp: {port: "9094", protocol: TCP}
+                udp: {port: "9094", protocol: UDP}
       egress:
+        cluster:
+          toEndpoints:
+            alertmanager:
+              matchLabels: {app.kubernetes.io/name: alertmanager}
+          toPorts:
+            cluster:
+              ports:
+                tcp: {port: "9094", protocol: TCP}
+                udp: {port: "9094", protocol: UDP}
         alertmanager-matrix: # the receiver of the app `alertmanager-matrix`: the alerts in a Matrix room
           toEndpoints:
             alertmanager-matrix:
@@ -186,6 +207,30 @@ resources:
           sourceRef:
             kind: HelmRepository
             name: prometheus-community
+      postRenderers:
+        coredns-namespace: # kube-prometheus-stack assumes CoreDNS runs in kube-system.
+          kustomize:
+            patches:
+              service:
+                target:
+                  kind: Service
+                  name: ".*-coredns"
+                patch: |
+                  - op: replace
+                    path: /metadata/namespace
+                    value: coredns
+              monitor:
+                target:
+                  kind: ServiceMonitor
+                  name: ".*-coredns"
+                patch:
+                  apiVersion: monitoring.coreos.com/v1
+                  kind: ServiceMonitor
+                  metadata:
+                    name: any
+                  spec:
+                    namespaceSelector:
+                      matchNames: [coredns]
       values:
         # https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/values.yaml
         kubeProxy:
@@ -194,13 +239,116 @@ resources:
           rules:
             kubeProxy: false
 
+        # The recommendations of the VPAs of the app `vpa` (`kube_verticalpodautoscaler_*`): kube-state-metrics no longer has them as a
+        # collector. They appear once the VPA CRD exists.
+        kube-state-metrics:
+          prometheus:
+            monitor:
+              metricRelabelings:
+                - action: drop
+                  sourceLabels: [node, __name__]
+                  regex: '^({{ .Values.excludedNodesRegex }});kube_node_info$'
+                - action: drop
+                  sourceLabels: [node, __name__, resource]
+                  regex: '^({{ .Values.excludedNodesRegex }});kube_node_status_(capacity|allocatable);(cpu|memory|pods|ephemeral_storage)$'
+          rbac:
+            extraRules:
+              - apiGroups: [autoscaling.k8s.io]
+                resources: [verticalpodautoscalers]
+                verbs: [list, watch]
+          customResourceState:
+            enabled: true
+            config:
+              kind: CustomResourceStateMetrics
+              spec:
+                resources:
+                  - groupVersionKind: {group: autoscaling.k8s.io, version: v1, kind: VerticalPodAutoscaler}
+                    metricNamePrefix: kube
+                    labelsFromPath:
+                      namespace: [metadata, namespace]
+                      verticalpodautoscaler: [metadata, name]
+                      target_kind: [spec, targetRef, kind]
+                      target_name: [spec, targetRef, name]
+                    metrics:
+                      - name: verticalpodautoscaler_spec_updatepolicy_updatemode
+                        help: Update mode of the VerticalPodAutoscaler.
+                        each:
+                          type: StateSet
+                          stateSet:
+                            labelName: update_mode
+                            path: [spec, updatePolicy, updateMode]
+                            list: ["Off", Initial, Recreate, InPlaceOrRecreate, InPlace, Auto]
+                      - name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
+                        help: Recommended memory (bytes) of the container.
+                        commonLabels: {resource: memory, unit: byte}
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [status, recommendation, containerRecommendations]
+                            labelsFromPath:
+                              container: [containerName]
+                            valueFrom: [target, memory]
+                      - name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
+                        help: Recommended CPU (cores) of the container.
+                        commonLabels: {resource: cpu, unit: core}
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [status, recommendation, containerRecommendations]
+                            labelsFromPath:
+                              container: [containerName]
+                            valueFrom: [target, cpu]
+
+        kubelet:
+          serviceMonitor:
+            metricRelabelings:
+              - action: drop
+                sourceLabels: [node, pod]
+                regex: '^({{ .Values.excludedNodesRegex }});$'
+              - action: drop
+                sourceLabels: [__name__, le]
+                regex: '(csi_operations|storage_operation_duration)_seconds_bucket;(0.25|2.5|15|25|120|600)(\.0)?'
+            cAdvisorMetricRelabelings:
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_cpu_(cfs_throttled_seconds_total|load_average_10s|system_seconds_total|user_seconds_total)'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_fs_(io_current|io_time_seconds_total|io_time_weighted_seconds_total|reads_merged_total|sector_reads_total|sector_writes_total|writes_merged_total)'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_memory_mapped_file'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_(file_descriptors|tasks_state|threads_max)'
+              - action: drop
+                sourceLabels: [__name__, scope]
+                regex: 'container_memory_failures_total;hierarchy'
+              - action: drop
+                sourceLabels: [__name__, interface]
+                regex: 'container_network_.*;(cali|cilium|cni|lxc|nodelocaldns|tunl).*'
+              - action: drop
+                sourceLabels: [__name__]
+                regex: 'container_spec.*'
+              - action: drop
+                sourceLabels: [id, pod]
+                regex: '.+;'
+              - action: drop
+                sourceLabels: [node, pod]
+                regex: '^({{ .Values.excludedNodesRegex }});$'
+            probesMetricRelabelings:
+              - action: drop
+                sourceLabels: [node, pod]
+                regex: '^({{ .Values.excludedNodesRegex }});$'
+
         alertmanager:
           ingress:
             enabled: false
           alertmanagerSpec:
             podAntiAffinity: hard
             externalUrl: https://alertmanager.{{ .Values.app.domain }}
-            replicas: 1
+            # over 1, the pods form a cluster (port 9094, see the network policy) that shares the silences and sends a notification once
+            replicas: "{{ .Values.app.scaling.replicas }}"
             # the password of ntfy, mounted in /etc/alertmanager/secrets/alertmanager-ntfy (copied by `prometheus-pre`)
             secrets:
               - alertmanager-ntfy
@@ -385,8 +533,7 @@ resources:
                 folder: dashboards
                 foldersFromFilesStructure: true
 
-        kubeEtcd:
-          enabled: false # TODO
+        # kubeEtcd: the defaults (plain HTTP, port 2381 of the pods `component: etcd`) match `listen-metrics-urls` of the role `kube` of bcl
         kubeControllerManager:
           service:
             port: 10257
@@ -411,7 +558,8 @@ resources:
             enabled: false
           prometheusSpec:
             podAntiAffinity: hard
-            replicas: 1
+            # each replica scrapes everything and has its own volume; the alerts are the same without the label `replica` (see below)
+            replicas: "{{ .Values.app.scaling.replicas }}"
             externalUrl: https://prometheus.{{ .Values.app.domain }}/
             scrapeInterval: 30s
             evaluationInterval: 30s
@@ -439,10 +587,104 @@ resources:
                       # 1.5 times the retention (in GB, rounded up): the WAL and the head block are not counted by the retention
                       storage: '{{ $r := .Values.resources.fluxHelmReleases.prometheus.values.prometheus.prometheusSpec.retentionSize | trimSuffix "GB" | int }}{{ div (add (mul $r 3) 1) 2 }}Gi'
         nodeExporter:
-          enabled: false
+          enabled: false # pushprox instead
         prometheusOperator:
           kubeletService:
-            enabled: false
+            enabled: true
+
+    # The dashboard `Cluster resources` and its recording rules: what is free in the cluster and what would be left after the loss of a node.
+    # The nodes of `excludedNodesRegex` have no allocatable series, so they and their pods are not counted.
+    prometheus-post:
+      install:
+        disableWait: true
+      upgrade:
+        disableWait: true
+      dependsOn: # the CRDs
+        - ref:prometheus
+      values:
+        resources:
+          configMaps:
+            cluster-resources-dashboard: # loaded by the sidecar of grafana
+              labels:
+                grafana_dashboard: "1"
+          prometheusRules:
+            cluster-resources:
+              groups:
+                - name: cluster-resources
+                  rules:
+                    - record: node_resource:allocatable:sum
+                      expr: sum by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"})
+                    # the pods that are scheduled on a counted node and not finished
+                    - record: node_resource:requests:sum
+                      expr: >-
+                        sum by (node, resource) (
+                          kube_pod_container_resource_requests{resource=~"cpu|memory"}
+                          * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
+                        ) and on (node, resource) node_resource:allocatable:sum
+                    # they stay on the node when it is lost: they do not need room elsewhere
+                    - record: node_resource:daemonset_requests:sum
+                      expr: >-
+                        sum by (node, resource) (
+                          kube_pod_container_resource_requests{resource=~"cpu|memory"}
+                          * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)
+                          * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_owner{owner_kind="DaemonSet"})
+                        ) and on (node, resource) node_resource:allocatable:sum
+                    - record: node_resource:usage:sum
+                      labels: {resource: memory}
+                      expr: >-
+                        sum by (node) (node_namespace_pod_container:container_memory_working_set_bytes)
+                        and on (node) node_resource:allocatable:sum{resource="memory"}
+                    - record: node_resource:usage:sum
+                      labels: {resource: cpu}
+                      expr: >-
+                        sum by (node) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate)
+                        and on (node) node_resource:allocatable:sum{resource="cpu"}
+                    - record: cluster_resource:allocatable:sum
+                      expr: sum by (resource) (node_resource:allocatable:sum)
+                    # with the pods not scheduled yet: they need room too
+                    - record: cluster_resource:requests:sum
+                      expr: >-
+                        sum by (resource) (node_resource:requests:sum)
+                        + on (resource) (
+                          sum by (resource) (
+                            kube_pod_container_resource_requests{resource=~"cpu|memory", node=""}
+                            * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase="Pending"} == 1)
+                          )
+                          or sum by (resource) (node_resource:requests:sum) * 0
+                        )
+                    - record: cluster_resource:usage:sum
+                      expr: sum by (resource) (node_resource:usage:sum)
+                    - record: cluster_resource:available:sum
+                      expr: cluster_resource:allocatable:sum - cluster_resource:requests:sum
+                    # what the scheduler could still place once the node is gone and its pods (except its DaemonSets) moved to the other nodes,
+                    # negative: pods stay Pending. A total: a pod that fits in no single node is not seen.
+                    - record: node_resource:available_after_node_loss
+                      expr: >-
+                        cluster_resource:available:sum
+                        - on (resource) group_right ()
+                        (node_resource:allocatable:sum - (node_resource:daemonset_requests:sum or node_resource:allocatable:sum * 0))
+                    - record: cluster_resource:available_after_worst_node_loss:min
+                      expr: min by (resource) (node_resource:available_after_node_loss)
+                    # the same with the usage instead of the requests: negative, the pods would not run even with their requests lowered
+                    - record: node_resource:usage_headroom_after_node_loss
+                      expr: >-
+                        (cluster_resource:allocatable:sum - cluster_resource:usage:sum)
+                        - on (resource) group_right () node_resource:allocatable:sum
+                    - record: cluster_resource:usage_headroom_after_worst_node_loss:min
+                      expr: min by (resource) (node_resource:usage_headroom_after_node_loss)
+
+                    # on the requests (what the scheduler places, sized by the VPA), not on the usage; `for` skips the rollouts that briefly
+                    # run the old and the new pods together
+                    - alert: NodeLossMemoryShortage
+                      expr: cluster_resource:available_after_worst_node_loss:min{resource="memory"} < 0
+                      for: 1h
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: Losing a node would leave pods Pending for lack of memory
+                        description: >-
+                          After the loss of the worst node, the memory left for the pod requests would be {{ "{{ `{{ $value | humanize1024 }}` }}" }}B:
+                          some pods would stay Pending (dashboard `Cluster resources`). Add memory or a node, or lower requests.
 
 expose:
   prometheus:

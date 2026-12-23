@@ -38,6 +38,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |
 | `metrics-server` | Platform | Kubernetes resource metrics (used by HPA and `kubectl top`) |
+| `mautrix-gmessages` | Productivity | Bridge between Google Messages (SMS and RCS) and the Matrix homeserver `tuwunel` (each user pairs its phone as a Messages for web device, the chats become Matrix rooms) |
 | `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms) |
 | `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms) |
 | `multus` | Networking | Meta-CNI plugin for attaching multiple network interfaces to pods |
@@ -66,6 +67,7 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `tuwunel` | Productivity | Private Matrix homeserver (chat and video calls with LiveKit, no federation), SSO with Authelia |
 | `vaultwarden` | Productivity | Password manager (Bitwarden compatible server), SSO with Authelia |
 | `vikunja` | Productivity | To-do lists and projects (kanban, gantt, reminders, CalDAV), SSO with Authelia |
+| `vpa` | Platform | Vertical Pod Autoscaler. Set `apps.vpa.values.resourceMode` to `RequestsAndMemoryLimits` (default), `RequestsAndLimits`, or `RequestsOnly`. All three size CPU and memory requests, except that generated VPAs leave CPU requests to an HPA when one is present. The limits of every pod (Jobs, operator pods and init containers included) are set by Kyverno when the pod is created, whatever their chart sets: none in `RequestsOnly`, the requests multiplied by `limitFactors` (CPU 2, memory 1.5 by default) in `RequestsAndLimits`, and only the memory limit in the default mode. A container whose request is only the LimitRange default (10m, 16Mi), not replaced by the VPA, gets no limit. Use `vpa.bcl.tf/skip: "true"` on a pod template to keep its chart limits. The generated VPAs use `InPlaceOrRecreate` (including single-replica eviction if needed), or `InPlace` for DaemonSets. Set `vpa.bcl.tf/update-mode` or `vpa.bcl.tf/skip: "true"` on the workload to override or skip VPA generation. CloudNativePG clusters get a VPA in `Off` mode, and the CronJob `cnpg-resources` writes its target into `spec.resources.requests` of the `Cluster` when a request is missing or out of the VPA bounds (the instances restart; skip a cluster with `vpa.bcl.tf/skip: "true"` or by setting `spec.resources` in its chart). Alerts, metrics and the Grafana dashboard `VPA recommendations` are available with `prometheus`. |
 | `whoami` | Networking | Request echo server to check the Gateway, TLS and the Authelia forward auth headers |
 
 ## App Directory Layout

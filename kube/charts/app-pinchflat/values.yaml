@@ -10,10 +10,10 @@
 #   (feed, feed image, media stream) are outside the SSO, and the basic auth applies to them unless `EXPOSE_FEED_ENDPOINTS` is set: it is
 #   set, else the browser asks for the basic auth of the API. The management API (`/api`, basic auth: `BASIC_AUTH_USERNAME` and `BASIC_AUTH_PASSWORD`,
 #   generated in `pinchflat-api`) is routed by the Gateway to the sidecar `api` (image `oidc-proxy`): `bcl dl` logs in to authelia (public client
-#   `pinchflat-cli`, PKCE, second factor) and sends its id token as a Bearer, the proxy checks it (audience, group `app_pinchflat`) and calls
+#   `bcl-cli`, PKCE, second factor) and sends its id token as a Bearer, the proxy checks it (audience, group `app_pinchflat`) and calls
 #   Pinchflat with the basic auth. Another app reuses the image the same way: a sidecar (or a Deployment) with `UPSTREAM_URL`,
-#   `OIDC_ISSUER_URL`, `OIDC_CLIENT_IDS`, `ALLOWED_GROUPS` and optionally `UPSTREAM_BASIC_*` or `USER_HEADER`, a route to its port, and a
-#   public client `<app>-cli` in app-authelia;
+#   `OIDC_ISSUER_URL`, `OIDC_CLIENT_IDS`, `ALLOWED_GROUPS` and optionally `UPSTREAM_BASIC_*` or `USER_HEADER`, a route to its port, and the
+#   group of the app in the client `bcl-cli` of app-authelia;
 # - the volume `pinchflat-config` has the metadata, the thumbnails and the key signing the sessions (generated at the first start, kept in
 #   `/config`, so the sessions survive a restart). The videos are written in the library of the NAS (claim `pinchflat-library`,
 #   StorageClass `nfs-media`, app-csi-nfs, the whole `/data/Media`), mounted at `/downloads`: the output templates of the profiles choose
@@ -33,6 +33,7 @@
 #   filesystem and no capability (yt-dlp is copied in `/tmp`, an emptyDir). The sources (channels) are set in the UI, there is no
 #   declarative configuration for them;
 # - yt-dlp updates itself at each start of the container (egress on the internet).
+# - yt-dlp worker concurrency is limited to one per queue to reduce memory spikes when many sources are indexed at once.
 # Not configured here: the proof of origin provider of YouTube (`POT_PROVIDER_URL`), the Prometheus metrics (`ENABLE_PROMETHEUS`).
 
 resources:
@@ -194,7 +195,7 @@ resources:
                     "download_metadata": true,
                     "embed_metadata": true,
                     "download_nfo": true,
-                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
                   }
                 Techno-Videos.json: |
                   {
@@ -210,7 +211,7 @@ resources:
                     "download_metadata": true,
                     "embed_metadata": true,
                     "download_nfo": true,
-                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
                   }
                 Interviews.json: |
                   {
@@ -226,7 +227,42 @@ resources:
                     "download_metadata": true,
                     "embed_metadata": true,
                     "download_nfo": true,
-                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "interaction"]
+                    "retention_period_days" : 730,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
+                  }
+                Science.json: |
+                  {
+                    "name": "Science",
+                    "preferred_resolution": "2160p",
+                    "output_path_template": "Science/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ upload_year }}` }}" }}/s{{ "{{ `{{ upload_year }}` }}" }}.e{{ "{{ `{{ upload_month }}` }}" }}{{ "{{ `{{ upload_day }}` }}" }} - {{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "sub_langs": "en,fr",
+                    "download_subs": true,
+                    "embed_subs": true,
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_source_images": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "download_nfo": true,
+                    "retention_period_days" : 730,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
+                  }
+                History.json: |
+                  {
+                    "name": "History",
+                    "preferred_resolution": "2160p",
+                    "output_path_template": "History/{{ "{{ `{{ uploader_id }}` }}" }}/{{ "{{ `{{ upload_year }}` }}" }}/s{{ "{{ `{{ upload_year }}` }}" }}.e{{ "{{ `{{ upload_month }}` }}" }}{{ "{{ `{{ upload_day }}` }}" }} - {{ "{{ `{{ title }}` }}" }} [{{ "{{ `{{ id }}` }}" }}].{{ "{{ `{{ ext }}` }}" }}",
+                    "sub_langs": "en,fr",
+                    "download_subs": true,
+                    "embed_subs": true,
+                    "download_thumbnail": true,
+                    "embed_thumbnail": true,
+                    "download_source_images": true,
+                    "download_metadata": true,
+                    "embed_metadata": true,
+                    "download_nfo": true,
+                    "retention_period_days" : 730,
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
                   }
                 Techno.json: |
                   {
@@ -238,7 +274,7 @@ resources:
                     "download_metadata": true,
                     "embed_metadata": true,
                     "sponsorblock_behaviour": "remove",
-                    "sponsorblock_remove_categories": ["sponsor", "selfpromo", "interaction", "music_offtopic"]
+                    "sponsorblock_remove_categories": ["sponsor", "intro", "outro", "selfpromo", "preview", "filler", "interaction", "music_offtopic", "hook"]
                   }
 
           persistentVolumeClaims:
@@ -270,10 +306,76 @@ resources:
                   securityContext:
                     fsGroup: 1000 # not applied to the media (NFS): the server maps every request to its user
                     fsGroupChangePolicy: OnRootMismatch
+                  initContainers:
+                    # the management API for the CLI: checks the id token of authelia, then calls Pinchflat with the basic auth
+                    api:
+                      name: api
+                      restartPolicy: Always
+                      image: ghcr.io/becloudless/oidc-proxy:1.261217.1 # placeholder until CI publishes the image
+                      ports:
+                        api:
+                          containerPort: 8946
+                      env:
+                        LISTEN_ADDRESS: :8946
+                        UPSTREAM_URL: http://127.0.0.1:8945
+                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
+                        OIDC_CLIENT_IDS: bcl-cli
+                        ALLOWED_GROUPS: app_pinchflat
+                        UPSTREAM_BASIC_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        UPSTREAM_BASIC_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      startupProbe: # the proxy must not delay Pinchflat startup
+                        enabled: false
+                      probe:
+                        httpGet:
+                          path: /healthz
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
+                    # sets the media profiles, once Pinchflat answers (the image has bash, curl and jq)
+                    profiles:
+                      name: profiles
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx extractVersion=^(?<version>\d+\.\d+\.\d+-postgres)$ versioning=loose
+                      command: [ bash, /scripts/profiles.sh ]
+                      restartPolicy: Always
+                      env:
+                        PORT: "8945"
+                        BASIC_AUTH_USERNAME:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: username
+                        BASIC_AUTH_PASSWORD:
+                          secretKeyRef:
+                            name: ref:pinchflat-api
+                            key: password
+                      securityContext:
+                        runAsUser: 1000
+                        runAsGroup: 1000
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                        profiles:
+                          name: profiles
+                          mountPath: /profiles
+                          readOnly: true
                   containers:
                     pinchflat:
                       name: pinchflat
-                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1 # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx extractVersion=^(?<version>\d+\.\d+\.\d+-postgres)$ versioning=loose
                       ports:
                         http:
                           containerPort: 8945
@@ -282,6 +384,7 @@ resources:
                       env:
                         TZ: Europe/Paris
                         PORT: "8945"
+                        YT_DLP_WORKER_CONCURRENCY: "1"
                         DATABASE_ADAPTER: postgres
                         DATABASE_PASSWORD:
                           secretKeyRef:
@@ -333,78 +436,6 @@ resources:
                         library:
                           name: library
                           mountPath: /downloads
-                    # the management API for the CLI: checks the id token of authelia, then calls Pinchflat with the basic auth
-                    api:
-                      name: api
-                      image: ghcr.io/becloudless/oidc-proxy:0.0.0 # placeholder until CI publishes the image
-                      ports:
-                        api:
-                          containerPort: 8946
-                      env:
-                        LISTEN_ADDRESS: :8946
-                        UPSTREAM_URL: http://127.0.0.1:8945
-                        OIDC_ISSUER_URL: https://authelia.{{ .Values.app.domain }}
-                        OIDC_CLIENT_IDS: pinchflat-cli
-                        ALLOWED_GROUPS: app_pinchflat
-                        UPSTREAM_BASIC_USERNAME:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: username
-                        UPSTREAM_BASIC_PASSWORD:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: password
-                      probe:
-                        httpGet:
-                          path: /healthz
-                      securityContext:
-                        runAsUser: 1000
-                        runAsGroup: 1000
-                        readOnlyRootFilesystem: true
-                        capabilities:
-                          drop:
-                            all: ALL
-                    # sets the media profiles, once Pinchflat answers (the image has bash, curl and jq)
-                    profiles:
-                      name: profiles
-                      image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1 # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
-                      command: [ bash, /scripts/profiles.sh ]
-                      # the pod fails only when all its containers ended: this one ends when Pinchflat does not answer
-                      restartPolicy: Never
-                      startupProbe:
-                        exec:
-                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8945/healthcheck" ]
-                        timeoutSeconds: 10
-                        failureThreshold: 60
-                      livenessProbe:
-                        exec:
-                          command: [ curl, -fs, -m, "5", "http://127.0.0.1:8945/healthcheck" ]
-                        timeoutSeconds: 10
-                      env:
-                        PORT: "8945"
-                        BASIC_AUTH_USERNAME:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: username
-                        BASIC_AUTH_PASSWORD:
-                          secretKeyRef:
-                            name: ref:pinchflat-api
-                            key: password
-                      securityContext:
-                        runAsUser: 1000
-                        runAsGroup: 1000
-                        capabilities:
-                          drop:
-                            all: ALL
-                      volumeMounts:
-                        scripts:
-                          name: scripts
-                          mountPath: /scripts
-                          readOnly: true
-                        profiles:
-                          name: profiles
-                          mountPath: /profiles
-                          readOnly: true
                   volumes:
                     scripts:
                       name: scripts
@@ -450,7 +481,7 @@ resources:
                       containers:
                         favorites:
                           name: favorites
-                          image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1 # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx versioning=loose
+                          image: ghcr.io/thebadfella/pinchflat-ngx:2026.12.1-postgres # renovate: datasource=docker packageName=ghcr.io/thebadfella/pinchflat-ngx extractVersion=^(?<version>\d+\.\d+\.\d+-postgres)$ versioning=loose
                           command: [ bash, /scripts/favorites.sh ]
                           env:
                             JELLYFIN_URL: http://jellyfin.jellyfin:8096 # by its service, the one of the policy

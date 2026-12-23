@@ -25,6 +25,9 @@ const (
 	loginTimeout = 5 * time.Minute
 )
 
+// APIClientID is the public client of authelia for the APIs of the apps behind an oidc-proxy (app-authelia, oidcClients.bcl-cli).
+const APIClientID = "bcl-cli"
+
 // The redirect URIs of the public clients `*-cli` of authelia: it compares them exactly.
 var callbackPorts = []int{8200, 18200}
 

@@ -1,0 +1,29 @@
+suite: Radarr pod lifecycle
+templates: [loader.yaml]
+set:
+  app.domain: test.com
+  app.name: test
+  app.lldapdn: dc=test,dc=com
+tests:
+  - it: replaces the pod after the main container exits or its NFS probe fails
+    asserts:
+      - equal:
+          path: spec.values.resources.deployments.radarr.template.spec.containers.radarr.restartPolicy
+          value: Never
+        documentSelector: &workload
+          path: spec.values.resources.deployments.radarr.template.spec.containers.radarr.name
+          value: radarr
+      - equal:
+          path: spec.values.resources.deployments.radarr.template.spec.containers.radarr.livenessProbe.exec.command
+          value: [sh, -c, "ls /data/downloads /data/Media > /dev/null && curl -fs -m 5 http://127.0.0.1:7878/ping"]
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.radarr.template.spec.containers.connect
+        documentSelector: *workload
+      - equal:
+          path: spec.values.resources.deployments.radarr.template.spec.initContainers.connect.restartPolicy
+          value: Always
+        documentSelector: *workload
+      - notExists:
+          path: spec.values.resources.deployments.radarr.template.spec.initContainers.connect.startupProbe
+        documentSelector: *workload

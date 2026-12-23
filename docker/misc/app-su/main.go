@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -85,10 +84,10 @@ func run(logger *slog.Logger) error {
 	case err := <-serverErrors:
 		return err
 	case <-ctx.Done():
-		shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		return errors.Join(server.Shutdown(shutdownContext))
 	}
+	shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	return server.Shutdown(shutdownContext)
 }
 
 func reconcileForever(ctx context.Context, manager *lease.Manager, logger *slog.Logger) {
@@ -107,17 +106,17 @@ func reconcileForever(ctx context.Context, manager *lease.Manager, logger *slog.
 }
 
 type environment struct {
-	listenAddress    string
-	publicURL        string
-	registryFilePath string
-	sessionSecret    string
-	oidcIssuerURL    string
-	oidcClientID     string
-	oidcClientSecret string
-	oidcCLIClientID  string
-	lldapURL         string
-	lldapUsername    string
-	lldapPassword    string
+	listenAddress           string
+	publicURL               string
+	registryFilePath        string
+	sessionSecret           string
+	oidcIssuerURL           string
+	oidcClientID            string
+	oidcClientSecret        string
+	oidcCLIClientID         string
+	lldapURL                string
+	lldapUsername           string
+	lldapPassword           string
 }
 
 func readEnvironment() (environment, error) {

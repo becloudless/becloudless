@@ -8,8 +8,8 @@
 # SSO: the users of the group `app_paperless` are created at their first login, from their `preferred_username` and
 # their email. The members of `adm_paperless` (gained on demand with app-su) are the superusers. The other groups of authelia are synchronized with the groups of
 # paperless of the same name, at each login: the permissions of a user come from them, and a user without any group can do nothing.
-# Create a group named `app_paperless` in the administration of paperless, with the permissions the users should have. The provider
-# settings are given by the environment (see `PAPERLESS_SOCIALACCOUNT_PROVIDERS`).
+# Create a group named `app_paperless` in Paperless with the permissions users should have. Include `Can view ui settings` and `Can view saved view`
+# so the web UI can load for non-superusers. The provider settings come from `PAPERLESS_SOCIALACCOUNT_PROVIDERS`.
 # Tika and gotenberg read the office documents (docx, xlsx, odt, ...) and the mails.
 # Not configured: mails, the consumption folder (the documents are uploaded in the web interface, the consumer is disabled), the AI
 # features. The documents and the data of paperless (the search index and the classifier) are in the volume `paperless-data`.
@@ -235,7 +235,7 @@ resources:
                         claimName: ref:paperless-data
 
             tika:
-              replicas: 1
+              replicas: "{{ .Values.app.scaling.replicas }}"
               template:
                 spec:
                   containers:
@@ -256,7 +256,7 @@ resources:
                             all: ALL
 
             gotenberg:
-              replicas: 1
+              replicas: "{{ .Values.app.scaling.replicas }}"
               template:
                 spec:
                   containers:

@@ -16,9 +16,6 @@ import (
 	"github.com/n0rad/go-erlog/errs"
 )
 
-// ClientID is the public client of authelia used by `bcl dl` (app-authelia, oidcClients.pinchflat-cli).
-const ClientID = "pinchflat-cli"
-
 // URL is the public endpoint of Pinchflat.
 func URL(domain string) string {
 	return "https://pinchflat." + domain

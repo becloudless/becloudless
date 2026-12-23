@@ -99,6 +99,8 @@ resources:
       dependsOn:
         - name: app-external-snapshotter # cnpg snapshot support needs the CRDs before starting, or will require manual restart
           namespace: external-snapshotter
+      values:
+        replicaCount: "{{ .Values.app.scaling.replicas }}" # the operator elects a leader, the webhooks are served by every replica
 
   ciliumNetworkPolicies:
     replica-repair:

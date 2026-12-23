@@ -1,0 +1,157 @@
+# yaml-language-server: $schema=../../../base/schema/resources/kyvernoClusterPolicies.json
+
+# The limits of the containers (and init containers) of every pod, set when the pod is created, so they never come from the chart of
+# the workload: the loader keeps the rules of the `resourceMode` of the chart:
+#  - `RequestsOnly`: `remove-cpu-limits` and `remove-memory-limits`;
+#  - `RequestsAndLimits`: `set-cpu-limits` and `set-memory-limits`;
+#  - `RequestsAndMemoryLimits`: `remove-cpu-limits` and `set-memory-limits`.
+# A `set-` rule replaces the limit by the request multiplied by the factor of `limitFactors` (the memory one rounded to the byte), and sets none when the request is not a
+# real one: none, or the default request of the LimitRange of the namespace (`kubernetes.io/limit-ranger` annotation of the pod) that
+# the VPA did not replace (`vpaUpdates` annotation). Such a container never has a limit (Kubernetes defaults a missing request to the
+# limit), and a limit computed from that placeholder (16Mi) would kill the pod in a loop: no VPA raises it for the pods without one
+# (Jobs, the PostgreSQL of CNPG, the instance managers of Longhorn), nor for the init containers. The VPA scales the limits
+# with the requests (it keeps their ratio), so the factor holds when it resizes the pod. The webhook of Kyverno is called again after
+# the one of the VPA (`reinvocationPolicy: IfNeeded`), so the rules see the final requests.
+# Not mutated: the pods annotated `vpa.bcl.tf/skip: "true"`, and the namespaces filtered by Kyverno (`resourceFilters` of its config:
+# kube-system, kube-public, kube-node-lease and its own namespace).
+# `Ignore`: a Kyverno outage must not block the creation of pods, they keep their limits until they are created again.
+failurePolicy: Ignore
+rules:
+  - name: remove-cpu-limits
+    match: &match
+      any:
+        - resources:
+            kinds:
+              - Pod
+            operations:
+              - CREATE
+    exclude: &exclude
+      any:
+        - resources:
+            annotations:
+              vpa.bcl.tf/skip: "true"
+    mutate:
+      foreach:
+        - list: request.object.spec.containers
+          preconditions:
+            all:
+              - key: "{{ contains(keys(element.resources.limits || `{}`), 'cpu') }}"
+                operator: Equals
+                value: true
+          patchesJson6902: |-
+            - op: remove
+              path: /spec/containers/{{ elementIndex }}/resources/limits/cpu
+        - list: request.object.spec.initContainers || `[]`
+          preconditions:
+            all:
+              - key: "{{ contains(keys(element.resources.limits || `{}`), 'cpu') }}"
+                operator: Equals
+                value: true
+          patchesJson6902: |-
+            - op: remove
+              path: /spec/initContainers/{{ elementIndex }}/resources/limits/cpu
+  - name: remove-memory-limits
+    match: *match
+    exclude: *exclude
+    mutate:
+      foreach:
+        - list: request.object.spec.containers
+          preconditions:
+            all:
+              - key: "{{ contains(keys(element.resources.limits || `{}`), 'memory') }}"
+                operator: Equals
+                value: true
+          patchesJson6902: |-
+            - op: remove
+              path: /spec/containers/{{ elementIndex }}/resources/limits/memory
+        - list: request.object.spec.initContainers || `[]`
+          preconditions:
+            all:
+              - key: "{{ contains(keys(element.resources.limits || `{}`), 'memory') }}"
+                operator: Equals
+                value: true
+          patchesJson6902: |-
+            - op: remove
+              path: /spec/initContainers/{{ elementIndex }}/resources/limits/memory
+  - name: set-cpu-limits
+    match: *match
+    exclude: *exclude
+    context: &context
+      - name: limitRanger
+        variable:
+          jmesPath: request.object.metadata.annotations."kubernetes.io/limit-ranger" || ''
+      - name: vpaUpdates
+        variable:
+          jmesPath: request.object.metadata.annotations.vpaUpdates || ''
+    mutate:
+      foreach:
+        - list: request.object.spec.containers
+          preconditions:
+            all:
+              - key: "{{ element.resources.requests.cpu || '' }}"
+                operator: NotEquals
+                value: ""
+              - key: "{{ !regex_match(join('', ['(: |; )([a-z0-9./-]+, )*cpu(, [a-z0-9./-]+)* request for container ', element.name, '(;|$)']), limitRanger) || regex_match(join('', ['container ', to_string(elementIndex), ': ([^;]*, )?cpu request(,|;|$)']), vpaUpdates) }}"
+                operator: Equals
+                value: true
+          patchStrategicMerge:
+            spec:
+              containers:
+                - name: "{{ element.name }}"
+                  resources:
+                    limits:
+                      cpu: "{{ multiply(element.resources.requests.cpu, `__VPA_CPU_LIMIT_FACTOR__`) }}"
+        - list: request.object.spec.initContainers || `[]`
+          preconditions:
+            all:
+              - key: "{{ element.resources.requests.cpu || '' }}"
+                operator: NotEquals
+                value: ""
+              - key: "{{ regex_match(join('', ['(: |; )([a-z0-9./-]+, )*cpu(, [a-z0-9./-]+)* request for init container ', element.name, '(;|$)']), limitRanger) }}"
+                operator: Equals
+                value: false
+          patchStrategicMerge:
+            spec:
+              initContainers:
+                - name: "{{ element.name }}"
+                  resources:
+                    limits:
+                      cpu: "{{ multiply(element.resources.requests.cpu, `__VPA_CPU_LIMIT_FACTOR__`) }}"
+  - name: set-memory-limits
+    match: *match
+    exclude: *exclude
+    context: *context
+    mutate:
+      foreach:
+        - list: request.object.spec.containers
+          preconditions:
+            all:
+              - key: "{{ element.resources.requests.memory || '' }}"
+                operator: NotEquals
+                value: ""
+              - key: "{{ !regex_match(join('', ['(: |; )([a-z0-9./-]+, )*memory(, [a-z0-9./-]+)* request for container ', element.name, '(;|$)']), limitRanger) || regex_match(join('', ['container ', to_string(elementIndex), ': ([^;]*, )?memory request(,|;|$)']), vpaUpdates) }}"
+                operator: Equals
+                value: true
+          patchStrategicMerge:
+            spec:
+              containers:
+                - name: "{{ element.name }}"
+                  resources:
+                    limits:
+                      memory: "{{ to_string(round(multiply(divide(element.resources.requests.memory, '1'), `__VPA_MEMORY_LIMIT_FACTOR__`), `0`)) }}"
+        - list: request.object.spec.initContainers || `[]`
+          preconditions:
+            all:
+              - key: "{{ element.resources.requests.memory || '' }}"
+                operator: NotEquals
+                value: ""
+              - key: "{{ regex_match(join('', ['(: |; )([a-z0-9./-]+, )*memory(, [a-z0-9./-]+)* request for init container ', element.name, '(;|$)']), limitRanger) }}"
+                operator: Equals
+                value: false
+          patchStrategicMerge:
+            spec:
+              initContainers:
+                - name: "{{ element.name }}"
+                  resources:
+                    limits:
+                      memory: "{{ to_string(round(multiply(divide(element.resources.requests.memory, '1'), `__VPA_MEMORY_LIMIT_FACTOR__`), `0`)) }}"

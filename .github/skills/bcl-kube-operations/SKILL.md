@@ -12,7 +12,7 @@ Chart authoring: [bcl-kube-charts](../bcl-kube-charts/SKILL.md).
 
 - A new terminal has an empty `KUBECONFIG`: export the cluster's kubeconfig first (cluster repos keep them in a git-ignored `.kube/`).
 - A control-plane node also works over ssh: `ssh <node> sudo kubectl --kubeconfig /etc/kubernetes/admin.conf <args>`. Quote remote arguments with `printf '%q '` when wrapping kubectl.
-- Cilium: `kubectl -n <cilium-ns> exec ds/cilium -- cilium-dbg endpoint list`, `hubble observe --verdict DROPPED` per agent. etcd images have no shell: call `etcdctl` directly with explicit `https://<ip>:2379` endpoints and the certs under `/etc/kubernetes/pki/etcd`.
+- Cilium: `kubectl -n <cilium-ns> exec ds/cilium -- cilium-dbg endpoint list`, `hubble observe --verdict DROPPED` per agent. etcd images have no shell: call `etcdctl` directly with explicit `https://<ip>:2379` endpoints and the certs under `/etc/kubernetes/pki/etcd`. Prometheus scrapes etcd (`job="kube-etcd"`, plain HTTP `<node-ip>:2381`): `etcd_server_leader_changes_seen_total`, `etcd_disk_wal_fsync_duration_seconds`, `etcd_network_peer_round_trip_time_seconds`.
 
 ## Diagnosis flow (read-only)
 
@@ -33,6 +33,9 @@ Chart authoring: [bcl-kube-charts](../bcl-kube-charts/SKILL.md).
 | Longhorn volume stuck `attaching`, `cannot find disk name for replica` | a disk was re-initialised (new UUID), replica points to the old disk | delete the stale replica only if another healthy replica exists (automated in `attachment-repair`) |
 | HelmRelease upgrade stuck, pod `Init` on a missing secret | leftover legacy values on the adopted HelmRelease | JSON-patch the leftover key |
 | App fails at start with `i/o timeout` to an external host | missing egress rule under default deny | add `toFQDNs` egress in the app chart |
+| Main container is OOMKilled but the pod stays Running and unready | container has `restartPolicy: Never`, while other containers keep running; the ReplicaSet still counts the pod and the descheduler's restart threshold is not reached | use native sidecars (`initContainers` with `restartPolicy: Always`) so they stop with the main container; do not make a sidecar startup probe wait for the main container, which cannot start until that probe succeeds |
+| Pinchflat OOM during bulk source imports | node OOM logs showed the app and many yt-dlp/QuickJS processes killed together | inspect node memory and worker concurrency; the chart sets `YT_DLP_WORKER_CONCURRENCY=1` per queue, whose effect must be checked after rollout |
+| Jellyfin FFmpeg exits 187 with VA-API device creation failure | a Running `ffmpeg-over-ip` worker can lack `/dev/dri` despite its GPU request: on containerized kubelets, workers started before the GPU plugin registered and the kubelet checkpoint had no pod allocations | check `/dev/dri`, kubelet startup ordering, its device-plugin checkpoint and the worker's runtime device spec; the chart's startup probe restarts GPU-less workers instead of exposing them, and recreating a worker after plugin registration restored QSV encoding |
 | Authenticated SMTP times out inside the mail stack | policies only allowed port 25 between components | allow the submission proxy port too |
 | `flux reconcile` ok then "server was unable to return a response in the time allotted", controllers restarting | not Flux: a hung etcd member (ping and TCP answer, ssh/logs time out) | `etcdctl endpoint status -w table`; quorum ok means do not restart/remove/defrag anything without approval; defrag is a candidate when most of the DB is free |
 | Namespace or PVC stuck Terminating | VolumeSnapshots pin the PVC (pvc-as-source-protection) | delete the snapshots in that namespace first |
@@ -51,5 +54,13 @@ When moving apps from old Flux Kustomizations to Helm releases (adoption), most 
 - Helm adoption needs labels `app.kubernetes.io/managed-by=Helm` and `meta.helm.sh/release-name|namespace` annotations on adopted objects; mittwald StringSecret skips an unowned pre-existing Secret.
 - Kyverno webhook calls can flake on pod create: retry. Policy reports list old pods until they are recreated.
 - A Longhorn volume shared by two PVs (static PV + restored PV) must never be deleted when only one PV object is retired.
+
+## Copying a large volume to another one (in cluster)
+
+- Do not run the copy with `kubectl exec` in the app pods: the VPA evicts them during the transfer (the copy raises its memory recommendation) and the processes and `/tmp` are lost. Mount the claims in two temporary bare pods (one per namespace, same node as the app pod for `ReadWriteOnce`), `rsync --daemon` on one side.
+- The memory limit of a bare pod can be rewritten to 1.5 times its request: request at least `512Mi`, a `64Mi` request got `rsync` OOMKilled.
+- The default deny needs temporary `CiliumNetworkPolicy` egress and ingress rules between the two pods.
+- `rsync --append-verify` resumes a partial file. `--chown` has no effect with `--numeric-ids`: run `chown -R` afterwards.
+- Compare `sha256sum`, mode and mtime of every file on both sides before deleting anything, then remove the pods and policies.
 
 Write helper scripts to `/tmp`, keep them idempotent, and delete temp files, tokens and port-forwards at the end.

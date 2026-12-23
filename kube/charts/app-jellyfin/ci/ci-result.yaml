@@ -433,6 +433,18 @@ spec:
                     capabilities:
                       drop:
                         all: ALL
+                  startupProbe:
+                    exec:
+                      command:
+                      - sh
+                      - -c
+                      - |-
+                        for device in /dev/dri/renderD*; do
+                          if [ -c "$device" ] && [ -r "$device" ] && [ -w "$device" ]; then exit 0; fi
+                        done
+                        echo "No accessible DRM render node" >&2; exit 1
+                    failureThreshold: 3
+                    periodSeconds: 5
               nodeSelector:
                 kubernetes.io/arch: amd64
               securityContext:
@@ -454,69 +466,6 @@ spec:
                 policy.bcl.tf/skipPodSetHostUsers: "true"
             spec:
               containers:
-                configure:
-                  command:
-                  - sh
-                  - -c
-                  - while true; do if node /scripts/configure.js; then sleep 3600;
-                    else sleep 30; fi; done
-                  env:
-                    CLIENT_ID:
-                      secretKeyRef:
-                        key: client-id
-                        name: ref:jellyfin-oidc
-                    CLIENT_SECRET:
-                      secretKeyRef:
-                        key: secret
-                        name: ref:jellyfin-oidc
-                    FAVORITES_PASSWORD:
-                      secretKeyRef:
-                        key: password
-                        name: ref:jellyfin-favorites
-                    FAVORITES_USER: favorites
-                    ISSUER_URL: https://authelia.test.com
-                    JELLYFIN_PASSWORD:
-                      secretKeyRef:
-                        key: password
-                        name: ref:jellyfin-admin
-                    JELLYFIN_URL: http://127.0.0.1:8096
-                    JELLYFIN_USER: admin
-                    PUBLIC_URL: https://jellyfin.test.com
-                    SERVER_NAME: test
-                  image: docker.io/library/node:26.13.1-alpine
-                  livenessProbe:
-                    exec:
-                      command:
-                      - wget
-                      - -q
-                      - -O
-                      - /dev/null
-                      - http://127.0.0.1:8096/health
-                    timeoutSeconds: 10
-                  name: configure
-                  restartPolicy: Never
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    runAsGroup: 1000
-                    runAsUser: 1000
-                  startupProbe:
-                    exec:
-                      command:
-                      - wget
-                      - -q
-                      - -O
-                      - /dev/null
-                      - http://127.0.0.1:8096/health
-                    failureThreshold: 60
-                    periodSeconds: 10
-                    timeoutSeconds: 10
-                  volumeMounts:
-                    scripts:
-                      mountPath: /scripts
-                      name: scripts
-                      readOnly: true
                 jellyfin:
                   env:
                     FFMPEG_OVER_IP_CLIENT_ADDRESS: ffmpeg-over-ip:5050
@@ -564,6 +513,49 @@ spec:
                       readOnly: true
                       subPath: network.xml
               initContainers:
+                configure:
+                  command:
+                  - sh
+                  - -c
+                  - while true; do if node /scripts/configure.js; then sleep 3600;
+                    else sleep 30; fi; done
+                  env:
+                    CLIENT_ID:
+                      secretKeyRef:
+                        key: client-id
+                        name: ref:jellyfin-oidc
+                    CLIENT_SECRET:
+                      secretKeyRef:
+                        key: secret
+                        name: ref:jellyfin-oidc
+                    FAVORITES_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:jellyfin-favorites
+                    FAVORITES_USER: favorites
+                    ISSUER_URL: https://authelia.test.com
+                    JELLYFIN_PASSWORD:
+                      secretKeyRef:
+                        key: password
+                        name: ref:jellyfin-admin
+                    JELLYFIN_URL: http://127.0.0.1:8096
+                    JELLYFIN_USER: admin
+                    PUBLIC_URL: https://jellyfin.test.com
+                    SERVER_NAME: test
+                  image: docker.io/library/node:26.13.1-alpine
+                  name: configure
+                  restartPolicy: Always
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 1000
+                    runAsUser: 1000
+                  volumeMounts:
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
                 sso-plugin:
                   command:
                   - jellyfin-init

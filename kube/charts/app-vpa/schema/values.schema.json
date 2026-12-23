@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "$ref": "../../app/schema/values.schema.json#/properties/app"
+    },
+    "checkRequiredValues": {
+      "$ref": "../../app/schema/values.schema.json#/properties/checkRequiredValues"
+    },
+    "defaults": {
+      "$ref": "../../app/schema/values.schema.json#/properties/defaults"
+    },
+    "expose": {
+      "$ref": "../../app/schema/values.schema.json#/properties/expose"
+    },
+    "oidc": {
+      "$ref": "../../app/schema/values.schema.json#/properties/oidc"
+    },
+    "prefixNamesWithRelease": {
+      "$ref": "../../app/schema/values.schema.json#/properties/prefixNamesWithRelease"
+    },
+    "resources": {
+      "$ref": "../../app/schema/values.schema.json#/properties/resources"
+    },
+    "resourceMode": {
+      "default": "RequestsAndMemoryLimits",
+      "description": "What the VPA and the policy `vpa-pod-limits` control: the requests are sized by the VPA, the limits of every pod are set by the policy from its requests, whatever its chart sets.",
+      "oneOf": [
+        {
+          "const": "RequestsOnly",
+          "description": "No limits: the CPU and memory limits of every pod are removed."
+        },
+        {
+          "const": "RequestsAndLimits",
+          "description": "CPU and memory limits, the requests multiplied by `limitFactors`."
+        },
+        {
+          "const": "RequestsAndMemoryLimits",
+          "description": "No CPU limit, a memory limit, the request multiplied by `limitFactors.memory`."
+        }
+      ],
+      "type": "string"
+    },
+    "limitFactors": {
+      "additionalProperties": false,
+      "description": "The limits set by the policy `vpa-pod-limits`, as a multiple of the requests (the VPA keeps the ratio when it resizes a pod).",
+      "properties": {
+        "cpu": {
+          "default": 2,
+          "description": "The CPU limit / request, used by `RequestsAndLimits`.",
+          "minimum": 1,
+          "type": "number"
+        },
+        "memory": {
+          "default": 1.5,
+          "description": "The memory limit / request, used by `RequestsAndLimits` and `RequestsAndMemoryLimits`.",
+          "minimum": 1,
+          "type": "number"
+        }
+      },
+      "required": ["cpu", "memory"],
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

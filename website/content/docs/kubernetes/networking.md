@@ -24,9 +24,14 @@ Cilium replaces kube-proxy entirely using eBPF. It provides:
 
 Configuration lives in `kube/apps/cilium/`.
 
+The NixOS Kubernetes role keeps Linux bridges and IPv4 forwarding enabled,
+but does not load `br_netfilter` or configure the bridge iptables hooks.
+
 ## CoreDNS
 
 Handles all `*.cluster.local` DNS resolution. The default CoreDNS config is overridden via the `coredns` app to add custom stub zones if needed.
+
+The Prometheus stack scrapes CoreDNS on port `9153` in the `coredns` namespace, rather than its upstream default of `kube-system`.
 
 ## Multus
 
