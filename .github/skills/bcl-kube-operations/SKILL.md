@@ -55,4 +55,12 @@ When moving apps from old Flux Kustomizations to Helm releases (adoption), most 
 - Kyverno webhook calls can flake on pod create: retry. Policy reports list old pods until they are recreated.
 - A Longhorn volume shared by two PVs (static PV + restored PV) must never be deleted when only one PV object is retired.
 
+## Copying a large volume to another one (in cluster)
+
+- Do not run the copy with `kubectl exec` in the app pods: the VPA evicts them during the transfer (the copy raises its memory recommendation) and the processes and `/tmp` are lost. Mount the claims in two temporary bare pods (one per namespace, same node as the app pod for `ReadWriteOnce`), `rsync --daemon` on one side.
+- The memory limit of a bare pod can be rewritten to 1.5 times its request: request at least `512Mi`, a `64Mi` request got `rsync` OOMKilled.
+- The default deny needs temporary `CiliumNetworkPolicy` egress and ingress rules between the two pods.
+- `rsync --append-verify` resumes a partial file. `--chown` has no effect with `--numeric-ids`: run `chown -R` afterwards.
+- Compare `sha256sum`, mode and mtime of every file on both sides before deleting anything, then remove the pods and policies.
+
 Write helper scripts to `/tmp`, keep them idempotent, and delete temp files, tokens and port-forwards at the end.
