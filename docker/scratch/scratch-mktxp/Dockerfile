@@ -38,6 +38,8 @@ RUN apk add --no-cache python3 py3-pip lddtree zip ca-certificates-bundle && \
 
 FROM scratch
 COPY --from=builder /out /
+# else the errors stay in the buffer of python and never reach the log of the container
+ENV PYTHONUNBUFFERED=1
 USER 100:101
 ENTRYPOINT ["/usr/bin/python3", "-c", "from mktxp.cli.dispatch import main; main()", "--cfg-dir", "/etc/mktxp"]
 CMD ["export"]
