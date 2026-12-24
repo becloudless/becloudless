@@ -6,7 +6,7 @@ toolchain go1.24.2
 
 require (
 	github.com/coredns/coredns v1.13.1
-	github.com/coredns/rrl v0.0.0-20231211184950-d11f7279e84a
+	github.com/coredns/rrl v0.0.0-20250915113509-ac1135e077ba
 	github.com/relekang/coredns-blocklist v1.13.0
 	github.com/tmeckel/coredns-finalizer v0.0.0-20230427174020-dc4780617144
 )
@@ -37,11 +37,12 @@ require (
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/grpc-ecosystem/grpc-opentracing v0.0.0-20180507213350-8e809c8a8645 // indirect
 	github.com/infobloxopen/go-trees v0.0.0-20200715205103-96a057b8dfb9 // indirect
+	github.com/kr/text v0.2.0 // indirect
 	github.com/matttproud/golang_protobuf_extensions v1.0.4 // indirect
 	github.com/miekg/dns v1.1.68 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/opentracing/opentracing-go v1.2.0 // indirect
-	github.com/prometheus/client_golang v1.23.0 // indirect
+	github.com/prometheus/client_golang v1.23.2 // indirect
 	github.com/prometheus/client_model v0.6.2 // indirect
 	github.com/prometheus/common v0.66.1 // indirect
 	github.com/prometheus/procfs v0.16.1 // indirect
