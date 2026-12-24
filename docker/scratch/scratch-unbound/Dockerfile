@@ -1,0 +1,21 @@
+# Unbound alone (no shell), for the devices with a small storage. Its metrics come from `scratch-unbound-exporter`, share
+# the folder of the control socket between the two: `control-interface: /run/unbound/unbound.ctl`.
+# The packages of the target platform are installed in a folder, nothing of them runs: no emulation is needed.
+FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS builder
+ARG TARGETARCH
+RUN apk add --no-cache lddtree upx && \
+    case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac && \
+    apk add --no-cache --root /pkg --initdb --no-scripts --arch "$arch" --keys-dir "/usr/share/apk/keys/$arch" \
+        --repositories-file /etc/apk/repositories unbound dnssec-root && \
+    for f in $(lddtree -R /pkg/ -l /usr/sbin/unbound | sort -u); do \
+        mkdir -p "/out$(dirname "${f#/pkg}")" && cp -a "$f" "/out${f#/pkg}" || exit 1; done && \
+    upx --best --lzma /out/usr/sbin/unbound && \
+    mkdir -p /out/etc/unbound /out/run/unbound && \
+    printf 'root:x:0:0::/root:/sbin/nologin\nunbound:x:100:101::/etc/unbound:/sbin/nologin\n' > /out/etc/passwd && \
+    printf 'root:x:0:\nunbound:x:101:\n' > /out/etc/group && \
+    install -D -m 644 /pkg/usr/share/dnssec-root/trusted-key.key /out/usr/share/dnssec-root/trusted-key.key && \
+    chown -R 100:101 /out/usr/share/dnssec-root
+
+FROM scratch
+COPY --from=builder /out /
+ENTRYPOINT ["/usr/sbin/unbound", "-d"]
