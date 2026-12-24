@@ -126,6 +126,7 @@ resources:
             grafana: {matchName: grafana.com}
             grafana-subdomains: {matchPattern: "**.grafana.com"}
             plugins: {matchName: storage.googleapis.com}
+            github: {matchName: raw.githubusercontent.com} # the dashboards published in the repository of their exporter
           toPorts: [443]
 
     prometheus-operator:
@@ -472,14 +473,25 @@ resources:
                 gnetId: 12340
                 revision: 1
                 datasource: Prometheus
-              mikrotik:
+              # recent dashboards name their datasource `${DS_PROMETHEUS}` in an object: a plain `datasource: Prometheus` only
+              # rewrites the old one line form, the list form replaces the variable
+              switchkit: # the metrics of the exporter of becloudless/switchkit
+                url: https://raw.githubusercontent.com/becloudless/switchkit/v0.0.6/prometheus-exporter/grafana/switchkit-dashboard.json
+              mikrotik: # the metrics of MKTXP
                 gnetId: 13679
+                revision: 32
+                datasource:
+                  - {name: DS_PROMETHEUS, value: Prometheus}
+              unbound: # the metrics of letsencrypt/unbound_exporter
+                gnetId: 21006
+                revision: 5
+                datasource:
+                  - {name: DS_PROMETHEUS, value: Prometheus}
+              nginx: # the metrics of nginx/nginx-prometheus-exporter
+                gnetId: 12708
                 revision: 1
-                datasource: Prometheus
-              unbound:
-                gnetId: 18077
-                revision: 1
-                datasource: Prometheus
+                datasource:
+                  - {name: DS_PROMETHEUS, value: Prometheus}
             default:
               kubernetes:
                 gnetId: 6417

@@ -76,6 +76,9 @@ resources:
           enabled: true
         cni:
           exclusive: false # let multus install
+          resources:
+            requests:
+              memory: 64Mi # the request-based limit must leave room for copying the CNI binary
 
         # No ingress controller: every app is exposed by the shared Gateway (see `cilium-post`), which is the only entry point.
         ingressController:

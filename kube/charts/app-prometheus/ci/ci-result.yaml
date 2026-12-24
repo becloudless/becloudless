@@ -114,6 +114,7 @@ spec:
       - port: "443"
         protocol: TCP
   - toFQDNs:
+    - matchName: raw.githubusercontent.com
     - matchName: grafana.com
     - matchPattern: '**.grafana.com'
     - matchName: storage.googleapis.com
@@ -404,8 +405,16 @@ spec:
             gnetId: 12412
             revision: 1
           mikrotik:
-            datasource: Prometheus
+            datasource:
+            - name: DS_PROMETHEUS
+              value: Prometheus
             gnetId: 13679
+            revision: 32
+          nginx:
+            datasource:
+            - name: DS_PROMETHEUS
+              value: Prometheus
+            gnetId: 12708
             revision: 1
           pdu:
             datasource: Prometheus
@@ -419,10 +428,14 @@ spec:
             datasource: Prometheus
             gnetId: 12004
             revision: 1
+          switchkit:
+            url: https://raw.githubusercontent.com/becloudless/switchkit/v0.0.6/prometheus-exporter/grafana/switchkit-dashboard.json
           unbound:
-            datasource: Prometheus
-            gnetId: 18077
-            revision: 1
+            datasource:
+            - name: DS_PROMETHEUS
+              value: Prometheus
+            gnetId: 21006
+            revision: 5
           ups:
             datasource: Prometheus
             gnetId: 12340

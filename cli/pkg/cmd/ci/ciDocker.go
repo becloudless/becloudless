@@ -77,11 +77,7 @@ func findDockerfileFolderFromFile(path string) string {
 		return ""
 	}
 
-	if filepath.Base(path) == "Dockerfile" {
-		return filepath.Dir(path)
-	}
-
-	// Normalize and drop the file portion
+	// Normalize and drop the file portion. A removed image has no Dockerfile anymore, there is nothing to build
 	dir := filepath.Dir(path)
 
 	for {
