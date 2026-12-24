@@ -4,7 +4,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5 AS builder
 ARG TARGETOS
 ARG TARGETARCH
 # renovate: datasource=github-releases depName=becloudless/switchkit
-ARG SWITCHKIT_VERSION=v0.0.5
+ARG SWITCHKIT_VERSION=v0.0.6
 RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl && \
     git clone --depth 1 --branch "$SWITCHKIT_VERSION" https://github.com/becloudless/switchkit /src && \
     cd /src && \
