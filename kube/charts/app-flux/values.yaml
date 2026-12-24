@@ -35,6 +35,11 @@ resources:
                   operator: In
                   values: {helm-controller: helm-controller, kustomize-controller: kustomize-controller, image-automation-controller: image-automation-controller, source-watcher: source-watcher}
           toPorts: [9090]
+        pushprox-auth: # reads the recipients of the secrets of the infra repository (app-pushprox)
+          fromEndpoints:
+            pushprox-auth:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": pushprox, "k8s:app.kubernetes.io/component": pushprox-auth}
+          toPorts: [9090]
       egress:
         kube-apiserver:
           toEntities: [kube-apiserver]

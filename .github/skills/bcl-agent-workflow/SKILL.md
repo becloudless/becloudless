@@ -52,6 +52,8 @@ Batch what needs sudo into one command so the user types the password once.
 
 ## Shell and tool pitfalls (zsh)
 
+- `ssh-keyscan` prints `# host:port SSH-2.0-...` banner lines with the keys: drop them (`grep -v '^#'`) before taking a field, else the "key" compared is the OpenSSH version and every host looks identical. Compare age recipients (`ssh-to-age`) with `.sops.yaml` to cross-check.
+
 - Never use `path` (lower case) as a variable or loop name in zsh: it is tied to `$PATH` and silently breaks every command. Use `p`, `item`, `entry`. Recovery on NixOS: `source /etc/set-environment`.
 - `curl` can be a shell function (grc wrapper) that hangs in scripts: use `command curl`. Add `--compressed` when the response is gzip.
 - Avoid `rm -rf *` (zsh prompts): `rm -rf dir && mkdir dir`.

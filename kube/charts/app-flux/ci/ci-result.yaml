@@ -275,6 +275,14 @@ spec:
     - ports:
       - port: "9090"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: pushprox-auth
+        k8s:io.kubernetes.pod.namespace: pushprox
+    toPorts:
+    - ports:
+      - port: "9090"
+        protocol: TCP
 ---
 # Source: app-flux/templates/loader.yaml
 apiVersion: cilium.io/v2

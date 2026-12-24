@@ -11,6 +11,42 @@ spec:
       app.kubernetes.io/component: pushprox
       app.kubernetes.io/instance: pushprox
   ingress:
+  - fromEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: pushprox-auth
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+---
+# Source: app-pushprox/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: pushprox-auth
+  namespace: default
+spec:
+  egress:
+  - toEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: pushprox
+    toPorts:
+    - ports:
+      - port: "8080"
+        protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        k8s:app: source-controller
+        k8s:io.kubernetes.pod.namespace: flux-system
+    toPorts:
+    - ports:
+      - port: "9090"
+        protocol: TCP
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: pushprox-auth
+      app.kubernetes.io/instance: pushprox
+  ingress:
   - fromEntities:
     - ingress
     - host
@@ -64,9 +100,18 @@ spec:
               app.kubernetes.io/instance: pushprox
             name: pushprox
             namespace: default
+          pushprox-auth:
+            labels:
+              app.kubernetes.io/component: pushprox-auth
+              app.kubernetes.io/instance: pushprox
+            name: pushprox-auth
+            namespace: default
         services:
           pushprox:
             name: pushprox
+            namespace: default
+          pushprox-auth:
+            name: pushprox-auth
             namespace: default
       pushprox-integration:
         certManagerCertificates:
@@ -104,8 +149,35 @@ spec:
               securityContext:
                 runAsGroup: 65534
                 runAsUser: 65534
+        pushprox-auth:
+          template:
+            spec:
+              containers:
+                pushprox-auth:
+                  env:
+                    DOMAIN: pushprox.test.com
+                    REPOSITORY_URL: http://source-controller.flux-system/gitrepository/bcl/infra/
+                  image: ghcr.io/becloudless/pushprox-auth:TODO-published-tag
+                  name: pushprox-auth
+                  ports:
+                    http:
+                      containerPort: 8080
+                  probe:
+                    tcpSocket: {}
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    readOnlyRootFilesystem: true
+              securityContext:
+                runAsGroup: 65532
+                runAsUser: 65532
       services:
         pushprox:
+          ports:
+            http:
+              port: 8080
+        pushprox-auth:
           ports:
             http:
               port: 8080
@@ -162,9 +234,18 @@ spec:
               app.kubernetes.io/instance: pushprox
             name: pushprox
             namespace: default
+          pushprox-auth:
+            labels:
+              app.kubernetes.io/component: pushprox-auth
+              app.kubernetes.io/instance: pushprox
+            name: pushprox-auth
+            namespace: default
         services:
           pushprox:
             name: pushprox
+            namespace: default
+          pushprox-auth:
+            name: pushprox-auth
             namespace: default
       pushprox-integration:
         certManagerCertificates:
@@ -203,30 +284,8 @@ spec:
             root:
               backendRefs:
                 backend:
-                  name: ref:pushprox
+                  name: ref:pushprox-auth
                   port: 8080
-              filters:
-                authelia:
-                  externalAuth:
-                    backendRef:
-                      name: authelia
-                      namespace: authelia
-                      port: 80
-                    http:
-                      allowedHeaders:
-                        accept: accept
-                        cookie: cookie
-                        proxy-authorization: proxy-authorization
-                        x-forwarded-for: x-forwarded-for
-                        x-forwarded-proto: x-forwarded-proto
-                      allowedResponseHeaders:
-                        remote-email: remote-email
-                        remote-groups: remote-groups
-                        remote-name: remote-name
-                        remote-user: remote-user
-                      path: /api/authz/ext-authz/
-                    protocol: HTTP
-                  type: ExternalAuth
       listenerSets:
         pushprox:
           listeners:
