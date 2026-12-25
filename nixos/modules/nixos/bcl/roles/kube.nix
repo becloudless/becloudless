@@ -65,7 +65,8 @@ in
       default = "2GiB";
       example = "3GiB";
       description = ''
-        Soft memory limit of the Go runtime of the apiserver (`GOMEMLIMIT`), `null` to remove it. Without it the heap grows to twice
+        Soft memory limit of the Go runtime of the apiserver (`GOMEMLIMIT`), `null` to remove it. An integer and a unit (`2560MiB`):
+        with a decimal (`2.5GiB`) the apiserver does not start. Without it the heap grows to twice
         the live objects before a GC (`GOGC=100`): with ~1.1 GB live, 2.5-3 GB RSS. Near the limit the GC runs more often (more CPU,
         capped at 50% by the runtime) instead of growing: the process is never killed, unlike with a memory limit of the container.
         Keep it well above the live heap (`go_gc_heap_live_bytes` of the job `apiserver`, mostly the watch cache and the schemas of
@@ -347,6 +348,9 @@ in
           extraArgs:
           - {name: advertise-address, value: "${myIp}"}
           - {name: etcd-servers, value: "${lib.concatMapStringsSep "," (n: "https://${nodeIp n}:2379") (lib.genList (n: n + 1) cfg.masterNodeCount)}"}
+          # The clients keep one HTTP/2 connection, balanced by haproxy only when it opens: they would stay on the masters that were up
+          # when they connected. 1 request in 1000 is answered with a GOAWAY, the client reconnects.
+          ${lib.optionalString (cfg.masterNodeCount > 1) ''- {name: goaway-chance, value: "0.001"}''}
           ${lib.optionalString cfg.oidc.enable "- {name: authentication-config, value: \"${authenticationConfigPath}\"}"}
           ${lib.optionalString cfg.oidc.enable oidcApiServerExtraVolumes}
           ${lib.optionalString (cfg.apiServerMemoryLimit != null) "extraEnvs:"}
