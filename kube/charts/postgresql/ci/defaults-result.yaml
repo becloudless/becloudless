@@ -121,7 +121,7 @@ spec:
     replicationTLSSecret: test-release-replication-tls
     serverCASecret: test-release-tls
     serverTLSSecret: test-release-tls
-  enablePDB: false
+  enablePDB: true
   instances: 2
   postgresql:
     parameters:
@@ -130,6 +130,7 @@ spec:
       min_wal_size: 32MB
       wal_keep_size: 128MB
   primaryUpdateMethod: switchover
+  smartShutdownTimeout: 0
   storage:
     size: 1Gi
     storageClass: longhorn-db

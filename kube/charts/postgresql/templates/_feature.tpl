@@ -103,8 +103,13 @@ resources:
   cnpgClusters:
     main:
       instances: {{ $values.instances }}
-      {{- /* No PodDisruptionBudget: they block the drain of the nodes (kured, upgrades) when the primary is on it */}}
-      enablePDB: false
+      {{- /* The PodDisruptionBudgets make a drain wait for the switchover of the operator (a fast shutdown of the primary) instead of
+      evicting the primary right away. A single instance cannot switch over: its budget would block the drain of its node for ever. */}}
+      enablePDB: {{ gt (int $values.instances) 1 }}
+      {{- /* An evicted or deleted primary keeps the lease of the cluster until it is stopped: the smart shutdown waits for the clients
+      to disconnect (never for a connection pool) for 180s, the default before CloudNativePG 1.31. Go straight to the fast shutdown,
+      which still checkpoints and ships the WAL to the replicas. */}}
+      smartShutdownTimeout: 0
       certificates:
         clientCASecret: {{ $name }}-ca
         replicationTLSSecret: {{ $name }}-replication-tls
