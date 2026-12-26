@@ -209,6 +209,8 @@ resources:
         kind: OCIRepository
         name: flux-manifests
       patches:
+        # the minimum memory request of its VPA: at 1.5 times the recommendation from its usage, the files of its artifacts were evicted in
+        # a loop, it failed its liveness probe and Flux could not deliver anything
         resources:
           target:
             kind: Deployment
@@ -219,6 +221,8 @@ resources:
             kind: Deployment
             metadata:
               name: anything
+              annotations:
+                vpa.bcl.tf/min-memory: 512Mi
             spec:
               template:
                 spec:

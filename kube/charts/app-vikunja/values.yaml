@@ -79,6 +79,8 @@ resources:
 
           deployments:
             vikunja:
+              annotations:
+                vpa.bcl.tf/min-memory: 160Mi # the binary (116MB, the frontend is embedded) and the heap must fit under the limit
               replicas: 1 # the attachments are in a volume that only one pod can use
               strategy:
                 type: Recreate
