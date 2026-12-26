@@ -9,7 +9,7 @@ FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS fetch
 RUN apk add --no-cache curl unzip
 
 # renovate: datasource=github-releases depName=stalwartlabs/webui
-ARG WEBUI_VERSION=v2.1.3
+ARG WEBUI_VERSION=v2.3.1
 # renovate: datasource=github-releases depName=stalwartlabs/spam-filter
 ARG SPAM_FILTER_VERSION=v3.0.8
 # the release `latest` is replaced by its publisher with the new tables: there is no version to pin
