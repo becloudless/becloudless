@@ -471,106 +471,15 @@ spec:
   values:
     refs:
       kube-integration:
-        ciliumNetworkPolicies:
-          apiserver-proxy:
-            name: apiserver-proxy
-            namespace: default
-        configMaps:
-          apiserver-proxy:
-            name: apiserver-proxy
-            namespace: default
-        deployments:
-          apiserver-proxy:
-            labels:
-              app.kubernetes.io/component: apiserver-proxy
-              app.kubernetes.io/instance: kube-apiserver
-            name: apiserver-proxy
-            namespace: default
         listenerSets:
           kube:
             name: kube
-            namespace: default
-        services:
-          apiserver-proxy:
-            name: apiserver-proxy
             namespace: default
         tlsRoutes:
           kube:
             name: kube
             namespace: default
     resources:
-      ciliumNetworkPolicies:
-        apiserver-proxy:
-          egress:
-            kube-apiserver:
-              toEntities:
-              - kube-apiserver
-          endpointSelector: ref:apiserver-proxy
-          ingress:
-            gateway:
-              fromEntities:
-              - ingress
-              - host
-              - remote-node
-              toPorts:
-              - 8443
-      configMaps:
-        apiserver-proxy:
-          data:
-            haproxy.cfg: |-
-              global
-                maxconn 4000 # not sized from the file descriptor limit of the container
-
-              defaults
-                mode tcp
-                timeout connect 5s
-                # watches, exec and port-forward stay open
-                timeout client 1h
-                timeout server 1h
-                timeout tunnel 1h
-
-              listen apiserver
-                bind :8443
-                server kubernetes kubernetes.default.svc:443
-      deployments:
-        apiserver-proxy:
-          replicas: 2
-          template:
-            spec:
-              containers:
-                haproxy:
-                  command:
-                  - sh
-                  - -ec
-                  - |-
-                    { cat /usr/local/etc/haproxy/haproxy.cfg; echo; } > /tmp/haproxy.cfg
-                    exec haproxy -W -db -f /tmp/haproxy.cfg
-                  image: docker.io/haproxy:3.5.0
-                  name: haproxy
-                  ports:
-                    https:
-                      containerPort: 8443
-                  probe:
-                    tcpSocket:
-                      port: https
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    readOnlyRootFilesystem: true
-                    runAsGroup: 99
-                    runAsNonRoot: true
-                    runAsUser: 99
-                  volumeMounts:
-                    config:
-                      mountPath: /usr/local/etc/haproxy
-                      name: config
-                      readOnly: true
-              volumes:
-                config:
-                  configMap:
-                    name: ref:apiserver-proxy
-                  name: config
       listenerSets:
         kube:
           listeners:
@@ -589,11 +498,6 @@ spec:
             kind: Gateway
             name: shared
             namespace: cilium
-      services:
-        apiserver-proxy:
-          ports:
-            https:
-              port: 8443
       tlsRoutes:
         kube:
           hostnames:
@@ -607,6 +511,6 @@ spec:
           rules:
             apiserver:
               backendRefs:
-                apiserver-proxy:
-                  name: apiserver-proxy
-                  port: 8443
+                kubernetes:
+                  name: kubernetes
+                  port: 443

@@ -302,6 +302,25 @@ resources:
                         limits:
                           memory: 2Gi
 
+        # The policy of app-vpa limits the memory to 1.5 times the request the VPA recommends from the usage, which the limit itself caps:
+        # the image reflector stays just under it, fails its probes and is restarted, without an OOM kill to raise the recommendation.
+        # It keeps the requests and limits of the flux manifests.
+        imageReflectorResources:
+          target:
+            kind: Deployment
+            name: image-reflector-controller
+            namespace: flux-system
+          patch: |-
+            apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: anything
+            spec:
+              template:
+                metadata:
+                  annotations:
+                    vpa.bcl.tf/skip: "true"
+
         # a resource without serviceAccountName would be reconciled as the controller itself (cluster-admin): it runs as the
         # unprivileged `default` service account of its namespace instead, so an app cannot escape its service account by omitting it
         helmControllerDefaultServiceAccount:

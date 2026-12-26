@@ -383,6 +383,20 @@ spec:
       name: source-controller
       namespace: flux-system
   - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: anything
+      spec:
+        template:
+          metadata:
+            annotations:
+              vpa.bcl.tf/skip: "true"
+    target:
+      kind: Deployment
+      name: image-reflector-controller
+      namespace: flux-system
+  - patch: |-
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --concurrent=10
