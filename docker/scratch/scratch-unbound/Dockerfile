@@ -1,7 +1,7 @@
 # Unbound alone (no shell), for the devices with a small storage. Its metrics come from `scratch-unbound-exporter`, share
 # the folder of the control socket between the two: `control-interface: /run/unbound/unbound.ctl`.
 # The packages of the target platform are installed in a folder, nothing of them runs: no emulation is needed.
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS builder
+FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS builder
 ARG TARGETARCH
 RUN apk add --no-cache lddtree upx && \
     case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac && \

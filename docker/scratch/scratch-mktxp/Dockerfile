@@ -2,7 +2,7 @@
 # MKTXP can not use, compiled files only, the standard library in a zip. Mount its configuration (mktxp.conf, _mktxp.conf) in
 # /etc/mktxp. The packages of the target platform are installed in a folder, nothing of them runs: no emulation is needed,
 # the python of the builder (the same version) compiles the files.
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS builder
+FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS builder
 ARG TARGETARCH
 # renovate: datasource=pypi depName=mktxp
 ARG MKTXP_VERSION=2.2.0
