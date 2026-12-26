@@ -44,13 +44,13 @@ resources:
 
         kubeProxyReplacement: true
 
-        # The masquerade is done in eBPF, not by the iptables rule `cilium masquerade non-cluster`: iptables also rewrites the connections of the
-        # gateway envoy to the address of its own node, and the large replies are lost.
-        # With eBPF masquerade, on some clusters, envoy does not reach the node addresses of the other nodes (becloudless#832, still with
-        # cilium 1.20.6): no route of the Gateway has such an endpoint (`apiserver-proxy` of app-kube for the apiserver).
+        # The masquerade is done by the iptables rule `cilium masquerade non-cluster`. It rewrites the connections of the gateway envoy to the
+        # address of its own node, and the large replies are lost: no route of the Gateway has a node address as endpoint (`apiserver-proxy`
+        # of app-kube for the apiserver). The eBPF masquerade does not have this problem, but on some clusters envoy then does not reach the
+        # node addresses of the other nodes (becloudless#832, still with cilium 1.20.6).
         # The agents read it at start: after a change, `kubectl -n cilium rollout restart daemonset cilium`.
         bpf:
-          masquerade: true
+          masquerade: false
 
         operator:
           replicas: "{{ .Values.app.scaling.replicas }}"
