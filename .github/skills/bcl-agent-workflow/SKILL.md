@@ -9,7 +9,8 @@ These rules come from the maintainer and apply to every bcl based repository. To
 [bcl-nixos](../bcl-nixos/SKILL.md), [bcl-kube-charts](../bcl-kube-charts/SKILL.md),
 [bcl-kube-operations](../bcl-kube-operations/SKILL.md), [bcl-host-debugging](../bcl-host-debugging/SKILL.md),
 [bcl-base-chart-internals](../bcl-base-chart-internals/SKILL.md), [bcl-app-charts](../bcl-app-charts/SKILL.md),
-[bcl-virtualization](../bcl-virtualization/SKILL.md), [bcl-tv-role](../bcl-tv-role/SKILL.md).
+[bcl-virtualization](../bcl-virtualization/SKILL.md), [bcl-tv-role](../bcl-tv-role/SKILL.md),
+[bcl-maintenance](../bcl-maintenance/SKILL.md) (CI failures, Renovate, releases, stale branches).
 Code style (naming, comments, refactoring) is in `AGENTS.md` and `CONTRIBUTING.md`: read them too.
 
 ## Hard rules
