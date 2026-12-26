@@ -3,10 +3,10 @@
 # The packages of the target platform are installed in a folder, nothing of them runs: no emulation is needed.
 FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS builder
 ARG TARGETARCH
-RUN apk add --no-cache lddtree upx && \
+RUN apk add --no-cache lddtree=1.27-r0 upx=5.2.0-r0 && \
     case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac && \
     apk add --no-cache --root /pkg --initdb --no-scripts --arch "$arch" --keys-dir "/usr/share/apk/keys/$arch" \
-        --repositories-file /etc/apk/repositories unbound dnssec-root && \
+        --repositories-file /etc/apk/repositories dnssec-root=20250524-r0 unbound=1.25.2-r2 && \
     for f in $(lddtree -R /pkg/ -l /usr/sbin/unbound | sort -u); do \
         mkdir -p "/out$(dirname "${f#/pkg}")" && cp -a "$f" "/out${f#/pkg}" || exit 1; done && \
     upx --best --lzma /out/usr/sbin/unbound && \

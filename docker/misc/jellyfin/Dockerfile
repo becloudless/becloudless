@@ -1,12 +1,15 @@
+# The SSO plugin is archived: the last release is pinned and checked by the checksum of
+# https://raw.githubusercontent.com/9p4/jellyfin-plugin-sso/manifest-release/manifest.json
+# renovate: datasource=github-releases depName=9p4/jellyfin-plugin-sso versioning=loose extractVersion=^v(?<version>.+)$
+ARG SSO_PLUGIN_VERSION=4.0.0.4
+ARG SSO_PLUGIN_MD5=1e7908585ebee256203a0869dcdfbaf8
+
 FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS fetch
 
 # the architecture of the image (amd64, arm64): the client of ffmpeg-over-ip is the one of the release for it
 ARG TARGETARCH
-
-# The SSO plugin is archived: the last release is pinned and checked by the checksum of
-# https://raw.githubusercontent.com/9p4/jellyfin-plugin-sso/manifest-release/manifest.json
-ARG SSO_PLUGIN_VERSION=4.0.0.4
-ARG SSO_PLUGIN_MD5=1e7908585ebee256203a0869dcdfbaf8
+ARG SSO_PLUGIN_VERSION
+ARG SSO_PLUGIN_MD5
 # renovate: datasource=github-releases depName=steelbrain/ffmpeg-over-ip
 ARG FFMPEG_OVER_IP_VERSION=v6.0.0
 
@@ -20,7 +23,7 @@ RUN set -eux; \
 
 FROM ghcr.io/jellyfin/jellyfin:12.4
 
-ARG SSO_PLUGIN_VERSION=4.0.0.4
+ARG SSO_PLUGIN_VERSION
 ENV SSO_PLUGIN_VERSION=${SSO_PLUGIN_VERSION}
 
 # Hardware transcoding is done on the nodes of the GPU by the server of ffmpeg-over-ip (FFMPEG_OVER_IP_CLIENT_ADDRESS and

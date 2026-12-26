@@ -410,6 +410,7 @@ in
   options.bcl.role.server.container.kubeletNode = {
     image = lib.mkOption {
       type = lib.types.str;
+      # renovate: datasource=docker depName=ghcr.io/becloudless/alpine-kubelet versioning=loose
       default = "ghcr.io/becloudless/alpine-kubelet:1.260917.2020";
       description = "Container image to run for every kubelet node (worker or control-plane) defined here.";
     };

@@ -28,9 +28,8 @@ on:
           - info
         required: true
       version:
-        description: Renovate Version
-        default: latest
-        required: true
+        description: Renovate Version, the pinned one when empty
+        required: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
@@ -39,10 +38,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  RENOVATE_PINNED_VERSION: 44.264.1 # renovate: datasource=docker depName=ghcr.io/renovatebot/renovate
+
 jobs:
   main:
     name: Renovate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       packages: read
     steps:
@@ -91,4 +93,4 @@ jobs:
         with:
           configurationFile: renovate.json5
           token: ${{ steps.app-token.outputs.token }}
-          renovate-version: ${{ inputs.version || 'latest' }}
+          renovate-version: ${{ inputs.version || env.RENOVATE_PINNED_VERSION }}

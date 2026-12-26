@@ -51,6 +51,13 @@
   // The images of the helm unit tests are fixtures: bumping the input without the expected value breaks the test
   ignorePaths: ["**/node_modules/**", "**/bower_components/**", "**/ci/ci-result.yaml", "**/*_test.yaml"],
 
+  customDatasources: {
+    "grafana-dashboards": {
+      defaultRegistryUrlTemplate: "https://grafana.com/api/dashboards/{{packageName}}/revisions",
+      transformTemplates: ['{"releases": [items.{"version": $string(revision), "releaseTimestamp": createdAt}]}'],
+    },
+  },
+
   customManagers: [
     {
       customType: "regex",
@@ -65,11 +72,11 @@
     {
       customType: "regex",
       description: "Docker image in a plain `image: name:tag` line (containers, initContainers...) of any yaml file. The optional comment `# renovate: datasource=<ds> packageName=<name> extractVersion=<regex> versioning=<v>` (each one optional, in this order) looks the versions up elsewhere than the registry, e.g. `datasource=github-releases packageName=owner/repo`, as the docker datasource has no release timestamp on ghcr.io (minimumReleaseAge would be skipped)",
-      managerFilePatterns: ["**/*.yaml"],
+      managerFilePatterns: ["**/*.yaml", "**/*.nix"],
       versioningTemplate: "{{#if versioning}}{{{versioning}}}{{else}}docker{{/if}}",
       datasourceTemplate: "{{#if datasource}}{{{datasource}}}{{else}}docker{{/if}}",
       matchStrings: [
-        '(?:^|\\n)[ \\t]*(?:-[ \\t]+)?image:[ \\t]*[\\"\']?(?<depName>(?:[^\\s\\"\':@{}/]+:\\d+/)?[^\\s\\"\':@{}]+):(?<currentValue>[^\\s\\"\'@{}]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?[\\"\']?[ \\t]*(?:#[ \\t]*renovate:(?:[ \\t]+datasource=(?<datasource>\\S+))?(?:[ \\t]+packageName=(?<packageName>\\S+))?(?:[ \\t]+extractVersion=(?<extractVersion>\\S+))?(?:[ \\t]+versioning=(?<versioning>\\S+))?)?',
+        '(?:^|\\n)[ \\t]*(?:-[ \\t]+)?(?:image|imageName):[ \\t]*[\\"\']?(?<depName>(?:[^\\s\\"\':@{}/]+:\\d+/)?[^\\s\\"\':@{}]+):(?<currentValue>[^\\s\\"\'@{}]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?[\\"\']?[ \\t]*(?:#[ \\t]*renovate:(?:[ \\t]+datasource=(?<datasource>\\S+))?(?:[ \\t]+packageName=(?<packageName>\\S+))?(?:[ \\t]+extractVersion=(?<extractVersion>\\S+))?(?:[ \\t]+versioning=(?<versioning>\\S+))?)?',
       ],
     },
     {
@@ -79,8 +86,9 @@
       matchStrings: [
         "gnetId: (?<depName>\\d+)\\s+revision: (?<currentValue>\\d+)",
       ],
-      datasourceTemplate: "grafana-dashboards",
-      versioningTemplate: "numeric",
+      datasourceTemplate: "custom.grafana-dashboards",
+      // a revision is the only number of a dashboard: as a patch, it is automerged
+      versioningTemplate: "regex:^(?<patch>\\d+)$",
     },
     {
       customType: "regex",
@@ -92,11 +100,66 @@
     },
     {
       customType: "regex",
-      description: "Update versions annotated with # renovate: in .nix files",
+      description: "Version of a yaml value annotated on its line: `key: <version> # renovate: datasource=<ds> depName=<name>`, then optionally `extractVersion=` and `versioning=`",
+      managerFilePatterns: ["**/*.yaml"],
+      versioningTemplate: "{{#if versioning}}{{{versioning}}}{{else}}semver-coerced{{/if}}",
+      matchStrings: [
+        '(?:^|\\n)[ \\t]*[\\w.-]+:[ \\t]+[\\"\']?(?<currentValue>[^\\s\\"\']+)[\\"\']?[ \\t]+#[ \\t]*renovate:[ \\t]+datasource=(?<datasource>\\S+)[ \\t]+depName=(?<depName>\\S+)(?:[ \\t]+extractVersion=(?<extractVersion>\\S+))?(?:[ \\t]+versioning=(?<versioning>\\S+))?',
+      ],
+    },
+    {
+      customType: "regex",
+      description: "Release tag in the url of a file of a GitHub repository (CRDs, dashboards...)",
+      managerFilePatterns: ["**/*.yaml"],
+      matchStrings: ["https://raw\\.githubusercontent\\.com/(?<depName>[^/\\s]+/[^/\\s]+)/(?<currentValue>v\\d+\\.\\d+\\.\\d+)/"],
+      datasourceTemplate: "github-releases",
+    },
+    {
+      customType: "regex",
+      description: "Same for kubernetes/autoscaler, which tags each component: `vertical-pod-autoscaler-X.Y.Z`",
+      managerFilePatterns: ["**/*.yaml"],
+      matchStrings: ["https://raw\\.githubusercontent\\.com/kubernetes/autoscaler/vertical-pod-autoscaler-(?<currentValue>\\d+\\.\\d+\\.\\d+)/"],
+      depNameTemplate: "kubernetes/autoscaler",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^vertical-pod-autoscaler-(?<version>\\d+\\.\\d+\\.\\d+)$",
+    },
+    {
+      customType: "regex",
+      description: "Image of a `docker://name:tag` reference (runner labels)",
+      managerFilePatterns: ["**/*.yaml"],
+      matchStrings: ["docker://(?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)"],
+      datasourceTemplate: "docker",
+      versioningTemplate: "docker",
+    },
+    {
+      customType: "regex",
+      description: "Update versions annotated with # renovate: in .nix files. The value can be `name:version`",
       managerFilePatterns: ["**/*.nix"],
       matchStrings: [
-        '# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>.+?)( extractVersion=(?<extractVersion>.+?))?( versioning=(?<versioning>.+?))?\\s+\\w+ = "(?<currentValue>.+?)";',
+        '# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>.+?)( extractVersion=(?<extractVersion>.+?))?( versioning=(?<versioning>.+?))?\\s+\\w+ = "(?:[^"\\n]*:)?(?<currentValue>[^":\\n]+)";',
       ],
+    },
+    {
+      customType: "regex",
+      description: "Commit of a branch of a GitHub repository pinned in .nix files: `# renovate-digest: depName=<owner/repo> branch=<branch>` above `rev`",
+      managerFilePatterns: ["**/*.nix"],
+      matchStrings: ['# renovate-digest: depName=(?<depName>\\S+) branch=(?<currentValue>\\S+)\\s+rev = "(?<currentDigest>[a-f0-9]{40})";'],
+      datasourceTemplate: "git-refs",
+      packageNameTemplate: "https://github.com/{{{depName}}}",
+    },
+    {
+      customType: "regex",
+      description: "NixOS release of the flake inputs and of the nix channel of the workflows",
+      managerFilePatterns: ["**/flake.nix", "/^\\.github/workflows/.+\\.yaml$/"],
+      matchStrings: [
+        "github:[Nn]ix[Oo][Ss]/nixpkgs/nixos-(?<currentValue>\\d{2}\\.\\d{2})",
+        "github:nix-community/home-manager/release-(?<currentValue>\\d{2}\\.\\d{2})",
+        "channel:nixos-(?<currentValue>\\d{2}\\.\\d{2})",
+      ],
+      depNameTemplate: "NixOS/nixpkgs",
+      datasourceTemplate: "github-tags",
+      extractVersionTemplate: "^(?<version>\\d{2}\\.\\d{2})$",
+      versioningTemplate: "loose",
     },
     {
       customType: "regex",
@@ -172,7 +235,8 @@
     },
     {
       description: "reduce renovate itself update pressure",
-      matchPackageNames: ["renovate"],
+      matchPackageNames: ["renovate", "ghcr.io/renovatebot/renovate"],
+      groupName: "renovate",
       schedule: ["before 2am"],
     },
     {
@@ -222,12 +286,45 @@
       automerge: true,
     },
     {
+      description: "the CRD schemas follow the chart of cilium",
+      matchPackageNames: ["cilium", "cilium/cilium"],
+      groupName: "cilium",
+    },
+    {
+      description: "the hashes of these nix sources have to be updated by hand",
+      matchFileNames: ["nixos/overlays/**", "nixos/packages/**", "!nixos/packages/bcl/**"],
+      automerge: false,
+    },
+    {
+      description: "a new NixOS release is a migration, `nix flake lock` has to be run",
+      matchDatasources: ["github-tags"],
+      matchPackageNames: ["NixOS/nixpkgs"],
+      groupName: "nixos release",
+      automerge: false,
+    },
+    {
+      description: "database image of immich, check the VectorChord versions immich supports",
+      matchPackageNames: ["tensorchord/cloudnative-vectorchord"],
+      automerge: false,
+    },
+    {
       description: "regenerate the ci-result of the chart in the same commit as the bump. A separate commit pushed on the branch would make Renovate see it as modified by someone else and stop updating it. bcl is mounted in the container by the renovate-cron workflow",
       matchFileNames: ["kube/charts/*/values.yaml", "kube/charts/*/Chart.yaml"],
       postUpgradeTasks: {
         commands: ["/tmp/bcl/bcl kube chart build"],
         workingDirTemplate: "{{{packageFileDir}}}",
         fileFilters: ["kube/charts/*/ci/ci-result.yaml"],
+        executionMode: "update",
+      },
+    },
+    {
+      description: "regenerate the schemas of the base chart, its build.sh is a go program",
+      matchFileNames: ["kube/charts/base/resources.yaml"],
+      postUpgradeTasks: {
+        commands: ["/tmp/bcl/bcl kube chart build"],
+        installTools: { golang: {} },
+        workingDirTemplate: "{{{packageFileDir}}}",
+        fileFilters: ["kube/charts/base/**"],
         executionMode: "update",
       },
     },

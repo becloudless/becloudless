@@ -17,7 +17,7 @@ import (
 	"github.com/xi2/xz"
 )
 
-// TODO renovate
+// renovate: datasource=github-tags depName=NixOS/nix
 const NIX_VERSION = "2.30.0"
 
 func EnsureNixIsAvailable() error {

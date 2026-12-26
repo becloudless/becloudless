@@ -14,14 +14,19 @@ ARG FFMPEG_OVER_IP_VERSION=v6.0.0
 # - vainfo, clinfo: to check the GPU from a shell in the container
 # The Intel packages exist for amd64 only: on arm64 the GPU is served by the drivers of Mesa (VAAPI).
 RUN set -eux; \
-    packages="ca-certificates unzip wget vainfo"; \
-    if [ "${TARGETARCH}" = amd64 ]; then \
-        packages="${packages} intel-media-va-driver-non-free libmfx-gen1.2 libvpl2 intel-opencl-icd ocl-icd-libopencl1 clinfo"; \
-    else \
-        packages="${packages} mesa-va-drivers"; \
-    fi; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ${packages}; \
+    apt-get install -y --no-install-recommends ca-certificates=20261130ubuntu0.26.04.1 unzip=6.0-29ubuntu1 vainfo=2.22.0+ds1-2build1 wget=1.25.0-2ubuntu4.5; \
+    if [ "${TARGETARCH}" = amd64 ]; then \
+        apt-get install -y --no-install-recommends \
+            clinfo=3.0.25.02.14-1build1 \
+            intel-media-va-driver-non-free=26.1.2+ds1-1 \
+            intel-opencl-icd=26.05.37020.3-1 \
+            libmfx-gen1.2=26.1.2-1 \
+            libvpl2=1:2.16.0-1 \
+            ocl-icd-libopencl1=2.3.4-1; \
+    else \
+        apt-get install -y --no-install-recommends mesa-va-drivers=26.2.4-1ubuntu1~26.04.1; \
+    fi; \
     wget -q -O /tmp/server.zip "https://github.com/steelbrain/ffmpeg-over-ip/releases/download/${FFMPEG_OVER_IP_VERSION}/linux-${TARGETARCH}-ffmpeg-over-ip-server.zip"; \
     unzip -q -o /tmp/server.zip -d /opt/ffmpeg-over-ip; \
     chmod +x /opt/ffmpeg-over-ip/*; \

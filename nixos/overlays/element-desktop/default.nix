@@ -4,6 +4,7 @@
 { ... }:
 final: prev:
 let
+  # renovate: datasource=github-releases depName=element-hq/element-web extractVersion=^v(?<version>.+)$
   version = "1.12.36";
   src = final.fetchFromGitHub {
     owner = "element-hq";

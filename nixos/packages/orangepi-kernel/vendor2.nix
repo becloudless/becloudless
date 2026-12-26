@@ -19,6 +19,7 @@ in
   src = fetchFromGitHub {
     owner = "Joshua-Riek";
     repo = "linux-rockchip";
+    # renovate-digest: depName=Joshua-Riek/linux-rockchip branch=noble
     rev = "e21cf49ee9a41a02846da050a6930e317bc99b68";
     hash = "sha256-gAI8BuZDG7hq8MmbCnjwLSKwcYxKsGcyerXlKBTbL+U=";
   };
