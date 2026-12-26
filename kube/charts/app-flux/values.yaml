@@ -304,7 +304,8 @@ resources:
 
         # The policy of app-vpa limits the memory to 1.5 times the request the VPA recommends from the usage, which the limit itself caps:
         # the image reflector stays just under it, fails its probes and is restarted, without an OOM kill to raise the recommendation.
-        # It keeps the requests and limits of the flux manifests.
+        # The annotation of the pods keeps the policy off: the VPA still sets the request, and the limit keeps its ratio to the one of the
+        # flux manifests (16 times).
         imageReflectorResources:
           target:
             kind: Deployment

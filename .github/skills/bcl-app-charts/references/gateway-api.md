@@ -18,7 +18,7 @@
 | Forward auth | HTTPRoute filter `ExternalAuth` -> authelia `/api/authz/ext-authz/` | needs ReferenceGrant |
 
 - Cilium cannot terminate non-HTTP TLS (TLSRoute `mode: Terminate` is rejected). Use a TLS terminator (nginx sidecar) behind a Passthrough TLSRoute.
-- A Service whose endpoints are node addresses (host network pods, `kubernetes`) behind the Gateway needs the eBPF masquerade (`app-cilium`, agents restarted after the change): with the iptables one the envoy loses the large replies of its own node. The eBPF one lost those of the other nodes with cilium 1.20.4 (becloudless#832), not reproduced with 1.20.6.
+- No route to a Service whose endpoints are node addresses (host network pods, `kubernetes`): the gateway envoy loses replies of its own node with the iptables masquerade, and on some clusters fails to connect to the other nodes with the eBPF one (becloudless#832, still with cilium 1.20.6). Put a proxy pod in front, as `apiserver-proxy` of `app-kube`.
 - ExternalAuth needs a ReferenceGrant per consumer namespace in the authelia release (`app-authelia` values). Without it the route has `RefNotPermitted` and Envoy returns 500 with an empty body: `kubectl -n <ns> get httproute -o yaml | grep -A3 ResolvedRefs`.
 - A public IP of the cluster's own Gateway seen from inside a pod is not entity `ingress` for Cilium: policies need `toFQDNs` for it, plus an `ingress` entity rule.
 - A plain Kubernetes NetworkPolicy selecting a pod (Flux `allow-webhooks`) denies Gateway Envoy traffic (entity `ingress`, not a pod): add a CiliumNetworkPolicy with `fromEntities [ingress, host, remote-node]`.
