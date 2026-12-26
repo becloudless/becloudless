@@ -34,3 +34,8 @@ COPY --from=fetch /client/ffmpeg-over-ip-client /usr/lib/jellyfin-ffmpeg/ffprobe
 # The SSO plugin has to be in the volume `/config` (jellyfin loads the plugins from it at its start): `jellyfin-init` copies it there.
 COPY --from=fetch /sso-plugin /opt/jellyfin-plugin-sso
 COPY --chmod=755 jellyfin-init /usr/local/bin/jellyfin-init
+
+# Clients can be controlled again after a restart of the server (see the script). It fails when the page of jellyfin-web changed.
+COPY --chmod=644 resend-capabilities.js /jellyfin/jellyfin-web/
+RUN sed -i 's|<head>|<head><script src="resend-capabilities.js"></script>|' /jellyfin/jellyfin-web/index.html \
+    && grep -q 'resend-capabilities.js' /jellyfin/jellyfin-web/index.html
