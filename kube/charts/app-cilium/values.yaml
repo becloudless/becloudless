@@ -48,8 +48,8 @@ resources:
         # masquerade fixes the replies of a backend pod running on the node that receives a NodePort / LoadBalancer connection (with
         # iptables they are masqueraded before the reverse NAT of the NodePort and dropped by the client: the TLS handshake of the
         # syncthing relay stalls, becloudless#810), but it breaks the connections of the gateway envoy to the endpoints on other
-        # nodes that are node IPs (the replies to its `ingress` IP are lost, so a TLSRoute to the `kubernetes` service stalls 5s on
-        # most of the connections), see becloudless#832.
+        # nodes that are node IPs (the replies to its `ingress` IP are lost, becloudless#832). No route of the Gateway has such an
+        # endpoint since the one of the apiserver goes through the pod `apiserver-proxy` (app-kube): it can be tried again.
         bpf:
           masquerade: false
 

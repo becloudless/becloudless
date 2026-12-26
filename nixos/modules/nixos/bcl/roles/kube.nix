@@ -181,31 +181,6 @@ in
       };
     };
 
-    # A pod (or the envoy of the gateway) reaching the address of its own node is masqueraded by iptables (cilium): the server sees itself as
-    # the client and sends packets of the size of the loopback (64 KB), which no longer fit in the interface of the pod once the address is
-    # translated back. They are dropped: the TLS handshake of kubectl through the gateway hangs, until the kernel learns the size from a
-    # first failure (and forgets it after 10 minutes). The route of the own address gets the MTU of the network. The route of the kernel is
-    # replaced (one added by networkd stays behind it, unused), again every 5 minutes: the kernel makes it anew when the address is set.
-    systemd.services.kube-node-address-mtu = {
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      path = [ pkgs.iproute2 pkgs.gawk ];
-      serviceConfig.Type = "oneshot";
-      script = ''
-        set -eu
-        dev="$(ip -o -4 address show to ${myIp}/32 | awk '{print $2; exit}')"
-        ip route replace local ${myIp} dev "$dev" table local proto kernel scope host src ${myIp} mtu 1500
-      '';
-    };
-    systemd.timers.kube-node-address-mtu = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnActiveSec = 0;
-        OnUnitActiveSec = "5m";
-        AccuracySec = "10s";
-      };
-    };
-
     services.openiscsi.enable = true;
     services.openiscsi.name = "iqn.2016-04.com.open-iscsi:543a6fbe2d4c"; # dummy name taken from archlinux
 

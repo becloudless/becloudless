@@ -266,8 +266,12 @@ resources:
   fluxHelmReleases:
     # Public access to the API server on <hostname>:443 (kube.<domain> by default), through the Cilium Gateway `shared` (cilium).
     # The TLS stream is forwarded as is (passthrough): the API server terminates TLS itself and authenticates the client,
-    # <hostname> is one of its certificate SANs. The route lives in the namespace of the `kubernetes` service it targets,
-    # so no ReferenceGrant is needed. Port 443 is shared with the https listeners of the apps, routed by SNI.
+    # <hostname> is one of its certificate SANs. The route lives in the namespace of the `kubernetes` service, port 443 is shared with the
+    # https listeners of the apps, routed by SNI.
+    # The route goes to `apiserver-proxy`, a haproxy in TCP mode in front of the `kubernetes` service, not to the service itself: its endpoints
+    # are the addresses of the control plane nodes, and the gateway envoy connecting to one of them is what breaks. With the iptables
+    # masquerade of cilium, the replies of the API server of its own node are lost (a packet of the loopback MTU once translated back), and with
+    # the eBPF masquerade the ones of the other nodes are (becloudless#832). The proxy is a pod of the cluster network, not of the host.
     # It is a separate release because this app is installed before the Gateway API CRDs exist.
     # The release object is in the namespace of the app, where its service account is allowed to create it, and installs in `default`.
     kube-integration:
@@ -283,6 +287,84 @@ resources:
           namespace: gateway-api
       values:
         resources:
+          configMaps:
+            apiserver-proxy:
+              data:
+                haproxy.cfg: |
+                  global
+                    maxconn 4000 # not sized from the file descriptor limit of the container
+
+                  defaults
+                    mode tcp
+                    timeout connect 5s
+                    # watches, exec and port-forward stay open
+                    timeout client 1h
+                    timeout server 1h
+                    timeout tunnel 1h
+
+                  listen apiserver
+                    bind :8443
+                    server kubernetes kubernetes.default.svc:443
+
+          deployments:
+            apiserver-proxy:
+              replicas: "{{ .Values.app.scaling.replicas }}"
+              template:
+                spec:
+                  containers:
+                    haproxy:
+                      name: haproxy
+                      image: docker.io/haproxy:3.5.0 # renovate: versioning=loose
+                      # The rendering of the resources removes the last newline of the strings and haproxy refuses a file without one:
+                      # it runs on a copy with it, in the /tmp every container has (base chart).
+                      command:
+                        - sh
+                        - -ec
+                        - |
+                          { cat /usr/local/etc/haproxy/haproxy.cfg; echo; } > /tmp/haproxy.cfg
+                          exec haproxy -W -db -f /tmp/haproxy.cfg
+                      ports:
+                        https:
+                          containerPort: 8443
+                      probe:
+                        tcpSocket:
+                          port: https
+                      securityContext:
+                        runAsNonRoot: true
+                        runAsUser: 99 # haproxy
+                        runAsGroup: 99
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /usr/local/etc/haproxy
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:apiserver-proxy
+
+          services:
+            apiserver-proxy:
+              ports:
+                https:
+                  port: 8443
+
+          ciliumNetworkPolicies:
+            apiserver-proxy:
+              endpointSelector: ref:apiserver-proxy
+              ingress:
+                gateway: # the clients
+                  fromEntities: [ingress, host, remote-node]
+                  toPorts: [8443]
+              egress:
+                kube-apiserver:
+                  toEntities: [kube-apiserver]
+
           listenerSets:
             kube:
               parentRef:
@@ -315,6 +397,6 @@ resources:
               rules:
                 apiserver:
                   backendRefs:
-                    kubernetes:
-                      name: kubernetes
-                      port: 443
+                    apiserver-proxy:
+                      name: apiserver-proxy
+                      port: 8443
