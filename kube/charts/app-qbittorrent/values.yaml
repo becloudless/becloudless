@@ -18,7 +18,8 @@
 #    from here. They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
 #  - the SSD holds everything that seeds: the container `free-space` (`files/free-space.py`) removes the oldest finished torrents, with their files,
 #    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them).
-#    `Session\MaxActiveDownloads` keeps the downloads in progress (the whole size of each one is on the SSD) from filling it before anything is old enough;
+#    Limit the downloads in progress (the whole size of each one is on the SSD) in the web UI (BitTorrent, Torrent Queueing) to keep them from
+#    filling it before anything is old enough: the chart does not set it;
 #  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
 #    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
 #    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
@@ -95,7 +96,6 @@ resources:
 
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
-                  Session\MaxActiveDownloads=4
                   Session\MultiConnectionsPerIp=true
                   Session\Port=6881
                   Session\ProxyPeerConnections=false
