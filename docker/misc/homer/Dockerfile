@@ -65,6 +65,6 @@ RUN set -eu; \
     chmod 0755 /logos; \
     chmod 0644 /logos/*
 
-FROM b4bz/homer:v26.11.4
+FROM b4bz/homer:v26.12.2
 
 COPY --from=fetch /logos /www/assets/logos
