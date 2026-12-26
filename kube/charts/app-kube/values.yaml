@@ -269,9 +269,10 @@ resources:
     # <hostname> is one of its certificate SANs. The route lives in the namespace of the `kubernetes` service, port 443 is shared with the
     # https listeners of the apps, routed by SNI.
     # The route goes to `apiserver-proxy`, a haproxy in TCP mode in front of the `kubernetes` service, not to the service itself: its endpoints
-    # are the addresses of the control plane nodes, and the gateway envoy connecting to one of them is what breaks. With the iptables
-    # masquerade of cilium, the replies of the API server of its own node are lost (a packet of the loopback MTU once translated back), and with
-    # the eBPF masquerade the ones of the other nodes are (becloudless#832). The proxy is a pod of the cluster network, not of the host.
+    # are the addresses of the control plane nodes, and the gateway envoy connecting to one of them broke. With the iptables masquerade of
+    # cilium, the replies of the API server of its own node are lost (a packet of the loopback MTU once translated back), and with the eBPF
+    # masquerade of cilium 1.20.4 the ones of the other nodes were (becloudless#832, not reproduced with 1.20.6: the proxy can be removed once
+    # eBPF masquerade is checked on every cluster). The proxy is a pod of the cluster network, not of the host.
     # It is a separate release because this app is installed before the Gateway API CRDs exist.
     # The release object is in the namespace of the app, where its service account is allowed to create it, and installs in `default`.
     kube-integration:

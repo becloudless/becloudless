@@ -44,14 +44,12 @@ resources:
 
         kubeProxyReplacement: true
 
-        # The masquerade is done by the iptables rule `cilium masquerade non-cluster` (eBPF masquerade disabled for now). The eBPF
-        # masquerade fixes the replies of a backend pod running on the node that receives a NodePort / LoadBalancer connection (with
-        # iptables they are masqueraded before the reverse NAT of the NodePort and dropped by the client: the TLS handshake of the
-        # syncthing relay stalls, becloudless#810), but it breaks the connections of the gateway envoy to the endpoints on other
-        # nodes that are node IPs (the replies to its `ingress` IP are lost, becloudless#832). No route of the Gateway has such an
-        # endpoint since the one of the apiserver goes through the pod `apiserver-proxy` (app-kube): it can be tried again.
+        # The masquerade is done in eBPF, not by the iptables rule `cilium masquerade non-cluster`: iptables also rewrites the connections of the
+        # gateway envoy to the address of its own node, and the large replies are lost (see `apiserver-proxy` of app-kube).
+        # eBPF masquerade broke the connections of envoy to the node addresses of other nodes with cilium 1.20.4 (becloudless#832), not
+        # reproduced with 1.20.6. The agents read it at start: after a change, `kubectl -n cilium rollout restart daemonset cilium`.
         bpf:
-          masquerade: false
+          masquerade: true
 
         operator:
           replicas: "{{ .Values.app.scaling.replicas }}"
