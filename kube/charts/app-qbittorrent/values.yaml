@@ -133,10 +133,9 @@ resources:
 
           deployments:
             qbittorrent:
-              metadata:
-                annotations:
-                  # its working set is mostly the cache of the files of the NFS: the VPA would reserve several GiB (the limit is 1.5 times this)
-                  vpa.bcl.tf/max-memory: 3Gi
+              annotations:
+                # its working set is mostly the cache of the files of the NFS: the VPA would reserve several GiB (the limit is 1.5 times this)
+                vpa.bcl.tf/max-memory: 3Gi
               replicas: 1 # qBittorrent is not HA ready
               strategy:
                 type: Recreate
