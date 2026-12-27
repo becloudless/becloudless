@@ -20,15 +20,15 @@
 #    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them).
 #    Limit the downloads in progress (the whole size of each one is on the SSD) in the web UI (BitTorrent, Torrent Queueing) to keep them from
 #    filling it before anything is old enough: the chart does not set it;
-#  - the checksum is in the name of the video files they import: when a torrent of these categories (`CATEGORIES`) finishes, qBittorrent runs
-#    `files/fim-finished.py` (`[AutoRun]` of the file below), which sums its video files with fim (https://github.com/becloudless/file-integrity-manager,
-#    the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them `<name>-<crc32>.<ext>`, the `filename` strategy of fim
-#    (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let in on `127.0.0.1`), not on the disk: the torrent goes on
-#    seeding. The torrent is in the category `<category>-hashing` while it is done: radarr and sonarr do not see it complete before. They keep
-#    the name of the file when they import it (their naming is `{Original Filename}`, see `connect` of app-radarr and app-sonarr). Not summed: the files that
-#    are not videos (`FILES`), the ones of an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`).
-#    The container `fim-sweep` (`fim-finished.py --sweep`) does the same every `SWEEP_INTERVAL_SECONDS` for the finished torrents the hook missed (it failed,
-#    or the pod stopped while it ran), and sums the torrents that a killed hook left in `<category>-hashing` before the apps get them;
+#  - the checksum is in the name of the video files they import: the container `fim-sweep` (`files/fim-finished.py`) looks every
+#    `SWEEP_INTERVAL_SECONDS` for the finished torrents of these categories (`CATEGORIES`), sums their video files with fim
+#    (https://github.com/becloudless/file-integrity-manager, the binary comes from the init container `fim`, image `docker/misc/fim`) and renames them
+#    `<name>-<crc32>.<ext>`, the `filename` strategy of fim (`fim check` verifies them). The files are renamed by qBittorrent (WebUI API, the pod is let
+#    in on `127.0.0.1`), not on the disk: the torrent goes on seeding. The torrent is in the category `<category>-hashing` until it is done: radarr and
+#    sonarr do not see it complete before (they look every minute, a torrent is held within seconds). They keep the name of the file when they import it
+#    (their naming is `{Original Filename}`, see `connect` of app-radarr and app-sonarr). Not summed: the files that are not videos (`FILES`), the ones of
+#    an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`).
+#    qBittorrent does not run a program when a torrent finishes (`[AutoRun]`, disabled below): the web UI froze while it started one, waiting on the NFS;
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
 #      address of an edge node: in the cluster values of `edge`, `tcp.torrent` and `udp.torrent` to `qbittorrent.qbittorrent.svc.cluster.local:6881`,
@@ -91,8 +91,7 @@ resources:
               data:
                 qBittorrent.conf: |
                   [AutoRun]
-                  enabled=true
-                  program=python3 /scripts/fim-finished.py %K
+                  enabled=false
 
                   [BitTorrent]
                   Session\DefaultSavePath=/data/downloads
@@ -134,6 +133,10 @@ resources:
 
           deployments:
             qbittorrent:
+              metadata:
+                annotations:
+                  # its working set is mostly the cache of the files of the NFS: the VPA would reserve several GiB (the limit is 1.5 times this)
+                  vpa.bcl.tf/max-memory: 3Gi
               replicas: 1 # qBittorrent is not HA ready
               strategy:
                 type: Recreate
@@ -171,7 +174,7 @@ resources:
                           name: scripts
                           mountPath: /scripts
                           readOnly: true
-                    # the binary of fim for the hook of the finished torrents (the home of fim is in the same volume)
+                    # the binary of fim for `fim-sweep` (the home of fim is in the same volume)
                     fim:
                       name: fim
                       image: ghcr.io/becloudless/fim:1.261218.1432 # built from docker/misc/fim: replace it by the tag that CI publishes
@@ -208,15 +211,15 @@ resources:
                           name: scripts
                           mountPath: /scripts
                           readOnly: true
-                    # sums the video files of the finished torrents that the hook did not (see the header)
+                    # sums the video files of the finished torrents (see the header)
                     fim-sweep:
                       name: fim-sweep
                       restartPolicy: Always
                       image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1 # renovate: datasource=docker packageName=qbittorrentofficial/qbittorrent-nox versioning=loose
-                      command: [ python3, /scripts/fim-finished.py, --sweep ]
+                      command: [ python3, /scripts/fim-finished.py ]
                       env:
                         PYTHONUNBUFFERED: "1"
-                        CATEGORIES: radarr sonarr # the same as the one of the hook
+                        CATEGORIES: radarr sonarr # the torrents of the apps
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
@@ -269,7 +272,6 @@ resources:
                       env:
                         TZ: Europe/Paris
                         QBT_LEGAL_NOTICE: confirm
-                        CATEGORIES: radarr sonarr # the torrents that fim sums when they finish (the one of the hook)
                       probe:
                         tcpSocket: {} # the web UI answers 403 to the kubelet (not in the subnet whitelisted)
                       # `Never` replaces the pod after a crash, OOM or stale NFS liveness failure, giving it a new mount.
@@ -291,13 +293,6 @@ resources:
                         downloads:
                           name: downloads
                           mountPath: /data/downloads
-                        fim:
-                          name: fim
-                          mountPath: /fim
-                        scripts:
-                          name: scripts
-                          mountPath: /scripts
-                          readOnly: true
                   volumes:
                     config:
                       name: config

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-# Run by qBittorrent when a torrent finishes (`[AutoRun]` of its configuration), and with `--sweep` by the container `fim-sweep` for the
-# finished torrents the hook missed (it failed, or the pod stopped while it ran), see the header of the values of the chart app-qbittorrent.
+# Run by the container `fim-sweep`, see the header of the values of the chart app-qbittorrent.
 # Puts the checksum of the video files of the torrents of the categories of the apps in their names: `<name>-<sum>.<ext>`, the
 # `filename` strategy of fim (https://github.com/becloudless/file-integrity-manager). The files are renamed by qBittorrent (WebUI API), not
-# on the disk: the torrent goes on seeding them. The torrent is moved to the category `<category>-hashing` while it is done, the apps
-# do not see it complete before.
-import fcntl
+# on the disk: the torrent goes on seeding them. The torrent is moved to the category `<category>-hashing` as soon as it is finished and
+# until it is done, the apps do not see it complete before.
+# qBittorrent must not run it (`[AutoRun]`): the thread that serves the web UI and the API would wait for a child that first flushes
+# the open files of the NFS, both froze when a write to the NAS never completed.
 import json
+import math
 import os
+import queue
 import re
 import subprocess
-import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -23,17 +25,12 @@ SUM = re.compile(r"-[0-9a-f]{8}$", re.I)  # the end of the name (without its ext
 HOLD = "-hashing"
 CATEGORIES = os.environ.get("CATEGORIES", "").split()
 FILES = re.compile(os.environ.get("FILES", r"\.(mkv|mp4|m4v|avi|mov|wmv|mpg|mpeg|ts|m2ts|webm)$"), re.I)
-SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "600"))
-LOCK_PATH = "/fim/lock"
+SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "5"))  # radarr and sonarr look at the finished torrents every minute
+RETRY_SECONDS = 600  # for a torrent with a file that could not be summed
 
 
 def log(message):
-    # the program has no output, qBittorrent runs it detached: the log of the container is the stdout of the process 1
-    try:
-        with open("/proc/1/fd/1", "w") as out:
-            out.write(f"fim: {message}\n")
-    except OSError:
-        print(f"fim: {message}", file=sys.stderr)
+    print(f"fim: {message}", flush=True)
 
 
 def api(path, params, post=False):
@@ -62,65 +59,86 @@ def base_category(category):
     return category[: -len(HOLD)] if category.endswith(HOLD) else category
 
 
-def main(torrent_id):
+def hold(torrent_id, category):
+    try:
+        api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
+    except urllib.error.HTTPError as e:
+        if e.code != 409:  # exists
+            raise
+    api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
+
+
+def sum_torrent(torrent_id):
+    """Sums the files of a torrent and releases it, False when a file is left without its sum."""
     torrent = torrent_info(torrent_id)
-    if torrent is None or base_category(torrent["category"]) not in CATEGORIES:
-        return
-    # in a hold category it is hashed by another run, or was left there by one that was killed: only the lock tells
-    if not torrent["category"].endswith(HOLD) and not files_to_sum(torrent_id):
-        return
-
-    # one torrent at a time, the files are read over the network
-    with open(LOCK_PATH, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        torrent = torrent_info(torrent_id)  # what the run that held the lock did
-        category = base_category(torrent["category"])
-        todo = files_to_sum(torrent_id)
-        if not todo:
-            if torrent["category"] != category:
-                api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
-                log(f"{torrent['name']}: released from {torrent['category']}")
-            return
-        try:
-            api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
-        except urllib.error.HTTPError as e:
-            if e.code != 409:  # exists
-                raise
-        api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
-        try:
-            for name in todo:
-                try:
-                    root, ext = os.path.splitext(name)
-                    new = f"{root}-{sum_of(os.path.join(torrent['save_path'], name))}{ext}"
-                    api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
-                    log(f"{torrent['name']}: {name} -> {new}")
-                except (subprocess.CalledProcessError, IndexError, urllib.error.URLError) as e:
-                    log(f"{torrent['name']}: {name}: not renamed: {e}")
-        finally:
-            # whatever happened the apps import the torrent
+    if torrent is None:
+        return True
+    category = base_category(torrent["category"])
+    done = True
+    try:
+        for name in files_to_sum(torrent_id):
+            try:
+                root, ext = os.path.splitext(name)
+                new = f"{root}-{sum_of(os.path.join(torrent['save_path'], name))}{ext}"
+                api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
+                log(f"{torrent['name']}: {name} -> {new}")
+            except (subprocess.CalledProcessError, IndexError, urllib.error.URLError) as e:
+                log(f"{torrent['name']}: {name}: not renamed: {e}")
+                done = False
+    finally:
+        # whatever happened the apps import the torrent
+        if torrent["category"] != category:
             api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
+    return done
 
 
-def sweep():
-    for torrent in json.loads(api("torrents/info", {"filter": "completed"})):
-        if base_category(torrent["category"]) not in CATEGORIES:
+def hasher(todo, next_look):
+    # one torrent at a time, the files are read over the network
+    while True:
+        torrent_id = todo.get()
+        try:
+            done = sum_torrent(torrent_id)
+        except Exception as e:
+            log(f"{torrent_id}: {e!r}")
+            done = False
+        if not done:
+            next_look[torrent_id] = time.monotonic() + RETRY_SECONDS
+
+
+def watch(todo, next_look):
+    """Holds the finished torrents that have files to sum and queues them for the hasher, without waiting for it."""
+    completed = json.loads(api("torrents/info", {"filter": "completed"}))
+    for torrent_id in set(next_look) - {t["hash"] for t in completed}:  # removed, or checked again
+        next_look.pop(torrent_id, None)
+    for torrent in completed:
+        torrent_id = torrent["hash"]
+        category = base_category(torrent["category"])
+        if category not in CATEGORIES or time.monotonic() < next_look.get(torrent_id, 0):
             continue
         try:
-            main(torrent["hash"])
+            if torrent["category"] == category:
+                if not files_to_sum(torrent_id):
+                    next_look[torrent_id] = math.inf
+                    continue
+                hold(torrent_id, category)
+            # in a hold category: just held, or left there by a container that stopped
+            if torrent["state"] != "moving":  # its files are not at `save_path` yet
+                next_look[torrent_id] = math.inf
+                todo.put(torrent_id)
         except Exception as e:  # the next torrent is still done
             log(f"{torrent['name']}: {e!r}")
 
 
+def main():
+    todo, next_look = queue.Queue(), {}  # next_look: when a torrent is looked at again, never once summed
+    threading.Thread(target=hasher, args=(todo, next_look), daemon=True).start()
+    while True:
+        try:
+            watch(todo, next_look)
+        except Exception as e:  # qBittorrent is not up yet, or restarts
+            log(f"{e!r}")
+        time.sleep(SWEEP_INTERVAL_SECONDS)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--sweep"]:
-        while True:
-            try:
-                sweep()
-            except Exception as e:  # qBittorrent is not up yet, or restarts
-                log(f"sweep: {e!r}")
-            time.sleep(SWEEP_INTERVAL_SECONDS)
-    try:
-        main(sys.argv[1])
-    except Exception as e:  # nothing reads the status of the program
-        log(f"{sys.argv[1:]}: {e!r}")
-        sys.exit(1)
+    main()

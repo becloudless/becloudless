@@ -206,7 +206,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-e464c9aa
+            name: vpa-generate-aa708040
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -528,7 +528,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-e464c9aa
+            name: vpa-generate-aa708040
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1692,7 +1692,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-e464c9aa
+            name: vpa-generate-aa708040
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1749,7 +1749,7 @@ spec:
       kyvernoClusterPolicies:
         vpa-generate:
           failurePolicy: Ignore
-          fullNameOverride: vpa-generate-e464c9aa
+          fullNameOverride: vpa-generate-aa708040
           rules:
           - context:
             - apiCall:
@@ -1775,6 +1775,9 @@ spec:
                       controlledResources: '{{"{{"}} (horizontalPodAutoscalerCount
                         > `0` && ''memory'' || ''cpu,memory'') | split(@, '','') {{"}}"}}'
                       controlledValues: RequestsAndLimits
+                      maxAllowed: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/max-memory"
+                        && {memory: request.object.metadata.annotations."vpa.bcl.tf/max-memory"}
+                        || `{}` {{"}}"}}'
                       minAllowed:
                         memory: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/min-memory"
                           || ''0'' {{"}}"}}'
@@ -2001,7 +2004,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-e464c9aa
+            name: vpa-generate-aa708040
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits

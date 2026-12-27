@@ -23,8 +23,8 @@
 # in missing requests). In the default mode, the memory limit is 1.5 times that chart memory request. If the only memory request is the
 # LimitRange default of 16Mi, no memory limit is set: a limit computed from that placeholder could kill the pod. Once a recommendation
 # exists, newly created pods use the VPA-sized request for the limit; the VPA keeps existing limits proportional when it resizes a pod.
-# Set `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits, or `vpa.bcl.tf/min-memory` on a workload to raise the smallest
-# memory request of its VPA (and so its limit), see the policy `vpa-generate`. Generated VPAs leave CPU untouched when an HPA targets the same
+# Set `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits, or `vpa.bcl.tf/min-memory` / `vpa.bcl.tf/max-memory` on a
+# workload to bound the memory request of its VPA (and so its limit), see the policy `vpa-generate`. Generated VPAs leave CPU untouched when an HPA targets the same
 # workload, regardless of mode.
 
 # The CloudNativePG clusters (`Cluster`, its pods are not in a workload that the policy `vpa-generate` handles) are sized by the CronJob
