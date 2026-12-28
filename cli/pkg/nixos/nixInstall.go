@@ -18,7 +18,7 @@ import (
 )
 
 // renovate: datasource=github-tags depName=NixOS/nix
-const NIX_VERSION = "2.30.0"
+const NIX_VERSION = "2.36.1"
 
 func EnsureNixIsAvailable() error {
 	_, err := exec.LookPath("nix")
