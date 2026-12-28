@@ -8,7 +8,8 @@
 # taint, get the GPU through `--device=/dev/dri`): on a node without Intel GPU it registers nothing.
 # The plugin needs the kubelet sockets, the DRM view of the sysfs and the devices (host paths), and writes the CDI specs of the devices in
 # `/var/run/cdi` (read by the container runtime), so its pod can not be id-mapped and it is the only pod of the cluster that needs the host.
-# `-shared-dev-num` is the number of containers that can share a GPU (1: a GPU for one container).
+# `-shared-dev-num` is the number of containers that can share a GPU: an integrated GPU serves several of them (the transcoding of
+# app-jellyfin, the detection of app-frigate) and each one asks for `1` of the resource.
 
 resources:
 
@@ -53,7 +54,7 @@ resources:
                       name: intel-gpu-plugin
                       image: docker.io/intel/intel-gpu-plugin:0.37.3
                       args:
-                        - -shared-dev-num=1
+                        - -shared-dev-num=4
                       resources:
                         requests:
                           cpu: 40m

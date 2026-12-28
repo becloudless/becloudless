@@ -24,6 +24,18 @@
 #  - the detection runs on the CPU by default (`cpu` detector, Frigate warns about it): set `detectors` (OpenVINO, Coral, TensorRT...) in `cluster.yml`;
 #    there is no GPU (`gpu.intel.com/i915` of app-intel-gpu-plugin is shared, ask it in the container resources and set `ffmpeg.hwaccel_args`
 #    in `cluster.yml` to decode with it);
+#  - the remote detector `frigate-detector` (0 replica by default) runs the detection on a GPU that the pod of Frigate can not have: the GPU
+#    nodes of a cluster can be the containerized kubelets (`bcl.tf/no-persistent-storage` taint), where Frigate has no volume (Longhorn and
+#    NFS do not run there). It is the image of Frigate with `files/zmq-openvino.py`: the OpenVINO detector of Frigate behind the protocol of
+#    its `zmq` detector, on `frigate-detector:5555`, on the GPU of the device plugin (`gpu.intel.com/i915`, which selects the node).
+#    Set its `replicas` to 1 and the detector in `cluster.yml` (the model is the one of the image, the `model` of `cluster.yml` has to be
+#    the same: the server does not take the one Frigate offers):
+#      detectors:
+#        ov:
+#          type: zmq
+#          endpoint: tcp://frigate-detector:5555
+#      model: <the `model` of the example below>
+#    The hardware decoding (`hwaccel_args`) still needs the GPU in the pod of Frigate;
 #  - the database and the models are in the volume `frigate-config` (SQLite, the only database Frigate supports), the recordings, the clips and the
 #    exports in the folder `Frigate` of the export `media` of the NAS (claim `frigate-media` of the StorageClass `nfs-media`, app-csi-nfs, the size is
 #    not used). The export is the one of the library: Frigate deletes the oldest recordings itself, but only by the retention (`record`), it does not look at
@@ -66,6 +78,20 @@ resources:
         cameras: # the cameras (RTSP, ONVIF, HTTP) are outside the cluster: another VLAN
           toEntities: [world]
           toPorts: [554, 80, 443, 8554]
+        detector:
+          toEndpoints:
+            detector:
+              matchLabels: {app.kubernetes.io/instance: frigate, app.kubernetes.io/component: frigate-detector}
+          toPorts: [5555]
+
+    frigate-detector:
+      endpointSelector: ref:frigate-detector
+      ingress:
+        frigate:
+          fromEndpoints:
+            frigate:
+              matchLabels: {app.kubernetes.io/instance: frigate, app.kubernetes.io/component: frigate}
+          toPorts: [5555]
 
   fluxHelmReleases:
     frigate:
@@ -278,11 +304,78 @@ resources:
                       configMap:
                         name: ref:frigate-template
 
+            # the remote detector, see the header. Non root with the read only root filesystem: the render node is world readable and
+            # writable, OpenVINO writes in `$HOME`. The GPU nodes can be the containerized kubelets, which can not do the id-mapped mounts of a
+            # user namespace (`MOUNT_ATTR_IDMAP` fails on the emptyDir): `skipPodSetHostUsers`, like app-intel-gpu-plugin
+            frigate-detector:
+              replicas: 0
+              template:
+                metadata:
+                  annotations:
+                    policy.bcl.tf/skipPodSetHostUsers: "true"
+                spec:
+                  automountServiceAccountToken: false
+                  securityContext:
+                    runAsUser: 1000
+                    runAsGroup: 1000
+                  nodeSelector:
+                    kubernetes.io/arch: amd64
+                  tolerations:
+                    - key: bcl.tf/no-persistent-storage
+                      operator: Equal
+                      value: "true"
+                      effect: NoSchedule
+                  containers:
+                    frigate-detector:
+                      name: frigate-detector
+                      image: ghcr.io/blakeblackshear/frigate:0.18.4 # renovate: datasource=docker packageName=ghcr.io/blakeblackshear/frigate
+                      command: [ python3, /scripts/zmq-openvino.py ]
+                      ports:
+                        zmq:
+                          containerPort: 5555
+                      env:
+                        HOME: /tmp
+                        OPENVINO_DEVICE: GPU
+                      probe:
+                        tcpSocket:
+                          port: 5555
+                      securityContext:
+                        capabilities:
+                          drop:
+                            all: ALL
+                      resources:
+                        requests:
+                          cpu: 50m
+                          memory: 512Mi
+                        limits:
+                          memory: 2Gi
+                          gpu.intel.com/i915: 1 # the render node, given by the device plugin
+                      volumeMounts:
+                        tmp:
+                          name: tmp
+                          mountPath: /tmp
+                        scripts:
+                          name: scripts
+                          mountPath: /scripts
+                          readOnly: true
+                  volumes:
+                    tmp:
+                      name: tmp
+                      emptyDir: {}
+                    scripts:
+                      name: scripts
+                      configMap:
+                        name: ref:frigate-scripts
+
           services:
             frigate:
               ports:
                 http:
                   port: 8971
+            frigate-detector:
+              ports:
+                zmq:
+                  port: 5555
 
 expose:
   frigate:
