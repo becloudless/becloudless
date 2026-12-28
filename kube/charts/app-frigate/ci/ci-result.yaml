@@ -80,6 +80,8 @@ spec:
   dependsOn:
   - name: app-csi-nfs
     namespace: csi-nfs
+  - name: app-intel-gpu-plugin
+    namespace: intel-gpu-plugin
   driftDetection:
     mode: enabled
   healthCheckExprs:
@@ -264,8 +266,24 @@ spec:
                 version_check: false
               record:
                 enabled: true
+                continuous:
+                  days: 1
+                motion:
+                  days: 7.5
               snapshots:
                 enabled: true
+              detectors:
+                ov: # the remote detector, see the header
+                  type: zmq
+                  endpoint: tcp://frigate-detector:5555
+              model: # the model of the detector: the one of the image
+                width: 300
+                height: 300
+                input_tensor: nhwc
+                input_pixel_format: bgr
+                path: /openvino-model/ssdlite_mobilenet_v2.xml
+                labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+              cameras: {"gate":{"detect":{"height":360,"width":640},"ffmpeg":{"inputs":[{"path":"rtsp://{FRIGATE_CAMERA_USER}:{FRIGATE_CAMERA_PASSWORD}@192.168.90.11:554/Streaming/Channels/101","roles":["record"]},{"path":"rtsp://{FRIGATE_CAMERA_USER}:{FRIGATE_CAMERA_PASSWORD}@192.168.90.11:554/Streaming/Channels/102","roles":["detect"]}],"output_args":{"record":"preset-record-generic-audio-aac"}}},"yard-cam":{"ffmpeg":{"inputs":[{"path":"rtsp://{FRIGATE_YARD_CAM_USER}:{FRIGATE_YARD_CAM_PASSWORD}@192.168.90.12:8554/stream1","roles":["detect","record"]}]}}} # JSON: YAML on one line, whatever the indentation of this file when it is templated
       deployments:
         frigate:
           replicas: 1
@@ -434,7 +452,7 @@ spec:
                     name: ref:frigate-template
                   name: template
         frigate-detector:
-          replicas: 0
+          replicas: 1
           template:
             metadata:
               annotations:
