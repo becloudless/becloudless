@@ -29,6 +29,8 @@
 #    sonarr do not see it complete before (they look every minute, a torrent is held within seconds). They keep the name of the file when they import it
 #    (their naming is `{Original Filename}`, see `connect` of app-radarr and app-sonarr). Not summed: the files that are not videos (`FILES`), the ones of
 #    an archive (the apps extract them), the ones that have a sum already (`<name>-<8 hex>.<ext>`).
+#    A torrent that comes back from a restart of qBittorrent with the names it had before the rename (qBittorrent did not save it) is `missingFiles`
+#    and never complete: `fim-sweep` gives it the names of its files on the disk (`<name>-<8 hex>.<ext>` of the same size) and rechecks it.
 #    qBittorrent does not run a program when a torrent finishes (`[AutoRun]`, disabled below): the web UI froze while it started one, waiting on the NFS;
 #  - the peers come and go through the edge nodes (app `edge`, to deploy with it, with `egress.node`), and only through them:
 #    - in: the edge nodes publish the port 6881 (TCP and UDP) and `edge` sends it to the Service `qbittorrent` (the peers connect to the public
