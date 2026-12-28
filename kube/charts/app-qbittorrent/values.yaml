@@ -17,7 +17,8 @@
 #    downloads in it with a copy made by the server (a move of the SSD to the disks, nothing goes through the network), the torrent keeps seeding
 #    from here. They register as the categories `radarr` and `sonarr` of this client (see `connect` of app-radarr and app-sonarr);
 #  - the SSD holds everything that seeds: the container `free-space` (`files/free-space.py`) removes the oldest finished torrents, with their files,
-#    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones finished for less than `MIN_AGE_HOURS` (the time to import them).
+#    while the free space of the downloads is under `MIN_FREE_GB`. It leaves the ones that radarr and sonarr can see (finished, and out of the category
+#    `<category>-hashing` below) for less than `MIN_AGE_HOURS` (the time to import them): the time held for the checksum does not count.
 #    Limit the downloads in progress (the whole size of each one is on the SSD) in the web UI (BitTorrent, Torrent Queueing) to keep them from
 #    filling it before anything is old enough: the chart does not set it;
 #  - the checksum is in the name of the video files they import: the container `fim-sweep` (`files/fim-finished.py`) looks every
@@ -198,7 +199,7 @@ resources:
                       env:
                         PYTHONUNBUFFERED: "1"
                         MIN_FREE_GB: "100"
-                        MIN_AGE_HOURS: "1" # the time for radarr and sonarr to import a finished torrent
+                        MIN_AGE_HOURS: "1" # the time for radarr and sonarr to import a torrent, from when they can see it
                       securityContext:
                         runAsUser: 1000
                         runAsGroup: 1000
