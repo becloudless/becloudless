@@ -4,14 +4,14 @@
 #  - spam-filter-rules.json.gz: the rules of the spam filter (`spamFilterRulesUrl`);
 #  - origin-asn-*.csv, user-country-*.csv: the ASN and country tables of the IPs (`asnUrls` and `geoUrls`), the default source of Stalwart. They change every
 #    day, the image is built again every week (.github/workflows/docker-assets.yaml).
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS fetch
+FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS fetch
 
-RUN apk add --no-cache curl=8.23.0-r0 unzip=6.0-r16
+RUN apk add --no-cache curl=8.24.0-r0 unzip=6.0-r16
 
 # renovate: datasource=github-releases depName=stalwartlabs/webui
 ARG WEBUI_VERSION=v2.1.3
 # renovate: datasource=github-releases depName=stalwartlabs/spam-filter
-ARG SPAM_FILTER_VERSION=v3.0.7
+ARG SPAM_FILTER_VERSION=v3.0.8
 # the release `latest` is replaced by its publisher with the new tables: there is no version to pin
 ARG IP_LOCATION_DB_URL=https://github.com/sapics/ip-location-db/releases/download/latest
 
@@ -34,6 +34,6 @@ RUN set -eu; \
     done; \
     chmod 0444 /assets/*
 
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 
 COPY --from=fetch /assets /assets

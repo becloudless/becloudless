@@ -3,9 +3,9 @@
 # The apps are behind the login of authelia: the logo of a tile can not be the favicon of the app (a user that has no access to the app, whose tile
 # is greyed out, would not see it). The logos are files of Homer itself, which has no login, and no third party sees the browsers.
 # The names are the ones of the tiles of app-homer (`logo: assets/logos/<app>.svg`). Not an app of the icons: whoami (the tile has a font icon).
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS fetch
+FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS fetch
 
-RUN apk add --no-cache curl=8.23.0-r0
+RUN apk add --no-cache curl=8.24.0-r0
 
 # The icons of https://github.com/homarr-labs/dashboard-icons (Apache-2.0, the logos belong to their projects), at a commit: the icons of a
 # branch change without notice.
@@ -65,6 +65,6 @@ RUN set -eu; \
     chmod 0755 /logos; \
     chmod 0644 /logos/*
 
-FROM b4bz/homer:v26.11.4
+FROM b4bz/homer:v26.12.3
 
 COPY --from=fetch /logos /www/assets/logos

@@ -1,6 +1,6 @@
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 
-RUN apk add --no-cache haproxy=3.4.10-r0 upx=5.2.0-r0 && upx  /usr/sbin/haproxy && apk del upx
+RUN apk add --no-cache haproxy=3.4.11-r0 upx=5.3.1-r0 && upx  /usr/sbin/haproxy && apk del upx
 
 USER 100:101
 

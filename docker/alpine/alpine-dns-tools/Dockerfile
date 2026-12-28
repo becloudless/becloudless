@@ -1,3 +1,3 @@
-FROM alpine:3.24.4
+FROM alpine:3.25.1
 
-RUN apk add --no-cache bind-tools=9.20.30-r0 curl=8.23.0-r0
+RUN apk add --no-cache bind-tools=9.20.30-r1 curl=8.24.0-r0

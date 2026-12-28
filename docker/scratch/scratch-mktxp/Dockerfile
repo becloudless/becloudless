@@ -2,11 +2,11 @@
 # MKTXP can not use, compiled files only, the standard library in a zip. Mount its configuration (mktxp.conf, _mktxp.conf) in
 # /etc/mktxp. The packages of the target platform are installed in a folder, nothing of them runs: no emulation is needed,
 # the python of the builder (the same version) compiles the files.
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS builder
+FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS builder
 ARG TARGETARCH
 # renovate: datasource=pypi depName=mktxp
 ARG MKTXP_VERSION=2.2.0
-RUN apk add --no-cache ca-certificates-bundle=20261020-r0 lddtree=1.27-r0 py3-pip=26.1.2-r1 python3=3.14.11-r0 zip=3.0-r13 && \
+RUN apk add --no-cache ca-certificates-bundle=20261020-r0 lddtree=1.27-r0 py3-pip=26.2.1-r1 python3=3.14.11-r0 zip=3.0-r13 && \
     case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac && \
     apk add --no-cache --root /pkg --initdb --no-scripts --arch "$arch" --keys-dir "/usr/share/apk/keys/$arch" \
         --repositories-file /etc/apk/repositories python3=3.14.11-r0 && \

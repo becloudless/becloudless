@@ -4,7 +4,7 @@
 ARG SSO_PLUGIN_VERSION=4.0.0.4
 ARG SSO_PLUGIN_MD5=1e7908585ebee256203a0869dcdfbaf8
 
-FROM --platform=$BUILDPLATFORM alpine:3.24.4 AS fetch
+FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS fetch
 
 # the architecture of the image (amd64, arm64): the client of ffmpeg-over-ip is the one of the release for it
 ARG TARGETARCH
