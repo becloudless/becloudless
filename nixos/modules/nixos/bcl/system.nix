@@ -80,12 +80,6 @@ in {
     # outside of the gate: the group modules (that set the role) read it, the gate reads the role
     { bcl.group.name = cfg.group; }
     (lib.mkIf cfg.enable {
-    bcl.users.syncthing = lib.mkIf (cfg.sopsFile != null) (
-      lib.mapAttrs (_: _: {
-        sopsFile = lib.mkDefault cfg.sopsFile;
-      }) config.bcl.users.users
-    );
-
     environment.etc."bcl/config.yaml".source =
       (pkgs.formats.yaml { }).generate "bcl-config.yaml" {
         repository = cfg.repository;

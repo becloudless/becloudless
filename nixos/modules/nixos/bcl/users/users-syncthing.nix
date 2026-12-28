@@ -1,19 +1,18 @@
-{ config, lib, inputs, ... }:
+{ config, lib, pkgs, inputs, ... }:
 
 let
   nixosConfig = config;
   stUsers = lib.filterAttrs (_: u: u.enable) config.bcl.users.syncthing;
+  # the ssh host key is shared by the machines of a group: the hostname makes the identity unique per machine
+  certGenerator = pkgs.writers.writePython3 "bcl-syncthing-cert" {
+    libraries = [ pkgs.python3Packages.cryptography ];
+  } (builtins.readFile ./syncthing-cert.py);
 in
 {
   options.bcl.users.syncthing = lib.mkOption {
     type = lib.types.attrsOf (lib.types.submodule {
       options = {
         enable = lib.mkEnableOption "Enable syncthing for this user";
-        sopsFile = lib.mkOption {
-          type = lib.types.nullOr lib.types.path;
-          default = null;
-          description = "Path to the sops secrets file containing the syncthing cert and key.";
-        };
         remote = lib.mkOption {
           type = lib.types.submodule {
             options = {
@@ -43,23 +42,26 @@ in
   };
 
   config = {
-    assertions = lib.mapAttrsToList (name: ucfg: {
-      assertion = ucfg.sopsFile != null;
-      message = "bcl.users.syncthing.${name}.sopsFile must be set.";
+    # the syncthing identity is derived from the ssh host key, the hostname and the user: the device ID is stable across
+    # reinstalls, without a cert to store in the secrets of each machine
+    systemd.services = lib.mapAttrs' (name: ucfg: lib.nameValuePair "bcl-syncthing-cert-${name}" {
+      description = "Derive the syncthing cert of ${name} from the ssh host key";
+      wantedBy = [ "multi-user.target" ];
+      before = [ "home-manager-${name}.service" "systemd-user-sessions.service" ];
+      unitConfig.ConditionPathExists = "/nix/etc/ssh/ssh_host_ed25519_key";
+      serviceConfig.Type = "oneshot";
+      serviceConfig.RemainAfterExit = true;
+      script = ''
+        umask 077
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        ${certGenerator} /nix/etc/ssh/ssh_host_ed25519_key ${lib.escapeShellArg "${nixosConfig.networking.hostName}:${name}"} "$tmp"
+        dir=/nix/home/${name}/.local/state/syncthing
+        install -d -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0700 "$dir"
+        install -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0644 "$tmp/cert.pem" "$dir/cert.pem"
+        install -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0600 "$tmp/key.pem" "$dir/key.pem"
+      '';
     }) stUsers;
-
-    sops.secrets = lib.mkMerge (lib.mapAttrsToList (name: ucfg: {
-      "users.${name}.syncthing.cert" = {
-        owner = name;
-        sopsFile = ucfg.sopsFile;
-        path = "/nix/home/${name}/.local/state/syncthing/cert.pem";
-      };
-      "users.${name}.syncthing.key" = {
-        owner = name;
-        sopsFile = ucfg.sopsFile;
-        path = "/nix/home/${name}/.local/state/syncthing/key.pem";
-      };
-    }) stUsers);
 
     home-manager.users = lib.mapAttrs (name: ucfg: { lib, ... }: {
       services.syncthing = {
