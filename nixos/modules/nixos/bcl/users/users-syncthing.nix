@@ -42,27 +42,6 @@ in
   };
 
   config = {
-    # the syncthing identity is derived from the ssh host key, the hostname and the user: the device ID is stable across
-    # reinstalls, without a cert to store in the secrets of each machine
-    systemd.services = lib.mapAttrs' (name: ucfg: lib.nameValuePair "bcl-syncthing-cert-${name}" {
-      description = "Derive the syncthing cert of ${name} from the ssh host key";
-      wantedBy = [ "multi-user.target" ];
-      before = [ "home-manager-${name}.service" "systemd-user-sessions.service" ];
-      unitConfig.ConditionPathExists = "/nix/etc/ssh/ssh_host_ed25519_key";
-      serviceConfig.Type = "oneshot";
-      serviceConfig.RemainAfterExit = true;
-      script = ''
-        umask 077
-        tmp=$(mktemp -d)
-        trap 'rm -rf "$tmp"' EXIT
-        ${certGenerator} /nix/etc/ssh/ssh_host_ed25519_key ${lib.escapeShellArg "${nixosConfig.networking.hostName}:${name}"} "$tmp"
-        dir=/nix/home/${name}/.local/state/syncthing
-        install -d -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0700 "$dir"
-        install -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0644 "$tmp/cert.pem" "$dir/cert.pem"
-        install -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0600 "$tmp/key.pem" "$dir/key.pem"
-      '';
-    }) stUsers;
-
     home-manager.users = lib.mapAttrs (name: ucfg: { lib, ... }: {
       services.syncthing = {
         enable = true;
@@ -103,6 +82,27 @@ in
 
     # TODO this is gnome specific
     system.activationScripts = lib.mkMerge (lib.mapAttrsToList (name: ucfg: {
+      # the syncthing identity is derived from the ssh host key, the hostname and the user: the device ID is stable across
+      # reinstalls, without a cert to store in the secrets of each machine.
+      # An activation script and not a service: on a switch, the restarted units (home-manager, then syncthing) start before
+      # the new units, syncthing would start without its cert.
+      "bcl-syncthing-cert-${name}" = {
+        deps = [ "users" "groups" "createPersistentStorageDirs" ];
+        text = ''
+          if [ -f /nix/etc/ssh/ssh_host_ed25519_key ]; then
+            (
+              umask 077
+              tmp=$(mktemp -d)
+              trap 'rm -rf "$tmp"' EXIT
+              ${certGenerator} /nix/etc/ssh/ssh_host_ed25519_key ${lib.escapeShellArg "${nixosConfig.networking.hostName}:${name}"} "$tmp"
+              dir=/nix/home/${name}/.local/state/syncthing
+              install -d -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0700 "$dir"
+              install -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0644 "$tmp/cert.pem" "$dir/cert.pem"
+              install -o ${name} -g ${nixosConfig.users.users.${name}.group} -m 0600 "$tmp/key.pem" "$dir/key.pem"
+            )
+          fi
+        '';
+      };
       "accountsservice-icon-${name}" = {
         text = ''
           mkdir -p /var/lib/AccountsService/{icons,users}
