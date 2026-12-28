@@ -275,6 +275,14 @@ spec:
     - ports:
       - port: "9090"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: pushprox-auth
+        k8s:io.kubernetes.pod.namespace: pushprox
+    toPorts:
+    - ports:
+      - port: "9090"
+        protocol: TCP
 ---
 # Source: app-flux/templates/loader.yaml
 apiVersion: cilium.io/v2
@@ -375,6 +383,20 @@ spec:
       name: source-controller
       namespace: flux-system
   - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: anything
+      spec:
+        template:
+          metadata:
+            annotations:
+              vpa.bcl.tf/skip: "true"
+    target:
+      kind: Deployment
+      name: image-reflector-controller
+      namespace: flux-system
+  - patch: |-
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --concurrent=10
@@ -433,6 +455,8 @@ spec:
       kind: Deployment
       metadata:
         name: anything
+        annotations:
+          vpa.bcl.tf/min-memory: 512Mi
       spec:
         template:
           spec:

@@ -9,7 +9,12 @@
 # The workload sets annotations to change its VPA:
 #  - `vpa.bcl.tf/update-mode`: the `updateMode` of the VPA (`Off` to only recommend, `Initial` to size the pods when they are created,
 #    `InPlace`, `InPlaceOrRecreate`, `Recreate`), `InPlaceOrRecreate` (`InPlace` for a DaemonSet) by default;
-#  - `vpa.bcl.tf/skip: "true"`: no VPA, e.g. a chart that ships its own for the workload (a workload must not have two).
+#  - `vpa.bcl.tf/skip: "true"`: no VPA, e.g. a chart that ships its own for the workload (a workload must not have two);
+#  - `vpa.bcl.tf/min-memory`: the smallest memory request of its containers (`minAllowed`), for a workload whose usage does not show
+#    what it needs: the memory limit is 1.5 times the request, and a process whose files (its binary, a cache) do not fit under it is
+#    slowed down by their eviction and fails its probes, without an OOM kill to raise the recommendation;
+#  - `vpa.bcl.tf/max-memory`: the largest memory request of its containers (`maxAllowed`), for a workload whose usage shows more
+#    than it needs: the working set counts the cache of the files read or written again, which the kernel can give back.
 # The VPAs are generated for the workloads that exist when the policy is created, kept in sync with the policy, deleted with their
 # workload, and kept (with their history, `VerticalPodAutoscalerCheckpoint`) if the policy is deleted.
 # `Ignore`: a Kyverno outage must not block the creation of workloads. A workload created meanwhile has its VPA the next time it is updated.
@@ -65,3 +70,6 @@ rules:
               - containerName: "*"
                 controlledValues: __VPA_CONTROLLED_VALUES__
                 controlledResources: "{{ (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory') | split(@, ',') }}"
+                minAllowed:
+                  memory: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/min-memory\" || '0' }}"
+                maxAllowed: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/max-memory\" && {memory: request.object.metadata.annotations.\"vpa.bcl.tf/max-memory\"} || `{}` }}"

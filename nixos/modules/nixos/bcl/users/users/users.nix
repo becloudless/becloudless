@@ -159,6 +159,7 @@ in
             ".cache"
             ".local/share/docker"                   # for rootless docker
             ".local/state/wireplumber"              # audio setup
+            ".local/state/keepassxc"                # since keepassxc 2.8, the local settings (last databases, key files...)
             ".local/share/com.unicornsonlsd.finamp"
             ".local/share/jellyfin-desktop"
             ".config/Element"

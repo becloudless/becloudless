@@ -6,7 +6,7 @@ FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS builder
 ARG TARGETARCH
 # renovate: datasource=pypi depName=mktxp
 ARG MKTXP_VERSION=2.2.0
-RUN apk add --no-cache python3 py3-pip lddtree zip ca-certificates-bundle && \
+RUN apk add --no-cache ca-certificates-bundle lddtree py3-pip python3 zip && \
     case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac && \
     apk add --no-cache --root /pkg --initdb --no-scripts --arch "$arch" --keys-dir "/usr/share/apk/keys/$arch" \
         --repositories-file /etc/apk/repositories python3 && \

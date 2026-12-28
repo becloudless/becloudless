@@ -5,7 +5,7 @@ ARG TARGETOS
 ARG TARGETARCH
 # renovate: datasource=github-releases depName=becloudless/switchkit
 ARG SWITCHKIT_VERSION=v0.0.7
-RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl && \
+RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl=4.2.4-1.1 && \
     git clone --depth 1 --branch "$SWITCHKIT_VERSION" https://github.com/becloudless/switchkit /src && \
     cd /src && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /switchkit-exporter ./prometheus-exporter && \

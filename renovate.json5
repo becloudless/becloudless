@@ -12,5 +12,27 @@
       ],
       minimumReleaseAge: null
     },
+    {
+      description: "distribution repositories drop a version when they publish the next one: the image does not build anymore with the old one",
+      matchDatasources: ["deb"],
+      minimumReleaseAge: null,
+    },
+    {
+      matchDatasources: ["deb"],
+      registryUrls: [
+        "https://deb.debian.org/debian?suite=trixie&components=main&binaryArch=amd64",
+        "https://deb.debian.org/debian?suite=trixie-updates&components=main&binaryArch=amd64",
+        "https://security.debian.org/debian-security?suite=trixie-security&components=main&binaryArch=amd64",
+      ],
+    },
+    {
+      matchDatasources: ["deb"],
+      matchFileNames: ["docker/ubuntu/**"],
+      registryUrls: [
+        "https://archive.ubuntu.com/ubuntu?suite=resolute&components=main,universe,multiverse&binaryArch=amd64",
+        "https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main,universe,multiverse&binaryArch=amd64",
+        "https://archive.ubuntu.com/ubuntu?suite=resolute-security&components=main,universe,multiverse&binaryArch=amd64",
+      ],
+    },
   ]
 }

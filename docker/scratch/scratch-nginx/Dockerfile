@@ -5,7 +5,7 @@ ARG TARGETARCH
 RUN apk add --no-cache lddtree upx && \
     case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac && \
     apk add --no-cache --root /pkg --initdb --no-scripts --arch "$arch" --keys-dir "/usr/share/apk/keys/$arch" \
-        --repositories-file /etc/apk/repositories nginx nginx-mod-stream busybox && \
+        --repositories-file /etc/apk/repositories busybox nginx nginx-mod-stream && \
     for f in $(lddtree -R /pkg/ -l /usr/sbin/nginx /usr/lib/nginx/modules/ngx_stream_module.so /bin/busybox | sort -u); do \
         mkdir -p "/out$(dirname "${f#/pkg}")" && cp -a "$f" "/out${f#/pkg}" || exit 1; done && \
     upx --best --lzma /out/usr/sbin/nginx /out/bin/busybox && \

@@ -4,7 +4,7 @@ ARG TARGETOS
 ARG TARGETARCH
 # renovate: datasource=github-releases depName=nginx/nginx-prometheus-exporter
 ARG NGINX_EXPORTER_VERSION=v1.5.5
-RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl && \
+RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl=4.2.4-1.1 && \
     git clone --depth 1 --branch "$NGINX_EXPORTER_VERSION" https://github.com/nginx/nginx-prometheus-exporter /src && \
     cd /src && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \

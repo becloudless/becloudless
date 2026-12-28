@@ -1,10 +1,12 @@
 terraform {
   required_providers {
     gitea = {
-      source = "go-gitea/gitea"
+      source  = "go-gitea/gitea"
+      version = "~> 0.8"
     }
     external = {
-      source = "hashicorp/external"
+      source  = "hashicorp/external"
+      version = "~> 2.3"
     }
   }
 }

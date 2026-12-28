@@ -22,6 +22,7 @@
   src = fetchFromGitHub {
     owner = "orangepi-xunlong";
     repo = "linux-orangepi";
+    # renovate-digest: depName=orangepi-xunlong/linux-orangepi branch=orange-pi-6.1-rk35xx
     rev = "752c0d0a12fdce201da45852287b48382caa8c0f";
     hash = "sha256-tVu/3SF/+s+Z6ytKvuY+ZwqsXUlm40yOZ/O5kfNfUYc=";
   };

@@ -70,7 +70,7 @@ setup:
   # Before the first run of `stalwart-setup` Stalwart tries to download them anyway: it needs up to a minute to start, and has no web UI until the
   # restart that follows the plan.
   assets:
-    image: ghcr.io/becloudless/stalwart-assets:latest # rebuilt every week with the new tables: `latest` is pulled at every start
+    image: ghcr.io/becloudless/stalwart-assets:1.261225.2216 # renovate: versioning=loose
   assetsPlan:
     - {"@type": upsert, object: Application, matchOn: [description], value: {web: {description: Stalwart Web Interface, resourceUrl: "file:///assets/webui.zip", unpackDirectory: /var/lib/stalwart/webui, urlPrefix: {/admin: true, /account: true}}}}
     - {"@type": update, object: SpamSettings, value: {spamFilterRulesUrl: "file:///assets/spam-filter-rules.json.gz"}}

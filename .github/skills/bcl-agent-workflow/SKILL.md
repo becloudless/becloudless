@@ -9,7 +9,8 @@ These rules come from the maintainer and apply to every bcl based repository. To
 [bcl-nixos](../bcl-nixos/SKILL.md), [bcl-kube-charts](../bcl-kube-charts/SKILL.md),
 [bcl-kube-operations](../bcl-kube-operations/SKILL.md), [bcl-host-debugging](../bcl-host-debugging/SKILL.md),
 [bcl-base-chart-internals](../bcl-base-chart-internals/SKILL.md), [bcl-app-charts](../bcl-app-charts/SKILL.md),
-[bcl-virtualization](../bcl-virtualization/SKILL.md), [bcl-tv-role](../bcl-tv-role/SKILL.md).
+[bcl-virtualization](../bcl-virtualization/SKILL.md), [bcl-tv-role](../bcl-tv-role/SKILL.md),
+[bcl-maintenance](../bcl-maintenance/SKILL.md) (CI failures, Renovate, releases, stale branches).
 Code style (naming, comments, refactoring) is in `AGENTS.md` and `CONTRIBUTING.md`: read them too.
 
 ## Hard rules
@@ -51,6 +52,8 @@ When a remote command needs a sudo password (`ssh -t host 'sudo ...'`):
 Batch what needs sudo into one command so the user types the password once.
 
 ## Shell and tool pitfalls (zsh)
+
+- `ssh-keyscan` prints `# host:port SSH-2.0-...` banner lines with the keys: drop them (`grep -v '^#'`) before taking a field, else the "key" compared is the OpenSSH version and every host looks identical. Compare age recipients (`ssh-to-age`) with `.sops.yaml` to cross-check.
 
 - Never use `path` (lower case) as a variable or loop name in zsh: it is tied to `$PATH` and silently breaks every command. Use `p`, `item`, `entry`. Recovery on NixOS: `source /etc/set-environment`.
 - `curl` can be a shell function (grc wrapper) that hangs in scripts: use `command curl`. Add `--compressed` when the response is gzip.

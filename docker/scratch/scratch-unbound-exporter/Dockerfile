@@ -5,7 +5,7 @@ ARG TARGETOS
 ARG TARGETARCH
 # renovate: datasource=github-releases depName=letsencrypt/unbound_exporter
 ARG UNBOUND_EXPORTER_VERSION=v0.6.0
-RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl && \
+RUN apt-get update && apt-get install -y --no-install-recommends upx-ucl=4.2.4-1.1 && \
     git clone --depth 1 --branch "$UNBOUND_EXPORTER_VERSION" https://github.com/letsencrypt/unbound_exporter /src && \
     cd /src && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /unbound_exporter . && \

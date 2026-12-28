@@ -8,6 +8,7 @@
     src = fetchFromGitHub {
         owner = "orangepi-xunlong";
         repo = "firmware";
+        # renovate-digest: depName=orangepi-xunlong/firmware branch=master
         rev = "76ead17a1770459560042a9a7c43fe615bbce5e7";
         hash = "sha256-mltaup92LTGbuCXeGTMdoFloX3vZRbaUFVbh6lwveFs=";
     };

@@ -143,18 +143,21 @@ spec:
           data:
             fim-finished.py: |-
               #!/usr/bin/env python3
-              # Run by qBittorrent when a torrent finishes (`[AutoRun]` of its configuration), and with `--sweep` by the container `fim-sweep` for the
-              # finished torrents the hook missed (it failed, or the pod stopped while it ran), see the header of the values of the chart app-qbittorrent.
+              # Run by the container `fim-sweep`, see the header of the values of the chart app-qbittorrent.
               # Puts the checksum of the video files of the torrents of the categories of the apps in their names: `<name>-<sum>.<ext>`, the
               # `filename` strategy of fim (https://github.com/becloudless/file-integrity-manager). The files are renamed by qBittorrent (WebUI API), not
-              # on the disk: the torrent goes on seeding them. The torrent is moved to the category `<category>-hashing` while it is done, the apps
-              # do not see it complete before.
-              import fcntl
+              # on the disk: the torrent goes on seeding them. The torrent is moved to the category `<category>-hashing` as soon as it is finished and
+              # until it is done, the apps do not see it complete before.
+              # qBittorrent must not run it (`[AutoRun]`): the thread that serves the web UI and the API would wait for a child that first flushes
+              # the open files of the NFS, both froze when a write to the NAS never completed.
+              import glob
               import json
+              import math
               import os
+              import queue
               import re
               import subprocess
-              import sys
+              import threading
               import time
               import urllib.error
               import urllib.parse
@@ -167,17 +170,12 @@ spec:
               HOLD = "-hashing"
               CATEGORIES = os.environ.get("CATEGORIES", "").split()
               FILES = re.compile(os.environ.get("FILES", r"\.(mkv|mp4|m4v|avi|mov|wmv|mpg|mpeg|ts|m2ts|webm)$"), re.I)
-              SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "600"))
-              LOCK_PATH = "/fim/lock"
+              SWEEP_INTERVAL_SECONDS = int(os.environ.get("SWEEP_INTERVAL_SECONDS", "5"))  # radarr and sonarr look at the finished torrents every minute
+              RETRY_SECONDS = 600  # for a torrent with a file that could not be summed
 
 
               def log(message):
-                  # the program has no output, qBittorrent runs it detached: the log of the container is the stdout of the process 1
-                  try:
-                      with open("/proc/1/fd/1", "w") as out:
-                          out.write(f"fim: {message}\n")
-                  except OSError:
-                      print(f"fim: {message}", file=sys.stderr)
+                  print(f"fim: {message}", flush=True)
 
 
               def api(path, params, post=False):
@@ -206,73 +204,126 @@ spec:
                   return category[: -len(HOLD)] if category.endswith(HOLD) else category
 
 
-              def main(torrent_id):
+              def hold(torrent_id, category):
+                  try:
+                      api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
+                  except urllib.error.HTTPError as e:
+                      if e.code != 409:  # exists
+                          raise
+                  api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
+
+
+              def restore_renamed(torrent):
+                  """A torrent whose files were renamed but that came back with their old names (qBittorrent restarted before it saved the rename) is
+                  `missingFiles` and is never complete again: gives its files the names they have on the disk (`<name>-<sum>.<ext>`, the only file of that
+                  size), libtorrent only changes the name of a file that does not exist, and has it rechecked. True when it is rechecked."""
+                  torrent_id, renamed = torrent["hash"], {}
+                  for f in json.loads(api("torrents/files", {"hash": torrent_id})):
+                      path = os.path.join(torrent["save_path"], f["name"])
+                      if os.path.exists(path) or not FILES.search(f["name"]) or SUM.search(os.path.splitext(f["name"])[0]):
+                          continue
+                      root, ext = os.path.splitext(path)
+                      summed = [p for p in glob.glob(glob.escape(root) + "-" + "[0-9a-fA-F]" * 8 + glob.escape(ext)) if os.path.getsize(p) == f["size"]]
+                      if len(summed) != 1:
+                          return False
+                      renamed[f["name"]] = os.path.join(os.path.dirname(f["name"]), os.path.basename(summed[0]))
+                  if not renamed:
+                      return False
+                  for name, new in renamed.items():
+                      api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
+                      log(f"{torrent['name']}: {name} -> {new}, found on the disk")
+                  api("torrents/recheck", {"hashes": torrent_id}, post=True)
+                  return True
+
+
+              def sum_torrent(torrent_id):
+                  """Sums the files of a torrent and releases it, False when a file is left without its sum."""
                   torrent = torrent_info(torrent_id)
-                  if torrent is None or base_category(torrent["category"]) not in CATEGORIES:
-                      return
-                  # in a hold category it is hashed by another run, or was left there by one that was killed: only the lock tells
-                  if not torrent["category"].endswith(HOLD) and not files_to_sum(torrent_id):
-                      return
-
-                  # one torrent at a time, the files are read over the network
-                  with open(LOCK_PATH, "w") as lock:
-                      fcntl.flock(lock, fcntl.LOCK_EX)
-                      torrent = torrent_info(torrent_id)  # what the run that held the lock did
-                      category = base_category(torrent["category"])
-                      todo = files_to_sum(torrent_id)
-                      if not todo:
-                          if torrent["category"] != category:
-                              api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
-                              log(f"{torrent['name']}: released from {torrent['category']}")
-                          return
-                      try:
-                          api("torrents/createCategory", {"category": category + HOLD, "savePath": ""}, post=True)
-                      except urllib.error.HTTPError as e:
-                          if e.code != 409:  # exists
-                              raise
-                      api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
-                      try:
-                          for name in todo:
-                              try:
-                                  root, ext = os.path.splitext(name)
-                                  new = f"{root}-{sum_of(os.path.join(torrent['save_path'], name))}{ext}"
-                                  api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
-                                  log(f"{torrent['name']}: {name} -> {new}")
-                              except (subprocess.CalledProcessError, IndexError, urllib.error.URLError) as e:
-                                  log(f"{torrent['name']}: {name}: not renamed: {e}")
-                      finally:
-                          # whatever happened the apps import the torrent
+                  if torrent is None:
+                      return True
+                  category = base_category(torrent["category"])
+                  done = True
+                  try:
+                      for name in files_to_sum(torrent_id):
+                          try:
+                              root, ext = os.path.splitext(name)
+                              new = f"{root}-{sum_of(os.path.join(torrent['save_path'], name))}{ext}"
+                              api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
+                              log(f"{torrent['name']}: {name} -> {new}")
+                          except (subprocess.CalledProcessError, IndexError, urllib.error.URLError) as e:
+                              log(f"{torrent['name']}: {name}: not renamed: {e}")
+                              done = False
+                  finally:
+                      # whatever happened the apps import the torrent
+                      if torrent["category"] != category:
                           api("torrents/setCategory", {"hashes": torrent_id, "category": category}, post=True)
+                  return done
 
 
-              def sweep():
-                  for torrent in json.loads(api("torrents/info", {"filter": "completed"})):
-                      if base_category(torrent["category"]) not in CATEGORIES:
+              def hasher(todo, next_look):
+                  # one torrent at a time, the files are read over the network
+                  while True:
+                      torrent_id = todo.get()
+                      try:
+                          done = sum_torrent(torrent_id)
+                      except Exception as e:
+                          log(f"{torrent_id}: {e!r}")
+                          done = False
+                      if not done:
+                          next_look[torrent_id] = time.monotonic() + RETRY_SECONDS
+
+
+              def watch(todo, next_look):
+                  """Holds the finished torrents that have files to sum and queues them for the hasher, without waiting for it."""
+                  for torrent in json.loads(api("torrents/info", {"filter": "errored"})):  # `missingFiles` is in it
+                      if torrent["state"] == "missingFiles" and base_category(torrent["category"]) in CATEGORIES:
+                          try:
+                              restore_renamed(torrent)
+                          except Exception as e:  # the next torrent is still done
+                              log(f"{torrent['name']}: {e!r}")
+                  completed = json.loads(api("torrents/info", {"filter": "completed"}))
+                  for torrent_id in set(next_look) - {t["hash"] for t in completed}:  # removed, or checked again
+                      next_look.pop(torrent_id, None)
+                  for torrent in completed:
+                      torrent_id = torrent["hash"]
+                      category = base_category(torrent["category"])
+                      if category not in CATEGORIES or time.monotonic() < next_look.get(torrent_id, 0):
                           continue
                       try:
-                          main(torrent["hash"])
+                          if torrent["category"] == category:
+                              if not files_to_sum(torrent_id):
+                                  next_look[torrent_id] = math.inf
+                                  continue
+                              hold(torrent_id, category)
+                          # in a hold category: just held, or left there by a container that stopped
+                          if torrent["state"] != "moving":  # its files are not at `save_path` yet
+                              next_look[torrent_id] = math.inf
+                              todo.put(torrent_id)
                       except Exception as e:  # the next torrent is still done
                           log(f"{torrent['name']}: {e!r}")
 
 
+              def main():
+                  todo, next_look = queue.Queue(), {}  # next_look: when a torrent is looked at again, never once summed
+                  threading.Thread(target=hasher, args=(todo, next_look), daemon=True).start()
+                  while True:
+                      try:
+                          watch(todo, next_look)
+                      except Exception as e:  # qBittorrent is not up yet, or restarts
+                          log(f"{e!r}")
+                      time.sleep(SWEEP_INTERVAL_SECONDS)
+
+
               if __name__ == "__main__":
-                  if sys.argv[1:] == ["--sweep"]:
-                      while True:
-                          try:
-                              sweep()
-                          except Exception as e:  # qBittorrent is not up yet, or restarts
-                              log(f"sweep: {e!r}")
-                          time.sleep(SWEEP_INTERVAL_SECONDS)
-                  try:
-                      main(sys.argv[1])
-                  except Exception as e:  # nothing reads the status of the program
-                      log(f"{sys.argv[1:]}: {e!r}")
-                      sys.exit(1)
+                  main()
             free-space.py: |-
               #!/usr/bin/env python3
               # Run by the container `free-space` of the pod, see the header of the values of the chart app-qbittorrent.
               # When the free space of the save path is under `MIN_FREE_GB`, removes the oldest finished torrents with their files until it is over it again.
               # A torrent that uploads is left (a peer would lose the file): a later check removes it once its upload has stopped.
+              # The apps see a torrent only once fim has released it (`-hashing`, see fim-finished.py), which can be hours after it finished: its age is
+              # counted from the first check that sees it finished and out of the hold category, not from `completion_on`. They are kept in memory: after a
+              # restart every torrent is given `MIN_AGE_HOURS` again (one released just before it could be removed under an import otherwise).
               import json
               import os
               import sys
@@ -308,27 +359,39 @@ spec:
                   return torrent["upspeed"] > 0
 
 
-              def removable_torrents_oldest_first():
+              def releasable_torrents(released_at):
+                  """The finished torrents out of the hold category; records in `released_at` (by hash) when each one was first seen there."""
                   now = time.time()
-                  finished_torrents = json.loads(api("torrents/info", {"filter": "completed"}))
+                  finished_torrents = [
+                      torrent for torrent in json.loads(api("torrents/info", {"filter": "completed"}))
+                      if torrent["completion_on"] > 0 and not torrent["category"].endswith(HASHING_SUFFIX)
+                  ]
+                  hashes = {torrent["hash"] for torrent in finished_torrents}
+                  for torrent_id in set(released_at) - hashes:  # removed, or held again
+                      del released_at[torrent_id]
+                  for torrent_id in hashes:
+                      released_at.setdefault(torrent_id, now)
+                  return finished_torrents
+
+
+              def removable_torrents_oldest_first(finished_torrents, released_at):
+                  now = time.time()
                   removable_torrents = [
                       torrent for torrent in finished_torrents
-                      if torrent["completion_on"] > 0
-                      and now - torrent["completion_on"] >= MIN_AGE_SECONDS
-                      and not torrent["category"].endswith(HASHING_SUFFIX)
-                      and not is_uploading(torrent)
+                      if now - released_at[torrent["hash"]] >= MIN_AGE_SECONDS and not is_uploading(torrent)
                   ]
                   return sorted(removable_torrents, key=lambda torrent: torrent["completion_on"])
 
 
-              def free_space_once():
+              def free_space_once(released_at):
+                  finished_torrents = releasable_torrents(released_at)  # at each check, to see a torrent as soon as it is released
                   free = free_bytes()
                   if free >= MIN_FREE_BYTES:
                       return
                   log(f"{free / 1024**3:.1f} GB free, under {MIN_FREE_BYTES / 1024**3:.1f} GB")
-                  for torrent in removable_torrents_oldest_first():
+                  for torrent in removable_torrents_oldest_first(finished_torrents, released_at):
                       current = json.loads(api("torrents/info", {"hashes": torrent["hash"]}))
-                      if not current or is_uploading(current[0]):  # it may have started to upload since the list
+                      if not current or is_uploading(current[0]) or current[0]["category"].endswith(HASHING_SUFFIX):  # it may have changed since the list
                           continue
                       api("torrents/delete", {"hashes": torrent["hash"], "deleteFiles": "true"}, post=True)
                       log(f"removed {torrent['name']} ({torrent['size'] / 1024**3:.1f} GB, finished {time.strftime('%Y-%m-%d %H:%M', time.localtime(torrent['completion_on']))})")
@@ -339,9 +402,10 @@ spec:
 
 
               if __name__ == "__main__":
+                  released_at = {}
                   while True:
                       try:
-                          free_space_once()
+                          free_space_once(released_at)
                       except (urllib.error.URLError, OSError, KeyError, ValueError) as error:  # qBittorrent is not up yet, or restarts
                           log(f"failed: {error!r}")
                       time.sleep(CHECK_INTERVAL_SECONDS)
@@ -421,12 +485,10 @@ spec:
           data:
             qBittorrent.conf: |-
               [AutoRun]
-              enabled=true
-              program=python3 /scripts/fim-finished.py %K
+              enabled=false
 
               [BitTorrent]
               Session\DefaultSavePath=/data/downloads
-              Session\MaxActiveDownloads=4
               Session\MultiConnectionsPerIp=true
               Session\Port=6881
               Session\ProxyPeerConnections=false
@@ -449,6 +511,8 @@ spec:
               Port=8080
       deployments:
         qbittorrent:
+          annotations:
+            vpa.bcl.tf/max-memory: 3Gi
           replicas: 1
           strategy:
             type: Recreate
@@ -463,7 +527,6 @@ spec:
               containers:
                 qbittorrent:
                   env:
-                    CATEGORIES: radarr sonarr
                     QBT_LEGAL_NOTICE: confirm
                     TZ: Europe/Paris
                   image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
@@ -499,13 +562,6 @@ spec:
                     downloads:
                       mountPath: /data/downloads
                       name: downloads
-                    fim:
-                      mountPath: /fim
-                      name: fim
-                    scripts:
-                      mountPath: /scripts
-                      name: scripts
-                      readOnly: true
               initContainers:
                 config:
                   command:
@@ -554,7 +610,6 @@ spec:
                   command:
                   - python3
                   - /scripts/fim-finished.py
-                  - --sweep
                   env:
                     CATEGORIES: radarr sonarr
                     PYTHONUNBUFFERED: "1"
@@ -584,8 +639,8 @@ spec:
                   - python3
                   - /scripts/free-space.py
                   env:
-                    MIN_AGE_HOURS: "2"
-                    MIN_FREE_GB: "50"
+                    MIN_AGE_HOURS: "1"
+                    MIN_FREE_GB: "100"
                     PYTHONUNBUFFERED: "1"
                   image: qbittorrentofficial/qbittorrent-nox:5.3.1-lt1-1
                   name: free-space

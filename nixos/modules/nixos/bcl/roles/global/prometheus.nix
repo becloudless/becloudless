@@ -35,14 +35,24 @@
 
     };
 
-    systemd.services."prometheus-pushprox-client" = {
-      path = with pkgs; [ openssh coreutils gawk gnused ];
+    # pushprox-auth (app-pushprox) accepts the machine if its SSH host key is a recipient of a sops secret of the infra: the password is
+    # `<namespace>` signed with this key, the user is the expiry of the signature (48h at most), so the service is restarted every day
+    systemd.services."prometheus-pushprox-client" = lib.mkIf (config.bcl.role.name != "install") {
+      path = with pkgs; [ openssh coreutils gnused ];
       script = ''
-        username="pushprox-${if config.bcl.group.name != "" then config.bcl.group.name else config.networking.hostName}"
-        password="$(sed -e 's/[[:space:]]*$//' /nix/etc/ssh/ssh_host_ed25519_key | tr -d '\n' | sha256sum | awk '{print $1}')"
+        set -euo pipefail
+
         domain="pushprox.${config.bcl.global.domain}"
-        ${pkgs.bcl.prometheus-pushprox}/bin/pushprox-client --proxy-url="https://$username:$password@$domain" --log.level=warn
+        expiry=$(( $(date +%s) + 172800 ))
+        signature="$(printf '%s %s' "$domain" "$expiry" | ssh-keygen -q -Y sign -f /nix/etc/ssh/ssh_host_ed25519_key -n pushprox)"
+        token="$(printf '%s' "$signature" | sed '1d;$d' | tr -d '\n=' | tr '+/' '-_')"
+        exec ${pkgs.bcl.prometheus-pushprox}/bin/pushprox-client --proxy-url="https://$expiry:$token@$domain" --log.level=warn
       '';
+      serviceConfig = {
+        Restart = "always";
+        RestartSec = 60;
+        RuntimeMaxSec = "1d";
+      };
 
       after = [ "prometheus-node-exporter.service" ];
       requires = [ "prometheus-node-exporter.service" ];
@@ -51,7 +61,8 @@
 
     services.prometheus.exporters.smartctl = {
       enable = lib.mkIf (config.bcl.hardware.device != "vm") true;
-      listenAddress = "[::1]";
+      # same address as the node exporter, to be reachable through pushprox
+      listenAddress = "127.0.0.2";
       devices = config.bcl.system.devices;
     };
 

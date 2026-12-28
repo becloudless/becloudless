@@ -1,6 +1,6 @@
 FROM gitea/act_runner:0.6.1
 
-RUN apk add --no-cache nodejs docker
+RUN apk add --no-cache docker nodejs
 
 ENV DOCKER_HOST=tcp://localhost:2376/
 ENV DOCKER_TLS_CERTDIR="/certs"
