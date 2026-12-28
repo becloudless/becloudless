@@ -48,6 +48,10 @@ resources:
             syncthing:
               name: syncthing
               image: {{ $values.image | quote }}
+              # a folder path that is not absolute is relative to the working directory of the process: the UI proposes `<label>` when the
+              # default folder path is empty (a new instance), and the image starts in `/`, read only for the user (`mkdir /<label>:
+              # read-only file system`). In the volume they are kept.
+              workingDir: /var/syncthing
               ports:
                 http:
                   containerPort: 8384
