@@ -62,7 +62,7 @@ open_prs="$(gh pr list -L 100 --json headRefName --jq '.[].headRefName' | sed 's
 unmerged="$(git for-each-ref --sort=committerdate refs/remotes/origin --no-merged origin/main --format='%(refname:short)' \
   | grep -vE '^origin(/HEAD|/develop)?$' | not_gone | grep -vxF -f <(echo "${open_prs:-__none__}") || true)"
 
-echo "--- renovate branches without PR (branch automerge pending): days since last commit (reset by each rebase), checks"
+echo "--- renovate branches without PR (should get a PR at the next Renovate Cron run): days since last commit, checks"
 for b in $(echo "$unmerged" | grep '^origin/renovate/'); do
   sha="$(git rev-parse "$b")"
   age=$(( (now - $(git log -1 --format=%ct "$sha")) / 86400 ))

@@ -21,7 +21,9 @@ Verified failure patterns: [references/ci-failures.md](references/ci-failures.md
 
 - `main` is the default branch. The maintainer works on `develop` and merges it into `main` with a squash PR titled `Develop (#<n>)`.
 - Renovate runs from `renovate-cron.yaml` on `main` and targets `main`. Minor, patch, pin, digest and lock file maintenance are
-  automerged as branches (`automergeType: branch`): no PR, the `renovate/*` branch is squashed into `main` once its checks are green.
+  automerged by GitHub (`automergeType: pr`, `platformAutomerge`): Renovate opens a PR with auto-merge enabled, GitHub squashes it into
+  `main` as soon as the checks required by the `main` ruleset (`build`, `changes / changes`) are green. Branches are only rebased when
+  conflicted (`rebaseWhen: conflicted`), the ruleset does not require them to be up to date.
   Majors get a PR (`feat(...)!` / `ci(...)!` titles) after `minimumReleaseAge` (30 days for majors).
 - So `main` gets commits that are not on `develop`: they have to be merged back into `develop` by the maintainer.
 - `daily-release.yaml` (03:42 UTC) tags `main` with `cli/gomake release` when `main` has commits since the latest tag.
@@ -53,10 +55,10 @@ branches, `renovate/*` branches without PR with their checks, other branches wit
 table: area, status, proposed action.
 
 Read it with these facts:
-- A `renovate/*` branch without PR is an automerge in progress. Green ones are waiting for the next Renovate Cron run; red ones need a fix
-  (section 4). Their commit age resets at each rebase, so a low age does not mean new.
-- Renovate automerges about one branch per run, then rebases the others (`rebaseWhen=behind-base-branch`). The hourly cron only fires
-  about 4 times a day: a backlog of green branches is expected, not a failure. Check `gh run list -w "Renovate Cron" -L 8`.
+- An open Renovate PR with auto-merge enabled is an automerge in progress. A green one that stays open means a required check is missing
+  or auto-merge was disabled; red ones need a fix (section 4).
+- A `renovate/*` branch without PR is a leftover of the former branch automerge (`automergeType: branch`, one merge per run, the first
+  branches in alphabetical order starved): the next Renovate Cron run opens its PR.
 - A branch older than months, green, not in the `Processing N branches:` line of the Renovate Cron log is orphaned: propose deletion.
 
 ## 4. CI failure triage

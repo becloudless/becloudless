@@ -2,7 +2,7 @@
 
 let
   # renovate: datasource=github-releases depName=becloudless/becloudless
-  version = "1.261103.0";
+  version = "1.261228.0";
 
   # Map Nix system to Go platform (GOOS-GOARCH format)
   platform = {
@@ -17,9 +17,9 @@ let
   # nix store prefetch-file --hash-type sha256 --json "https://github.com/becloudless/becloudless/releases/download/v$VERSION/bcl-linux-arm64.tar.gz" | jq -r .hash
   # nix store prefetch-file --hash-type sha256 --json "https://github.com/becloudless/becloudless/releases/download/v$VERSION/bcl-darwin-arm64.tar.gz" | jq -r .hash
   hashes = {
-    "linux-amd64" = "sha256-MJA+omUIsPbYUASSEzj44Mv2PZTD6anmGIB4oMhIBRo=";
-    "linux-arm64" = "sha256-HoLhLNIfXatPuXMlECBkTGlph44Q4M3uBFXULZqsmhc=";
-    "darwin-arm64" = "sha256-/w1t4TrpC+PGvcAwiONQc5EA8fLpJYSFxA/1juhJhys=";
+    "linux-amd64" = "sha256-oSY4HMf+L7xMnVko9ZDE8j3CQ5bu4yTgQw8gZduyquE=";
+    "linux-arm64" = "sha256-GaK2d3VwueplqBvUyKk3KFy/fzUwoez1F7+2BxSLAhU=";
+    "darwin-arm64" = "sha256-qM6aj43CP/BvKR2kpipWdqkVEYBUz1Ivli5O1rPEe7I=";
   };
 in
 
