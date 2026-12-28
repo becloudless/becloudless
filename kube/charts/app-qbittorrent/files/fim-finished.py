@@ -68,7 +68,31 @@ def hold(torrent_id, category):
     api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
 
 
-def sum_torrent(torrent_id):
+def restore_renamed(torrent, known_sums):
+    """A torrent whose files were renamed on the disk but that came back with their old names (a restart of qBittorrent before it saved
+    the rename) is `missingFiles` and is never complete again: renames its files back to the names it expects, keeps their sums so that
+    they are not read again, and has it rechecked. True when it is rechecked."""
+    torrent_id, renamed = torrent["hash"], {}
+    for f in json.loads(api("torrents/files", {"hash": torrent_id})):
+        path = os.path.join(torrent["save_path"], f["name"])
+        root, ext = os.path.splitext(path)
+        if os.path.exists(path) or not FILES.search(f["name"]):
+            continue
+        summed = [p for p in glob.glob(glob.escape(root) + "-" + "[0-9a-fA-F]" * 8 + glob.escape(ext)) if os.path.getsize(p) == f["size"]]
+        if len(summed) != 1:
+            return False
+        renamed[f["name"]] = (summed[0], path)
+    if not renamed:
+        return False
+    for name, (summed, path) in renamed.items():
+        os.rename(summed, path)
+        known_sums[(torrent_id, name)] = SUM.search(os.path.splitext(summed)[0]).group()[1:]
+        log(f"{torrent['name']}: {summed} -> {path}, renamed back")
+    api("torrents/recheck", {"hashes": torrent_id}, post=True)
+    return True
+
+
+def sum_torrent(torrent_id, known_sums):
     """Sums the files of a torrent and releases it, False when a file is left without its sum."""
     torrent = torrent_info(torrent_id)
     if torrent is None:
