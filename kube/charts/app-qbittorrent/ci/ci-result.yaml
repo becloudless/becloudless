@@ -150,6 +150,7 @@ spec:
               # until it is done, the apps do not see it complete before.
               # qBittorrent must not run it (`[AutoRun]`): the thread that serves the web UI and the API would wait for a child that first flushes
               # the open files of the NFS, both froze when a write to the NAS never completed.
+              import glob
               import json
               import math
               import os
@@ -212,31 +213,30 @@ spec:
                   api("torrents/setCategory", {"hashes": torrent_id, "category": category + HOLD}, post=True)
 
 
-              def restore_renamed(torrent, known_sums):
-                  """A torrent whose files were renamed on the disk but that came back with their old names (a restart of qBittorrent before it saved
-                  the rename) is `missingFiles` and is never complete again: renames its files back to the names it expects, keeps their sums so that
-                  they are not read again, and has it rechecked. True when it is rechecked."""
+              def restore_renamed(torrent):
+                  """A torrent whose files were renamed but that came back with their old names (qBittorrent restarted before it saved the rename) is
+                  `missingFiles` and is never complete again: gives its files the names they have on the disk (`<name>-<sum>.<ext>`, the only file of that
+                  size), libtorrent only changes the name of a file that does not exist, and has it rechecked. True when it is rechecked."""
                   torrent_id, renamed = torrent["hash"], {}
                   for f in json.loads(api("torrents/files", {"hash": torrent_id})):
                       path = os.path.join(torrent["save_path"], f["name"])
-                      root, ext = os.path.splitext(path)
-                      if os.path.exists(path) or not FILES.search(f["name"]):
+                      if os.path.exists(path) or not FILES.search(f["name"]) or SUM.search(os.path.splitext(f["name"])[0]):
                           continue
+                      root, ext = os.path.splitext(path)
                       summed = [p for p in glob.glob(glob.escape(root) + "-" + "[0-9a-fA-F]" * 8 + glob.escape(ext)) if os.path.getsize(p) == f["size"]]
                       if len(summed) != 1:
                           return False
-                      renamed[f["name"]] = (summed[0], path)
+                      renamed[f["name"]] = os.path.join(os.path.dirname(f["name"]), os.path.basename(summed[0]))
                   if not renamed:
                       return False
-                  for name, (summed, path) in renamed.items():
-                      os.rename(summed, path)
-                      known_sums[(torrent_id, name)] = SUM.search(os.path.splitext(summed)[0]).group()[1:]
-                      log(f"{torrent['name']}: {summed} -> {path}, renamed back")
+                  for name, new in renamed.items():
+                      api("torrents/renameFile", {"hash": torrent_id, "oldPath": name, "newPath": new}, post=True)
+                      log(f"{torrent['name']}: {name} -> {new}, found on the disk")
                   api("torrents/recheck", {"hashes": torrent_id}, post=True)
                   return True
 
 
-              def sum_torrent(torrent_id, known_sums):
+              def sum_torrent(torrent_id):
                   """Sums the files of a torrent and releases it, False when a file is left without its sum."""
                   torrent = torrent_info(torrent_id)
                   if torrent is None:
@@ -275,6 +275,12 @@ spec:
 
               def watch(todo, next_look):
                   """Holds the finished torrents that have files to sum and queues them for the hasher, without waiting for it."""
+                  for torrent in json.loads(api("torrents/info", {"filter": "errored"})):  # `missingFiles` is in it
+                      if torrent["state"] == "missingFiles" and base_category(torrent["category"]) in CATEGORIES:
+                          try:
+                              restore_renamed(torrent)
+                          except Exception as e:  # the next torrent is still done
+                              log(f"{torrent['name']}: {e!r}")
                   completed = json.loads(api("torrents/info", {"filter": "completed"}))
                   for torrent_id in set(next_look) - {t["hash"] for t in completed}:  # removed, or checked again
                       next_look.pop(torrent_id, None)
