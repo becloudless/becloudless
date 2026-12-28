@@ -5,7 +5,7 @@
 # The names are the ones of the tiles of app-homer (`logo: assets/logos/<app>.svg`). Not an app of the icons: whoami (the tile has a font icon).
 FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS fetch
 
-RUN apk add --no-cache curl=8.24.0-r0
+RUN apk add --no-cache curl
 
 # The icons of https://github.com/homarr-labs/dashboard-icons (Apache-2.0, the logos belong to their projects), at a commit: the icons of a
 # branch change without notice.

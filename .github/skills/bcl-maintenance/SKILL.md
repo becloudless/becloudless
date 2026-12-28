@@ -33,13 +33,15 @@ Verified failure patterns: [references/ci-failures.md](references/ci-failures.md
   merge to `main`, daily release, and the pin bump merged.
 - Charts are published from `main` only. On other branches `charts.yaml` commits the regenerated `ci/ci-result.yaml` with the bot; on
   `main` a stale ci-result fails the job.
-- Versions are explicit so that Renovate follows them (no `latest`, no `main` URL, no unpinned package). The annotation forms are the
+- Versions are explicit so that Renovate follows them (no `latest`, no `main` URL, no unpinned package except `apk`, see below). The annotation forms are the
   `customManagers` of `global.json5`. To see what it extracts and would propose, from the repo root:
   `RENOVATE_CONFIG_FILE=$PWD/renovate/config/global.json5 RENOVATE_IGNORE_PRESETS='github>becloudless/becloudless//renovate/config/global.json5' LOG_LEVEL=debug renovate --platform=local --dry-run=lookup`
   (needs `GITHUB_COM_TOKEN`).
-- `apk`/`apt` pins: the distributions drop a version when they publish the next one, so an image can stop building until the bump is
-  merged. Their repositories (Alpine branch, Debian and Ubuntu suites) are in the root `renovate.json5`: a new Alpine or distribution
-  release needs them and the package versions updated by hand.
+- `apk` packages are not pinned: Alpine keeps only the latest build of a package in a branch, so a pin breaks the image at the next
+  package update. The version follows the pinned `alpine` image tag.
+- `apt` pins: the distributions drop a version when they publish the next one, so an image can stop building until the bump is
+  merged. Their repositories (Debian and Ubuntu suites) are in the root `renovate.json5`: a new distribution release needs them and
+  the package versions updated by hand.
 - CRD schemas of `base/resources.yaml` are pinned to release tags. A CRD can tighten or drop a version: run `bcl k chart build` in
   `base` and check that its tests and goldens do not move unexpectedly.
 

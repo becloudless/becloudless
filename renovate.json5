@@ -4,17 +4,6 @@
     "github>becloudless/becloudless//renovate/config/global.json5",
   ],
 
-  customManagers: [
-    {
-      customType: "regex",
-      description: "alpine branch of the apk repository below",
-      managerFilePatterns: ["/^renovate\\.json5$/"],
-      matchStrings: ["// renovate: alpine\\s+registryUrls: \\[\"[^\"]+branch=v(?<currentValue>\\d+\\.\\d+)&"],
-      depNameTemplate: "alpine",
-      datasourceTemplate: "docker",
-    },
-  ],
-
   packageRules: [
     {
       description: "bump bcl right away. It's useful to bump cli in nixos",
@@ -24,30 +13,9 @@
       minimumReleaseAge: null
     },
     {
-      // the apk versions have to be updated in the same PR, by hand: they are looked up in the branch of the config of `main`
-      matchPackageNames: ["alpine"],
-      groupName: "alpine",
-    },
-    {
       description: "distribution repositories drop a version when they publish the next one: the image does not build anymore with the old one",
-      matchDatasources: ["apk", "deb"],
+      matchDatasources: ["deb"],
       minimumReleaseAge: null,
-    },
-    {
-      matchDatasources: ["apk"],
-      // renovate: alpine
-      registryUrls: ["https://dl-cdn.alpinelinux.org/alpine?branch=v3.24&components=main,community&arch=x86_64"],
-    },
-    {
-      description: "the alpine of the act_runner image",
-      matchDatasources: ["apk"],
-      matchFileNames: ["docker/misc/gitea-action-runner/Dockerfile"],
-      registryUrls: ["https://dl-cdn.alpinelinux.org/alpine?branch=v3.23&components=main,community&arch=x86_64"],
-    },
-    {
-      matchDatasources: ["apk"],
-      matchPackageNames: ["wol"],
-      registryUrls: ["https://dl-cdn.alpinelinux.org/alpine?branch=edge&components=testing&arch=x86_64"],
     },
     {
       matchDatasources: ["deb"],

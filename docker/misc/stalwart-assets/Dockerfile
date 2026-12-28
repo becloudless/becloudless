@@ -6,7 +6,7 @@
 #    day, the image is built again every week (.github/workflows/docker-assets.yaml).
 FROM --platform=$BUILDPLATFORM alpine:3.25.1 AS fetch
 
-RUN apk add --no-cache curl=8.24.0-r0 unzip=6.0-r16
+RUN apk add --no-cache curl unzip
 
 # renovate: datasource=github-releases depName=stalwartlabs/webui
 ARG WEBUI_VERSION=v2.1.3
