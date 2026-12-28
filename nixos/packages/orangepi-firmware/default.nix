@@ -9,7 +9,7 @@
         owner = "orangepi-xunlong";
         repo = "firmware";
         # renovate-digest: depName=orangepi-xunlong/firmware branch=master
-        rev = "76ead17a1770459560042a9a7c43fe615bbce5e7";
+        rev = "dc163b0ed2e0272d9ee31977a0e0a04884f0ae61";
         hash = "sha256-mltaup92LTGbuCXeGTMdoFloX3vZRbaUFVbh6lwveFs=";
     };
 
