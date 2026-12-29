@@ -9,7 +9,7 @@
 #    (`/tmp`, `/run`, `/dev/shm`, `/tmp/cache`, `/etc/letsencrypt`, `/root`, `/usr/local/nginx`, the last one with the content of the image, copied
 #    by the init container `nginx`: Kubernetes does not fill a volume as Docker does);
 #  - the authentication is the one of Authelia (forward auth, the Gateway sends `Remote-User` and `Remote-Groups`): Frigate has no login of its own
-#    (`auth.enabled: false`) and takes the user and the role from the headers (`proxy`): the group `app_frigate` is a viewer, `app_frigate_admin` an
+#    (`auth.enabled: false`) and takes the user and the role from the headers (`proxy`): the group `app_frigate` is a viewer, `adm_frigate` (app-su) an
 #    admin (the settings, the config editor). Only the Gateway can reach the pod (policy), the other ports of Frigate (`5000`, unauthenticated, with
 #    all the rights) are not exposed by the Service. The port `8971` is plain HTTP (`tls.enabled: false`, the TLS is the one of the Gateway);
 #  - the configuration is the file `config.yml` of the volume `frigate-config`: Frigate migrates and rewrites it at each start, so the init container
@@ -107,7 +107,7 @@ resources:
                       user: remote-user
                       role: remote-groups
                       role_map:
-                        admin: [app_frigate_admin]
+                        admin: [adm_frigate] # the admin on demand (app-su)
                         viewer: [app_frigate]
                     default_role: viewer
                     logout_url: https://authelia.{{ .Values.app.domain }}/logout

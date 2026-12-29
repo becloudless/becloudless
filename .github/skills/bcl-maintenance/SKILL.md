@@ -24,6 +24,11 @@ Verified failure patterns: [references/ci-failures.md](references/ci-failures.md
   automerged by GitHub (`automergeType: pr`, `platformAutomerge`): Renovate opens a PR with auto-merge enabled, GitHub squashes it into
   `main` as soon as the checks required by the `main` ruleset (`build`, `changes / changes`) are green. Branches are only rebased when
   conflicted (`rebaseWhen: conflicted`), the ruleset does not require them to be up to date.
+  When the ruleset is not `active` (`gh api repos/{owner}/{repo}/rulesets/<id> --jq .enforcement`), nothing is required: GitHub refuses
+  to enable auto-merge (`GitHub-native automerge: fail` ... `Pull request is in unstable status` in the Renovate Cron log), the PRs stay
+  open with "Automerge: Enabled" in their body, and Renovate merges them itself, one or two per run (it restarts the repository job after
+  each merge). Fix: set the ruleset back to `active`; the PRs already open only get auto-merge if they are recreated, or when Renovate
+  merges them.
   Majors get a PR (`feat(...)!` / `ci(...)!` titles) after `minimumReleaseAge` (30 days for majors).
 - So `main` gets commits that are not on `develop`: they have to be merged back into `develop` by the maintainer.
 - `daily-release.yaml` (03:42 UTC) tags `main` with `cli/gomake release` when `main` has commits since the latest tag.
