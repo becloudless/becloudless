@@ -128,8 +128,8 @@ spec:
           frigate-config:
             name: frigate-config
             namespace: default
-          frigate-media:
-            name: frigate-media
+          frigate-recordings:
+            name: frigate-recordings
             namespace: default
         services:
           frigate:
@@ -346,7 +346,6 @@ spec:
                     media:
                       mountPath: /media/frigate
                       name: media
-                      subPath: Frigate
                     nginx:
                       mountPath: /usr/local/nginx
                       name: nginx
@@ -428,7 +427,7 @@ spec:
                 media:
                   name: media
                   persistentVolumeClaim:
-                    claimName: ref:frigate-media
+                    claimName: ref:frigate-recordings
                 nginx:
                   emptyDir: {}
                   name: nginx
@@ -521,13 +520,13 @@ spec:
             requests:
               storage: 5Gi
           storageClassName: longhorn-db
-        frigate-media:
+        frigate-recordings:
           accessModes:
           - ReadWriteMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-frigate
       services:
         frigate:
           ports:
@@ -607,8 +606,8 @@ spec:
           frigate-config:
             name: frigate-config
             namespace: default
-          frigate-media:
-            name: frigate-media
+          frigate-recordings:
+            name: frigate-recordings
             namespace: default
         services:
           frigate:

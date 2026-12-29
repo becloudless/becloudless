@@ -2,7 +2,8 @@
 
 # SFTP server (sshd, only the sftp subsystem, each user chrooted in its own directory of a volume backed up daily by longhorn).
 #
-#  - the users are the ones of `app.lldapUsers` that are members of the lldap group `app_sftp` and have the custom attribute
+#  - the users are the ones of `app.lldapUsers` that are members of the lldap group `app_sftp` (listed in their `groups`, or given by
+#    `apps: all`) and have the custom attribute
 #    `sshpublickey` (one OpenSSH public key). The account and its directory are made when the pod starts: change them, and the pod
 #    restarts (the uid is derived from the id of the user, it stays the same as long as the id does);
 #  - the login needs the key AND the approval of authelia (two_factor): sshd checks the key, then PAM (pam_oauth2_device) starts the
@@ -17,9 +18,18 @@
 #        ProxyCommand ncat --ssl --ssl-servername ssh-%h %h 443
 #    The DNS record of the connected name (`sftp.<domain>`, or a wildcard) has to point to the Gateway, `ssh-sftp.<domain>` is
 #    only the SNI and needs a certificate, not necessarily a record;
-#  - the host key is made by cert-manager (ECDSA, valid 100 years and never rotated: clients would see the key change).
+#  - the host key is made by cert-manager (ECDSA, valid 100 years and never rotated: clients would see the key change);
+#  - the volumes of `shared` are folders that every user can read (not write), next to its own one.
 #
 # The image is `alpine-sftp` (docker/alpine/alpine-sftp). The script that makes the accounts, the configuration of sshd and starts it is `files/start.sh`.
+
+# Volumes mounted read only in the directory of every user, by name: each one is a claim named like it, of the StorageClass `storageClassName`,
+# that the users find at `/<name>`. With app-csi-rclone (`rclone-sftp`), the administrator gives the secret of the same name in the namespace of the
+# app, with the key `configData` (the rclone remote, see app-csi-rclone) and the key `allow_other` set to `"true"`: without it only root reads the
+# mount, not the users. The pod does not start while a volume can not be mounted.
+shared: {}
+#  media:
+#    storageClassName: rclone-sftp
 
 resources:
 
@@ -79,16 +89,8 @@ resources:
                 requests:
                   storage: 10Gi
 
-          # one line for each user: `<id> <uid> <public key>`
           configMaps:
-            sftp-users:
-              data:
-                users: |
-                  {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
-                  {{- if and (has "app_sftp" (($user | default dict).groups | default list)) (($user | default dict).sshpublickey) }}
-                  {{ $id }} {{ add 20000 (mod (adler32sum $id | int) 40000) }} {{ $user.sshpublickey }}
-                  {{- end }}
-                  {{- end }}
+            # `sftp-users`: the accounts (`users`, see `templates/loader.yaml`) and the start script
 
             # the TLS termination in front of sshd, in the pod: every connection comes from 127.0.0.1
             ssh-tls:

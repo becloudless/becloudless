@@ -77,6 +77,16 @@
         type = lib.types.listOf lib.types.str;
         description = "SSH public keys allowed to log in as this user.";
       };
+      options.readOnlyFolder = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/data/Media";
+        description = ''
+          A folder of the server that the user can only read: it is bind mounted read only on /nix/data/<name>/data (instead of a
+          writable folder of the user), and its SFTP server refuses the writes. The user is not its owner: the files must be
+          readable by others.
+        '';
+      };
     });
   };
 
@@ -85,6 +95,7 @@
     (lib.mkIf (config.bcl.role.name == "nas") (
       let
         sftpUsers = config.bcl.role.nas.sftpUsers;
+        readOnlyUsers = lib.filterAttrs (_: u: u.readOnlyFolder != null) sftpUsers;
       in {
 
       security.sudo.wheelNeedsPassword = false;
@@ -105,7 +116,12 @@
         openssh.authorizedKeys.keys = u.authorizedKeys;
       }) sftpUsers;
 
+      # the first value of a setting wins: the `Match User` of the read only users before the one of their group
       services.openssh.extraConfig = lib.mkIf (sftpUsers != { }) ''
+        ${lib.concatMapStrings (name: ''
+          Match User ${name}
+            ForceCommand internal-sftp -R -d /data
+        '') (lib.attrNames readOnlyUsers)}
         Match Group sftp-only
           ChrootDirectory /nix/data/%u
           ForceCommand internal-sftp -d /data
@@ -122,11 +138,18 @@
       # in (-d /data).
       systemd.tmpfiles.rules = lib.optionals (sftpUsers != { }) (
         [ "d /nix/data 0755 root root -" "d /nix/data 0755 root root -" ]
-        ++ lib.concatLists (lib.mapAttrsToList (name: _: [
+        ++ lib.concatLists (lib.mapAttrsToList (name: u: [
           "d /nix/data/${name} 0755 root root -"
-          "d /nix/data/${name}/data 0700 ${name} ${name} -"
-        ]) sftpUsers)
+          # not on a read only folder: it is a mount of an other folder, its owner and mode must not change
+        ] ++ lib.optional (u.readOnlyFolder == null) "d /nix/data/${name}/data 0700 ${name} ${name} -") sftpUsers)
       );
+
+      fileSystems = lib.mapAttrs' (name: u: lib.nameValuePair "/nix/data/${name}/data" {
+        device = u.readOnlyFolder;
+        fsType = "none";
+        options = [ "bind" "ro" "nofail" ];
+        depends = [ u.readOnlyFolder ];
+      }) readOnlyUsers;
 
     }))
 

@@ -30,8 +30,9 @@
 #    the same (the server does not take the one Frigate offers). The decoding of the streams is on the CPU of the pod of Frigate (the hardware
 #    decoding, `ffmpeg.hwaccel_args`, needs the GPU in this pod);
 #  - the database and the models are in the volume `frigate-config` (SQLite, the only database Frigate supports), the recordings, the clips and the
-#    exports in the folder `Frigate` of the export `media` of the NAS (claim `frigate-media` of the StorageClass `nfs-media`, app-csi-nfs, the size is
-#    not used). The export is the one of the library: Frigate deletes the oldest recordings itself, but only by the retention (values `record`), it does not look at
+#    exports in the export `frigate` of the NAS (claim `frigate-recordings` of the StorageClass `nfs-frigate`, app-csi-nfs, the size is
+#    not used). It is its own export: the recordings are not in the library, that other apps and people read. Frigate deletes the oldest
+#    recordings itself, but only by the retention (values `record`), it does not look at
 #    the free space of the NAS: keep the retention short enough for the free space of the export;
 #  - the live view and the playback are long requests (WebSocket, MSE streams): the Gateway has no request timeout for them.
 
@@ -154,8 +155,8 @@ resources:
                   storage: 5Gi
 
             # the recordings on the NAS: the size is not used
-            frigate-media:
-              storageClassName: nfs-media
+            frigate-recordings:
+              storageClassName: nfs-frigate
               accessModes: [ReadWriteMany]
               resources:
                 requests:
@@ -262,7 +263,6 @@ resources:
                         media:
                           name: media
                           mountPath: /media/frigate
-                          subPath: Frigate
                         shm: # the frames shared between the processes
                           name: shm
                           mountPath: /dev/shm
@@ -289,7 +289,7 @@ resources:
                     media:
                       name: media
                       persistentVolumeClaim:
-                        claimName: ref:frigate-media
+                        claimName: ref:frigate-recordings
                     shm:
                       name: shm
                       emptyDir:

@@ -90,6 +90,9 @@ spec:
           data:
             name: data
             namespace: default
+          media:
+            name: media
+            namespace: default
         services:
           sftp:
             name: sftp
@@ -187,8 +190,9 @@ spec:
               touch /tmp/pam_oauth2_device
               tail -F /tmp/pam_oauth2_device &
               exec /usr/sbin/sshd.pam -D -e
-            users: n0rad 56758 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILvM8t4hXJxjBzrUS5FhAQ/TD9TJscT7CyLKFSOjZjj4
-              id_ed25519
+            users: |-
+              admin 29354 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFV5EtrMFW0g7B3wUdinJTNpR0KYrv+hBdj95dp4RIPL id_ed25519
+              n0rad 56758 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILvM8t4hXJxjBzrUS5FhAQ/TD9TJscT7CyLKFSOjZjj4 id_ed25519
         ssh-tls:
           data:
             nginx.conf: |-
@@ -300,6 +304,14 @@ spec:
                       mountPath: /hostkey
                       name: hostkey
                       readOnly: true
+                    media-admin:
+                      mountPath: /data/admin/media
+                      name: media
+                      readOnly: true
+                    media-n0rad:
+                      mountPath: /data/n0rad/media
+                      name: media
+                      readOnly: true
               securityContext:
                 runAsNonRoot: false
               volumes:
@@ -316,6 +328,11 @@ spec:
                   secret:
                     defaultMode: 256
                     secretName: ref:sftp-host-key
+                media:
+                  name: media
+                  persistentVolumeClaim:
+                    claimName: ref:media
+                    readOnly: true
                 nginx-config:
                   configMap:
                     name: ref:ssh-tls
@@ -330,6 +347,13 @@ spec:
             requests:
               storage: 10Gi
           storageClassName: longhorn-files
+        media:
+          accessModes:
+          - ReadOnlyMany
+          resources:
+            requests:
+              storage: 1Gi
+          storageClassName: rclone-sftp
       services:
         sftp:
           ports:
@@ -397,6 +421,9 @@ spec:
         persistentVolumeClaims:
           data:
             name: data
+            namespace: default
+          media:
+            name: media
             namespace: default
         services:
           sftp:
@@ -529,6 +556,9 @@ spec:
         persistentVolumeClaims:
           data:
             name: data
+            namespace: default
+          media:
+            name: media
             namespace: default
         services:
           sftp:
