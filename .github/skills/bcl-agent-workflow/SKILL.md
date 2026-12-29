@@ -53,7 +53,7 @@ Batch what needs sudo into one command so the user types the password once.
 
 ## Shell and tool pitfalls (zsh)
 
-- Never print the metadata or annotations of a Kubernetes Secret (`-o yaml`, `-o jsonpath='{.metadata.annotations}'`): after a `kubectl apply`, the annotation `last-applied-configuration` holds all its data. Ask for names or keys only; a key printed by mistake must be reported and replaced.
+- Never print the metadata or annotations of a Kubernetes Secret (`-o yaml`, `-o jsonpath='{.metadata.annotations}'`): after a `kubectl apply`, the annotation `last-applied-configuration` holds all its data. A `-o go-template` or `-o jsonpath` that fails on a Secret also dumps the whole object. List keys with `kubectl describe secret` (names and sizes only), apply decrypted secrets with `--server-side` (no annotation); a key printed by mistake must be reported and replaced.
 
 - `ssh-keyscan` prints `# host:port SSH-2.0-...` banner lines with the keys: drop them (`grep -v '^#'`) before taking a field, else the "key" compared is the OpenSSH version and every host looks identical. Compare age recipients (`ssh-to-age`) with `.sops.yaml` to cross-check.
 

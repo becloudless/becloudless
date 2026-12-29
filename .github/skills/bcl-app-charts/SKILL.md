@@ -48,3 +48,4 @@ The CA certificates carry `privateKey.rotationPolicy: Never`. Rule: never delete
 4. `Unable to create required cluster objects` on a CNPG Cluster: the certificate deadlock above.
 5. Changing `targetNamespace` of an existing release makes helm-controller reinstall: risky on a live cluster.
 6. A `dependsOn` on an app that is not enabled in the group blocks forever (the registry does not filter).
+7. A claim `Terminating` right after its creation: an upgrade failed (ex: the volume could not be provisioned yet) and `cleanupOnFail` deleted the objects it had just made, while the pod holds the claim; every retry then times out on `status: 'Terminating'`. Check the PV is `onDelete: retain`, delete the pods using the claim, then `flux reconcile hr <name> -n <ns> --force` (seen live on an NFS claim).
