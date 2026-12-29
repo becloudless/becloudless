@@ -75,6 +75,37 @@ in
         (`kubeadm init` rewrites the static pod manifest).
       '';
     };
+    # The memory the scheduler must not give to the pods (allocatable = RAM - reserved - hard eviction): without it, the pods can request
+    # the whole RAM while the apiserver (~2.5GB), etcd and its tmpfs, the kubelet and cri-o use ~4GB of a master outside of any request.
+    # A full node then stalls in the page cache reclaim (no OOM kill, no eviction): the processes of the Longhorn volumes stop, every
+    # iSCSI disk of the node times out and the node hangs.
+    kubelet = {
+      systemReservedMemory = lib.mkOption {
+        type = lib.types.str;
+        default = "1Gi";
+        description = "`systemReserved` memory of the kubelet: the kernel and the services of the OS (journald, sshd, ...). A Kubernetes quantity.";
+      };
+      kubeReservedMemory = lib.mkOption {
+        type = lib.types.str;
+        default = if cfg.worker then "512Mi" else if cfg.etcd.inMemory.enable then "4Gi" else "3Gi";
+        defaultText = lib.literalExpression ''if worker then "512Mi" else if etcd.inMemory.enable then "4Gi" else "3Gi"'';
+        description = ''
+          `kubeReserved` memory of the kubelet: the kubelet and cri-o, plus on the masters the static pods (the apiserver up to its
+          `apiServerMemoryLimit`, etcd, the controller manager, the scheduler, haproxy), whose requests do not reflect their use, and the
+          tmpfs of etcd (`etcd.inMemory`). A Kubernetes quantity. Applied at the next boot (`kubeadm init` writes the kubelet config).
+        '';
+      };
+      evictionHardMemory = lib.mkOption {
+        type = lib.types.str;
+        default = "500Mi";
+        description = "`evictionHard` `memory.available` of the kubelet: below it, pods are killed at once. Must be lower than `evictionSoftMemory`.";
+      };
+      evictionSoftMemory = lib.mkOption {
+        type = lib.types.str;
+        default = "1Gi";
+        description = "`evictionSoft` `memory.available` of the kubelet: below it for 1 minute, pods are evicted gracefully before the node stalls.";
+      };
+    };
     firstNodeIp = lib.mkOption {
       type = lib.types.str;
       default = lib.bcl.net.cidrhost config.bcl.network.cidr 1;
@@ -293,11 +324,16 @@ in
         cgroupDriver: systemd
         failSwapOn: false
         maxPods: 200
+        systemReserved: {memory: ${cfg.kubelet.systemReservedMemory}}
+        kubeReserved: {memory: ${cfg.kubelet.kubeReservedMemory}}
         evictionHard:
           imagefs.available: 1%
-          memory.available: 100Mi
+          memory.available: ${cfg.kubelet.evictionHardMemory}
           nodefs.available: 1%
           nodefs.inodesFree: 1%
+        evictionSoft: {memory.available: ${cfg.kubelet.evictionSoftMemory}}
+        evictionSoftGracePeriod: {memory.available: 1m}
+        evictionMaxPodGracePeriod: 60
         volumeStatsAggPeriod: "0"
         imageGCHighThresholdPercent: 99
         imageGCLowThresholdPercent: 97

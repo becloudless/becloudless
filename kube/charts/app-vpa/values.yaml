@@ -44,11 +44,16 @@ resourceMode: RequestsAndMemoryLimits
 limitFactors:
   cpu: 2
   memory: 1.5
-# The largest memory request (MiB) of the containers of a generated VPA (`maxAllowed`) when the workload has no `vpa.bcl.tf/max-memory`.
+# The largest memory request (MiB) of the containers of a generated VPA (`maxAllowed`) when the workload has no `vpa.bcl.tf/max-memory`,
+# and of the VPA of Alertmanager (`vpa-prometheus`).
 # Each OOM kill raises the recommendation, even of a pod that dies at start and whose real limit does not follow the resizes (a crash
-# loop): without a cap it grows to more than a node has, and the pod stays Pending. Keep the limit (this times `limitFactors.memory`)
-# under the memory of the smallest node. The alert `VerticalPodAutoscalerCapped` fires when it holds a recommendation back.
-defaultMaxMemoryMi: 4096
+# loop): without a cap it grows to more than a node has, and the pod stays Pending. The recommendation also follows the peaks (a start, a
+# reload, a burst): the requests of the busy workloads were twice their usage and filled the nodes (the scheduler then packs the pods of
+# a drained node onto nodes that have no real room). Low enough for the requests to follow the real usage; a workload that needs more sets
+# `vpa.bcl.tf/max-memory`, the alert `VerticalPodAutoscalerCapped` fires when the cap holds a recommendation back.
+defaultMaxMemoryMi: 1536
+# The same for the VPA of Prometheus (`vpa-prometheus`): its usage grows with the series, and the replay of its WAL at start peaks above it.
+prometheusMaxMemoryMi: 4096
 
 resources:
   fluxHelmRepositories:

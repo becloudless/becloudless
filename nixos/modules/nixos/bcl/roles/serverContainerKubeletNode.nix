@@ -4,6 +4,14 @@ let
   kn = cfg.container.kubeletNode;
   controlPlaneHost = lib.head (lib.splitString ":" kn.controlPlaneEndpoint);
 
+  # The container sees the whole RAM of the host, VMs included: the memory of the VMs of the host (`bcl.vm.vms`, plus ~256MiB of qemu
+  # each, ~100MiB measured) and ~1GiB for the host itself are reserved, or the pods are scheduled on memory the VMs already use.
+  memoryMiB = str: let m = builtins.match "([0-9]+)([KMGT])" str; in
+    if m == null then throw "memory \"${str}\" must match <number><K|M|G|T>"
+    else lib.toInt (builtins.elemAt m 0) * { K = 1; M = 1024; G = 1048576; T = 1073741824; }.${builtins.elemAt m 1} / 1024;
+  vmsReservedMiB = lib.foldl' (sum: vm: sum + memoryMiB vm.memory + 256) 0 (lib.attrValues config.bcl.vm.vms);
+  kubeReservedMemory = controlPlane: if kn.kubeReservedMemory != null then kn.kubeReservedMemory else if controlPlane then "3Gi" else "512Mi";
+
   # Renders `kn.taints` as a YAML block sequence of Taint objects (`- key:
   # ...\n  value: ...\n  effect: ...`), for embedding into either a
   # KubeletConfiguration's `registerWithTaints` or a kubeadm
@@ -105,11 +113,16 @@ let
     ${lib.optionalString (staticPodPath != null) "staticPodPath: ${staticPodPath}"}
     ${lib.optionalString (kn.taints != [ ]) "registerWithTaints:\n${taintsYaml ""}"}
     maxPods: 200
+    systemReserved: {memory: ${kn.systemReservedMemory}}
+    kubeReserved: {memory: ${kubeReservedMemory (staticPodPath != null)}}
     evictionHard:
       imagefs.available: 1%
-      memory.available: 100Mi
+      memory.available: ${kn.evictionHardMemory}
       nodefs.available: 1%
       nodefs.inodesFree: 1%
+    evictionSoft: {memory.available: ${kn.evictionSoftMemory}}
+    evictionSoftGracePeriod: {memory.available: 1m}
+    evictionMaxPodGracePeriod: 60
     volumeStatsAggPeriod: "0"
     imageGCHighThresholdPercent: 99
     imageGCLowThresholdPercent: 97
@@ -238,11 +251,16 @@ let
         kind: KubeletConfiguration
         failSwapOn: false
         maxPods: 200
+        systemReserved: {memory: ${kn.systemReservedMemory}}
+        kubeReserved: {memory: ${kubeReservedMemory true}}
         evictionHard:
           imagefs.available: 1%
-          memory.available: 100Mi
+          memory.available: ${kn.evictionHardMemory}
           nodefs.available: 1%
           nodefs.inodesFree: 1%
+        evictionSoft: {memory.available: ${kn.evictionSoftMemory}}
+        evictionSoftGracePeriod: {memory.available: 1m}
+        evictionMaxPodGracePeriod: 60
         volumeStatsAggPeriod: "0"
         imageGCHighThresholdPercent: 99
         imageGCLowThresholdPercent: 97
@@ -408,6 +426,27 @@ let
 in
 {
   options.bcl.role.server.container.kubeletNode = {
+    systemReservedMemory = lib.mkOption {
+      type = lib.types.str;
+      default = "${toString (1024 + vmsReservedMiB)}Mi";
+      defaultText = lib.literalExpression "<1024 + the memory of each VM of the host (bcl.vm.vms) + 256 each>Mi";
+      description = "`systemReserved` memory of the kubelet nodes: the host itself and its VMs, that the container sees as free RAM. A Kubernetes quantity.";
+    };
+    kubeReservedMemory = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "`kubeReserved` memory of the kubelet nodes (the kubelet, containerd, and on a control plane its static pods). `null`: 512Mi on a worker, 3Gi on a control plane.";
+    };
+    evictionHardMemory = lib.mkOption {
+      type = lib.types.str;
+      default = "500Mi";
+      description = "`evictionHard` `memory.available` of the kubelet nodes. Must be lower than `evictionSoftMemory`.";
+    };
+    evictionSoftMemory = lib.mkOption {
+      type = lib.types.str;
+      default = "1Gi";
+      description = "`evictionSoft` `memory.available` of the kubelet nodes (grace period 1 minute).";
+    };
     image = lib.mkOption {
       type = lib.types.str;
       # renovate: datasource=docker depName=ghcr.io/becloudless/alpine-kubelet versioning=loose

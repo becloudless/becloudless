@@ -206,7 +206,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-cb4c438d
+            name: vpa-generate-2f3a616e
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -528,7 +528,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-cb4c438d
+            name: vpa-generate-2f3a616e
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1611,7 +1611,7 @@ spec:
               expr: max by (namespace, verticalpodautoscaler, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_uncappedtarget{resource="memory"})
                 > on (namespace, verticalpodautoscaler, container) (max by (namespace,
                 verticalpodautoscaler, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource="memory"})
-                >= 4294967296)
+                >= 1610612736)
               for: 1h
               labels:
                 severity: warning
@@ -1703,7 +1703,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-cb4c438d
+            name: vpa-generate-2f3a616e
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1760,7 +1760,7 @@ spec:
       kyvernoClusterPolicies:
         vpa-generate:
           failurePolicy: Ignore
-          fullNameOverride: vpa-generate-cb4c438d
+          fullNameOverride: vpa-generate-2f3a616e
           rules:
           - context:
             - apiCall:
@@ -1788,7 +1788,7 @@ spec:
                       controlledValues: RequestsAndLimits
                       maxAllowed:
                         memory: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/max-memory"
-                          || ''4096Mi'' {{"}}"}}'
+                          || ''1536Mi'' {{"}}"}}'
                       minAllowed:
                         memory: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/min-memory"
                           || ''0'' {{"}}"}}'
@@ -2015,7 +2015,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-cb4c438d
+            name: vpa-generate-2f3a616e
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -2038,6 +2038,8 @@ spec:
               - cpu
               - memory
               controlledValues: RequestsAndLimits
+              maxAllowed:
+                memory: 1536Mi
           targetRef:
             apiVersion: monitoring.coreos.com/v1
             kind: Alertmanager
@@ -2052,6 +2054,8 @@ spec:
               - cpu
               - memory
               controlledValues: RequestsAndLimits
+              maxAllowed:
+                memory: 4096Mi
           targetRef:
             apiVersion: monitoring.coreos.com/v1
             kind: Prometheus

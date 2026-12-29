@@ -24,9 +24,12 @@
   {{- if has $rule.name (get $limitRules $mode) }}{{- $rules = append $rules $rule }}{{- end }}
 {{- end }}
 {{- $_ := set $podLimits "rules" $rules }}
-{{- $containerPolicy := dict "containerName" "*" "controlledValues" $controlledValues "controlledResources" (list "cpu" "memory") }}
-{{- $resourcePolicy := dict "containerPolicies" (list $containerPolicy) }}
-{{- $operatorVPAs := dict "prometheus" (dict "resourcePolicy" $resourcePolicy) "alertmanager" (dict "resourcePolicy" (deepCopy $resourcePolicy)) }}
+{{- /* capped as the generated VPAs: without it, the restart and compaction peaks of Prometheus raised its request to twice its usage */}}
+{{- $operatorVPAs := dict }}
+{{- range $vpa, $maxMemoryMi := dict "prometheus" .Values.prometheusMaxMemoryMi "alertmanager" .Values.defaultMaxMemoryMi }}
+  {{- $containerPolicy := dict "containerName" "*" "controlledValues" $controlledValues "controlledResources" (list "cpu" "memory") "maxAllowed" (dict "memory" (printf "%dMi" (int $maxMemoryMi))) }}
+  {{- $_ := set $operatorVPAs $vpa (dict "resourcePolicy" (dict "containerPolicies" (list $containerPolicy))) }}
+{{- end }}
 {{- $_ := set $featureValues.resources.fluxHelmReleases "vpa-prometheus" (dict "values" (dict "resources" (dict "verticalPodAutoscalers" $operatorVPAs))) }}
 {{- $_ := set $ "Values" (mustMergeOverwrite $featureValues $.Values) }}
 

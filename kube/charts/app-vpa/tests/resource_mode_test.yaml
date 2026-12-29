@@ -35,7 +35,7 @@ tests:
         documentSelector: *generated
       - equal:
           path: spec.values.resources.verticalPodAutoscalers.prometheus.resourcePolicy.containerPolicies[0]
-          value: {containerName: "*", controlledValues: RequestsAndLimits, controlledResources: [cpu, memory]}
+          value: {containerName: "*", controlledValues: RequestsAndLimits, controlledResources: [cpu, memory], maxAllowed: {memory: 4096Mi}}
         documentSelector: &operator
           path: metadata.name
           value: vpa-prometheus
@@ -82,7 +82,7 @@ tests:
         documentSelector: *generated
       - equal:
           path: spec.values.resources.verticalPodAutoscalers.alertmanager.resourcePolicy.containerPolicies[0]
-          value: {containerName: "*", controlledValues: RequestsAndLimits, controlledResources: [cpu, memory]}
+          value: {containerName: "*", controlledValues: RequestsAndLimits, controlledResources: [cpu, memory], maxAllowed: {memory: 1536Mi}}
         documentSelector: *operator
   - it: rejects an unknown mode
     set:
