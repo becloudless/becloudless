@@ -60,11 +60,15 @@ resources:
           lockTtl: 2h # a node that never comes back does not block the others for ever
           lockReleaseDelay: 10m # time for the volumes to start rebuilding before the next node goes
 
-          # Only these alerts block the reboots: a node or the control plane is already in trouble, a volume of Longhorn is rebuilding.
+          # Only these alerts block the reboots: a node or the control plane is already in trouble, a volume of Longhorn is rebuilding, or the
+          # other nodes cannot take the pods of the drained one (`KubeMemoryOvercommit`, `KubeCPUOvercommit`: the requests do not fit once the
+          # biggest node is gone; a drain then piles the pods and the volumes on full nodes, a node hung on its iSCSI volumes and etcd slowed
+          # down the whole control plane). A pending alert blocks too: `KubeNodeNotReady` only fires after 15m, a drain must not start
+          # while a node is already gone.
           prometheusUrl: http://prometheus-kube-prometheus-prometheus.prometheus.svc:9090
           alertFilterMatchOnly: true
-          alertFiringOnly: true
-          alertFilterRegexp: ^(KubeNodeNotReady|KubeNodeUnreachable|KubeletDown|KubeAPIDown|KubeControllerManagerDown|KubeSchedulerDown|etcdMembersDown|etcdInsufficientMembers|etcdNoLeader|LonghornVolumeDegraded)$
+          alertFiringOnly: false
+          alertFilterRegexp: ^(KubeNodeNotReady|KubeNodeUnreachable|KubeletDown|KubeAPIDown|KubeControllerManagerDown|KubeSchedulerDown|etcdMembersDown|etcdInsufficientMembers|etcdNoLeader|LonghornVolumeDegraded|KubeMemoryOvercommit|KubeCPUOvercommit)$
 
     # The metrics and the `LonghornVolumeDegraded` alert of Longhorn, the one that makes kured wait for the volumes to be rebuilt. They are here
     # and not in app-longhorn: they need the CRDs of app-prometheus, which waits for Longhorn (its volumes), and app-longhorn waits for its

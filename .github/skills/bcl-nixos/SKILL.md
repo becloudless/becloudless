@@ -62,7 +62,7 @@ Known deploy failures:
 - A `nixos-rebuild --target-host` that prints "Done." may not have changed the generation: scan the whole output for `nix-copy-closure ... non-zero` / `lacks a signature by a trusted key` and confirm with `readlink -f /nix/var/nix/profiles/system` on the target (the global role sets `nix.settings.trusted-users = [ "root" "@wheel" ]` so the deploying user can copy unsigned closures).
 - `bcl nix up` without `--git` exits 0 when the host cannot fetch the repository of its `/etc/bcl/config.yaml` (`Failed to fetch git repository` in the output): nix uses its cached copy, which can even be older than the running system. Check `nixos-version` on the host. A host still pointing to a repository that moved needs one `bcl nix up --git -h <host> -n <name>`.
 - `--git -h` needs `-n <name>` (without it the system `default` is evaluated), and checks the SSH host key, unlike the deploy without `--git`.
-- `opening file "/nix/store/...": No such file or directory` while copying a closure: the nightly garbage collection of the deploying machine (03:15) ran during the deploy; run it again.
+- `opening file "/nix/store/...": No such file or directory` while copying a closure: the nightly garbage collection of the deploying machine (05:00 to 05:59, a minute per host) ran during the deploy; run it again.
 
 Related: VM hosts, LVM, NixVirt, libvirt: [bcl-virtualization](../bcl-virtualization/SKILL.md). TV kiosk and Miracast: [bcl-tv-role](../bcl-tv-role/SKILL.md).
 
