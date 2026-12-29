@@ -49,7 +49,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     owner = "andrewrabert";
     repo = "jellium-desktop";
     # renovate-digest: depName=andrewrabert/jellium-desktop branch=main
-    rev = "676919e2eca998f2ef048be7a13675731c97c794";
+    rev = "f1c05fde646d9a091ecc47552a4b527958719acc";
     hash = "sha256-KatFwFuCrcUm1+A9Msi98Yem6JAQR2OmXHCZtCdhPC4=";
   };
 
