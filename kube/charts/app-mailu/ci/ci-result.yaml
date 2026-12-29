@@ -1607,7 +1607,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-ebdca777b9
+          fullNameOverride: mailu-accounts-48de1123c4
           template:
             spec:
               containers:
@@ -1628,7 +1628,7 @@ spec:
                     AUTHELIA_EMAIL: authelia@test.com
                     AUTHELIA_PASSWORD:
                       secretKeyRef:
-                        key: password
+                        key: smtp-password
                         name: mailu-authelia
                     DOMAIN: test.com
                     FORWARDS: |-
@@ -1897,9 +1897,9 @@ spec:
               length: "32"
         mailu-authelia:
           fields:
-            password:
+            smtp-password:
               encoding: hex
-              length: "32"
+              length: "40"
         mailu-external-relay:
           fields:
             relay-password:

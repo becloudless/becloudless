@@ -47,6 +47,8 @@ After renaming a chart or generator directory, an old copy (`build/`, `generate/
 
 - Helm 3-way merge never removes fields that are in neither the old nor the new manifest: a HelmRelease adopted from an old Kustomization can keep legacy `spec.values` keys (a `secret.additionalSecrets.<x>: {}` kept a pod in `Init` waiting for a secret). Compare `kubectl get hr -o yaml` with the golden and JSON-patch the leftovers.
 - Moving a StringSecret/CNP between Helm releases gives an ownership error until the old release drops it; it self-heals on retry. An unowned pre-existing Secret is skipped by the secret generator (it keeps its values and stays orphan).
+- The secret generator (StringSecret) only fills an empty key: changing `length` or `encoding` keeps the old value. Use a new key name (and update its readers) to get a new value.
+- A Job named after a hash must hash its own `template` too (`index .Values.resources.fluxHelmReleases "<release>" "values" "resources" "jobs" "<id>" "template"`): otherwise a Renovate image bump keeps the name and the upgrade fails with `spec.template: field is immutable`.
 - A RWO PVC + RollingUpdate strategy deadlocks when the new pod lands on another node: scale the Deployment to 0 then 1.
 - Bash used in chart scripts: `set -o pipefail` with `cmd | grep -q` fails on SIGPIPE; capture to a variable.
 

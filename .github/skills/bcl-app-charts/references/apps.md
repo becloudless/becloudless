@@ -109,6 +109,7 @@ Mozilla `syncstorage-rs` postgres image, amd64 only (nodeSelector on arch), uid 
 
 - Dovecot FTS (flatcurve): active index at `/mail/<user>/[.<folder>/]fts-flatcurve/{index.N,current.N}`; `xapian-indexes/db_*` is a legacy unused layout. Crash loop `Xapian::DatabaseCorruptError`: find the mailbox with `doveadm fts-flatcurve stats -u <user> <mailbox>` (aborts on the bad one), `xapian-check <shard>` (rc 1 = corrupt), fix with `doveadm fts-flatcurve remove -u <user> <mailbox>`.
 - Policies needed: dovecot -> tika:9998 (+ ingress on tika), front -> postfix:25 and 10025 (authenticated submission).
+- Since 2024.06.82 a password of exactly 32 hex characters is taken for an app token and refused when no token matches (`535 5.7.8 Authentication failed`, front log `auth failed`; Authelia then fails its notifier startup check and crash loops). Generated account passwords use another length (`mailu-authelia` key `smtp-password`, hex 40).
 - Radicale (`/webdav/`): successful login followed by `Permission denied: '/data/.Radicale.lock'` can mean a writable mount with root-owned files. Check `id`, `stat /data/.Radicale.lock`, and `test -w` inside `mailu-webdav`. Repair the existing volume with a one-shot Job using the same node, user namespace setting, and `webdav` PVC subpath as Radicale; do not chown an idmapped mount from the host.
 - Write multi-step shell scripts to a file and read output from a file when the terminal output is polluted by history.
 
