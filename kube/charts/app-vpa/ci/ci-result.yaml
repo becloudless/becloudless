@@ -206,7 +206,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-aa708040
+            name: vpa-generate-cb4c438d
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -528,7 +528,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-aa708040
+            name: vpa-generate-cb4c438d
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1604,6 +1604,17 @@ spec:
                 == 1
               labels:
                 severity: warning
+            - alert: VerticalPodAutoscalerCapped
+              annotations:
+                summary: A VerticalPodAutoscaler recommends less memory than the usage
+                  needs, its maxAllowed holds it back
+              expr: max by (namespace, verticalpodautoscaler, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_uncappedtarget{resource="memory"})
+                > on (namespace, verticalpodautoscaler, container) (max by (namespace,
+                verticalpodautoscaler, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource="memory"})
+                >= 4294967296)
+              for: 1h
+              labels:
+                severity: warning
 ---
 # Source: app-vpa/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -1692,7 +1703,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-aa708040
+            name: vpa-generate-cb4c438d
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1749,7 +1760,7 @@ spec:
       kyvernoClusterPolicies:
         vpa-generate:
           failurePolicy: Ignore
-          fullNameOverride: vpa-generate-aa708040
+          fullNameOverride: vpa-generate-cb4c438d
           rules:
           - context:
             - apiCall:
@@ -1775,9 +1786,9 @@ spec:
                       controlledResources: '{{"{{"}} (horizontalPodAutoscalerCount
                         > `0` && ''memory'' || ''cpu,memory'') | split(@, '','') {{"}}"}}'
                       controlledValues: RequestsAndLimits
-                      maxAllowed: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/max-memory"
-                        && {memory: request.object.metadata.annotations."vpa.bcl.tf/max-memory"}
-                        || `{}` {{"}}"}}'
+                      maxAllowed:
+                        memory: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/max-memory"
+                          || ''4096Mi'' {{"}}"}}'
                       minAllowed:
                         memory: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/min-memory"
                           || ''0'' {{"}}"}}'
@@ -2004,7 +2015,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-aa708040
+            name: vpa-generate-cb4c438d
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits

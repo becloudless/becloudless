@@ -24,7 +24,7 @@
 # LimitRange default of 16Mi, no memory limit is set: a limit computed from that placeholder could kill the pod. Once a recommendation
 # exists, newly created pods use the VPA-sized request for the limit; the VPA keeps existing limits proportional when it resizes a pod.
 # Set `vpa.bcl.tf/skip: "true"` on a pod template to keep its own limits, or `vpa.bcl.tf/min-memory` / `vpa.bcl.tf/max-memory` on a
-# workload to bound the memory request of its VPA (and so its limit), see the policy `vpa-generate`. Generated VPAs leave CPU untouched when an HPA targets the same
+# workload to bound the memory request of its VPA (and so its limit; `defaultMaxMemoryMi` when unset), see the policy `vpa-generate`. Generated VPAs leave CPU untouched when an HPA targets the same
 # workload, regardless of mode.
 
 # The CloudNativePG clusters (`Cluster`, its pods are not in a workload that the policy `vpa-generate` handles) are sized by the CronJob
@@ -44,6 +44,11 @@ resourceMode: RequestsAndMemoryLimits
 limitFactors:
   cpu: 2
   memory: 1.5
+# The largest memory request (MiB) of the containers of a generated VPA (`maxAllowed`) when the workload has no `vpa.bcl.tf/max-memory`.
+# Each OOM kill raises the recommendation, even of a pod that dies at start and whose real limit does not follow the resizes (a crash
+# loop): without a cap it grows to more than a node has, and the pod stays Pending. Keep the limit (this times `limitFactors.memory`)
+# under the memory of the smallest node. The alert `VerticalPodAutoscalerCapped` fires when it holds a recommendation back.
+defaultMaxMemoryMi: 4096
 
 resources:
   fluxHelmRepositories:
@@ -289,6 +294,19 @@ resources:
                         severity: warning
                       annotations:
                         summary: A container was killed for lack of memory
+
+                    # the memory recommendation is held at `defaultMaxMemoryMi` (or a larger `vpa.bcl.tf/max-memory`): a crash loop of OOM kills
+                    # (each one raises it), or a workload that needs more and must set `vpa.bcl.tf/max-memory`. A smaller annotation does not alert.
+                    - alert: VerticalPodAutoscalerCapped
+                      expr: >-
+                        max by (namespace, verticalpodautoscaler, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_uncappedtarget{resource="memory"})
+                        > on (namespace, verticalpodautoscaler, container)
+                        (max by (namespace, verticalpodautoscaler, container) (kube_verticalpodautoscaler_status_recommendation_containerrecommendations_target{resource="memory"}) >= {{ mul .Values.defaultMaxMemoryMi 1048576 }})
+                      for: 1h
+                      labels:
+                        severity: warning
+                      annotations:
+                        summary: A VerticalPodAutoscaler recommends less memory than the usage needs, its maxAllowed holds it back
 
     # The StatefulSets of Prometheus and Alertmanager belong to the operator: a VPA must target the Prometheus and Alertmanager objects
     # (they have the scale subresource), not the StatefulSets (`ConfigUnsupported`). The names are the ones of the release `prometheus`

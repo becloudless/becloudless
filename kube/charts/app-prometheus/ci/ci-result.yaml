@@ -557,6 +557,25 @@ spec:
                 help: Recommended memory (bytes) of the container.
                 name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
               - commonLabels:
+                  resource: memory
+                  unit: byte
+                each:
+                  gauge:
+                    labelsFromPath:
+                      container:
+                      - containerName
+                    path:
+                    - status
+                    - recommendation
+                    - containerRecommendations
+                    valueFrom:
+                    - uncappedTarget
+                    - memory
+                  type: Gauge
+                help: Recommended memory (bytes) of the container, before the minAllowed
+                  and maxAllowed of the VPA.
+                name: verticalpodautoscaler_status_recommendation_containerrecommendations_uncappedtarget
+              - commonLabels:
                   resource: cpu
                   unit: core
                 each:

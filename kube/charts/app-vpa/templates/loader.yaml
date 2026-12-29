@@ -15,7 +15,8 @@
 {{- $controlledValues := ternary "RequestsOnly" "RequestsAndLimits" (eq $mode "RequestsOnly") }}
 {{- $replacements := dict "__VPA_CONTROLLED_VALUES__" $controlledValues
                           "__VPA_CPU_LIMIT_FACTOR__" (toString .Values.limitFactors.cpu)
-                          "__VPA_MEMORY_LIMIT_FACTOR__" (toString .Values.limitFactors.memory) }}
+                          "__VPA_MEMORY_LIMIT_FACTOR__" (toString .Values.limitFactors.memory)
+                          "__VPA_DEFAULT_MAX_MEMORY__" (printf "%dMi" (int .Values.defaultMaxMemoryMi)) }}
 {{- $featureValues := include "app.kyvernoPolicies" (dict "rootContext" $ "release" "vpa-post" "replacements" $replacements) | fromYaml }}
 {{- $podLimits := get (index $featureValues.resources.fluxHelmReleases "vpa-post").values.resources.kyvernoClusterPolicies "vpa-pod-limits" }}
 {{- $rules := list }}

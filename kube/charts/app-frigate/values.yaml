@@ -325,6 +325,11 @@ resources:
             # writable, OpenVINO writes in `$HOME`. The GPU nodes can be the containerized kubelets, which can not do the id-mapped mounts of a
             # user namespace (`MOUNT_ATTR_IDMAP` fails on the emptyDir): `skipPodSetHostUsers`, like app-intel-gpu-plugin
             frigate-detector:
+              annotations:
+                # a new VPA with no usage starts at its minimum (10Mi, limit 15Mi): OOM killed while importing, without ever loading the model
+                # (~850MB peak on the GPU), and each OOM raises the recommendation until the pod can not be scheduled
+                vpa.bcl.tf/min-memory: 768Mi
+                vpa.bcl.tf/max-memory: 1Gi
               replicas: 1
               template:
                 metadata:

@@ -14,7 +14,8 @@
 #    what it needs: the memory limit is 1.5 times the request, and a process whose files (its binary, a cache) do not fit under it is
 #    slowed down by their eviction and fails its probes, without an OOM kill to raise the recommendation;
 #  - `vpa.bcl.tf/max-memory`: the largest memory request of its containers (`maxAllowed`), for a workload whose usage shows more
-#    than it needs: the working set counts the cache of the files read or written again, which the kernel can give back.
+#    than it needs: the working set counts the cache of the files read or written again, which the kernel can give back. Without it,
+#    `defaultMaxMemoryMi` of the values: a workload that needs more sets a larger one (and a `min-memory` above it needs it too).
 # The VPAs are generated for the workloads that exist when the policy is created, kept in sync with the policy, deleted with their
 # workload, and kept (with their history, `VerticalPodAutoscalerCheckpoint`) if the policy is deleted.
 # `Ignore`: a Kyverno outage must not block the creation of workloads. A workload created meanwhile has its VPA the next time it is updated.
@@ -72,4 +73,5 @@ rules:
                 controlledResources: "{{ (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory') | split(@, ',') }}"
                 minAllowed:
                   memory: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/min-memory\" || '0' }}"
-                maxAllowed: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/max-memory\" && {memory: request.object.metadata.annotations.\"vpa.bcl.tf/max-memory\"} || `{}` }}"
+                maxAllowed:
+                  memory: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/max-memory\" || '__VPA_DEFAULT_MAX_MEMORY__' }}"
