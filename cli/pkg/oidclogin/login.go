@@ -37,6 +37,8 @@ type Options struct {
 	ClientID string
 	// Show receives the URL to open in the browser.
 	Show func(authorizationURL string)
+	// Prompt is the OIDC `prompt` (`login`: authelia asks the password again even with a session), none by default.
+	Prompt string
 }
 
 type discovery struct {
@@ -135,7 +137,7 @@ func Login(ctx context.Context, options Options) (string, error) {
 	go func() { _ = server.Serve(listener) }()
 	defer func() { _ = server.Close() }()
 
-	authorizationURL := endpoints.AuthorizationEndpoint + "?" + url.Values{
+	parameters := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {options.ClientID},
 		"redirect_uri":          {redirectURI},
@@ -143,7 +145,11 @@ func Login(ctx context.Context, options Options) (string, error) {
 		"state":                 {state},
 		"code_challenge":        {codeChallenge(verifier)},
 		"code_challenge_method": {"S256"},
-	}.Encode()
+	}
+	if options.Prompt != "" {
+		parameters.Set("prompt", options.Prompt)
+	}
+	authorizationURL := endpoints.AuthorizationEndpoint + "?" + parameters.Encode()
 	options.Show(authorizationURL)
 
 	var code string

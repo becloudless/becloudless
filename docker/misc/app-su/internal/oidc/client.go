@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -19,6 +20,14 @@ type Config struct {
 	// CLIClientID is the public client of the `bcl su` command: its id_token (with the groups in the claims) is accepted by the API.
 	CLIClientID string
 }
+
+// The elevation requires a recent login (`prompt=login`: Authelia asks the password again, it can not ask a fresh second factor, see
+// becloudless#902). The ID token proves it with `auth_time`: the web login checks it is not older than the start of the login, the API
+// (`bcl su`) that it is at most MaxAuthAge old. AuthTimeSkew tolerates the clocks of authelia and app-su (and `auth_time` is in seconds).
+const (
+	MaxAuthAge   = 5 * time.Minute
+	AuthTimeSkew = 30 * time.Second
+)
 
 type Identity struct {
 	UserID string
@@ -42,11 +51,12 @@ func (client *Client) AuthorizationURL(ctx context.Context, state string, nonce 
 	if err != nil {
 		return "", err
 	}
-	return client.oauthConfig(provider).AuthCodeURL(state, gooidc.Nonce(nonce)), nil
+	return client.oauthConfig(provider).AuthCodeURL(state, gooidc.Nonce(nonce), oauth2.SetAuthURLParam("prompt", "login")), nil
 }
 
-// The groups come from the userinfo endpoint: Authelia does not put them in the ID token by default.
-func (client *Client) Authenticate(ctx context.Context, code string, expectedNonce string) (Identity, error) {
+// The groups come from the userinfo endpoint: Authelia does not put them in the ID token by default. The user must have logged in after
+// loginStart (the start of the login of app-su).
+func (client *Client) Authenticate(ctx context.Context, code string, expectedNonce string, loginStart time.Time) (Identity, error) {
 	provider, err := client.discoveredProvider(ctx)
 	if err != nil {
 		return Identity{}, err
@@ -66,6 +76,9 @@ func (client *Client) Authenticate(ctx context.Context, code string, expectedNon
 	}
 	if idToken.Nonce != expectedNonce {
 		return Identity{}, errors.New("nonce mismatch")
+	}
+	if err := checkAuthTime(idToken, loginStart); err != nil {
+		return Identity{}, err
 	}
 
 	userInfo, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
@@ -101,6 +114,9 @@ func (client *Client) VerifyToken(ctx context.Context, rawIDToken string) (Ident
 	if err != nil {
 		return Identity{}, fmt.Errorf("verify id_token: %w", err)
 	}
+	if err := checkAuthTime(idToken, time.Now().Add(-MaxAuthAge)); err != nil {
+		return Identity{}, err
+	}
 	var claims struct {
 		PreferredUsername string   `json:"preferred_username"`
 		Groups            []string `json:"groups"`
@@ -112,6 +128,22 @@ func (client *Client) VerifyToken(ctx context.Context, rawIDToken string) (Ident
 		return Identity{}, errors.New("no preferred_username in the id_token")
 	}
 	return Identity{UserID: strings.ToLower(claims.PreferredUsername), Groups: claims.Groups}, nil
+}
+
+func checkAuthTime(idToken *gooidc.IDToken, notBefore time.Time) error {
+	var claims struct {
+		AuthTime int64 `json:"auth_time"`
+	}
+	if err := idToken.Claims(&claims); err != nil {
+		return fmt.Errorf("id_token claims: %w", err)
+	}
+	if claims.AuthTime == 0 {
+		return errors.New("no auth_time in the id_token")
+	}
+	if time.Unix(claims.AuthTime, 0).Before(notBefore.Add(-AuthTimeSkew)) {
+		return errors.New("the login is too old: log in again (the password is asked again)")
+	}
+	return nil
 }
 
 func (client *Client) discoveredProvider(ctx context.Context) (*gooidc.Provider, error) {

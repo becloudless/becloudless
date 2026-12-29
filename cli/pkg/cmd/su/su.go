@@ -86,7 +86,8 @@ func login(ctx context.Context, domain string) (*pkgsu.Client, error) {
 		return nil, err
 	}
 
-	token, err := oidclogin.Login(ctx, oidclogin.Options{IssuerURL: kube.OIDCIssuerURL(resolved), ClientID: pkgsu.ClientID, Show: oidclogin.ShowInBrowser})
+	// app-su requires a recent login (`auth_time`): authelia asks the password again (not a fresh second factor, see becloudless#902)
+	token, err := oidclogin.Login(ctx, oidclogin.Options{IssuerURL: kube.OIDCIssuerURL(resolved), ClientID: pkgsu.ClientID, Show: oidclogin.ShowInBrowser, Prompt: "login"})
 	if err != nil {
 		return nil, errs.WithE(err, "Failed to log in")
 	}

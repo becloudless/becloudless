@@ -77,6 +77,27 @@ func TestLoginExchangesTheCodeWithPKCE(t *testing.T) {
 	}
 }
 
+func TestLoginSendsThePrompt(t *testing.T) {
+	for _, prompt := range []string{"", "login"} {
+		var tokenRequests atomic.Int32
+		var verifier, challenge, sent string
+		provider := newProvider(t, "the-id-token", &tokenRequests, &verifier)
+		approve := approveInTheBrowser(&challenge)
+		show := func(authorizationURL string) {
+			parsed, _ := url.Parse(authorizationURL)
+			sent = parsed.Query().Get("prompt")
+			approve(authorizationURL)
+		}
+
+		if _, err := Login(context.Background(), Options{IssuerURL: provider.URL, ClientID: "the-client", Show: show, Prompt: prompt}); err != nil {
+			t.Fatal(err)
+		}
+		if sent != prompt {
+			t.Fatalf("prompt %q sent, expected %q", sent, prompt)
+		}
+	}
+}
+
 func TestCachedLoginReusesTheTokenUntilItExpires(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	var tokenRequests atomic.Int32
