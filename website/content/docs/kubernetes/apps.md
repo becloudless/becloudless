@@ -38,9 +38,9 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |
 | `metrics-server` | Platform | Kubernetes resource metrics (used by HPA and `kubectl top`) |
-| `mautrix-gmessages` | Productivity | Bridge between Google Messages (SMS and RCS) and the Matrix homeserver `tuwunel` (each user pairs its phone as a Messages for web device, the chats become Matrix rooms) |
-| `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms) |
-| `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms) |
+| `mautrix-gmessages` | Productivity | Bridge between Google Messages (SMS and RCS) and the Matrix homeserver `tuwunel` (each user pairs its phone as a Messages for web device, the chats become Matrix rooms). In no group: enabled per cluster |
+| `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms). In no group: enabled per cluster |
+| `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms). In no group: enabled per cluster |
 | `multus` | Networking | Meta-CNI plugin for attaching multiple network interfaces to pods |
 | `multus-config` | Networking | NetworkAttachmentDefinitions for Multus |
 | `ntfy` | Observability | Self-hosted notification server: the critical alerts of Alertmanager on the phone, and the UnifiedPush distributor (Matrix push gateway) of Element X, with no Google or other server. Groups `prometheus` and `matrix` (default alert receiver of `prometheus`, default push gateway of `tuwunel`) |
