@@ -411,7 +411,7 @@ in
     image = lib.mkOption {
       type = lib.types.str;
       # renovate: datasource=docker depName=ghcr.io/becloudless/alpine-kubelet versioning=loose
-      default = "ghcr.io/becloudless/alpine-kubelet:1.260917.2020";
+      default = "ghcr.io/becloudless/alpine-kubelet:1.261229.1117";
       description = "Container image to run for every kubelet node (worker or control-plane) defined here.";
     };
     bridge = lib.mkOption {
