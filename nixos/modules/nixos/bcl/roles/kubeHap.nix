@@ -32,7 +32,7 @@ in
           namespace: kube-system
         spec:
           containers:
-          - image: haproxy:2.6.6
+          - image: haproxy:2.9.15
             livenessProbe:
               failureThreshold: 8
               httpGet:
