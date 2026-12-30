@@ -46,11 +46,16 @@ in
       resolvConf: /run/systemd/resolve/resolv.conf
       failSwapOn: false
       maxPods: 200
+      systemReserved: {memory: ${cfg.kubelet.systemReservedMemory}}
+      kubeReserved: {memory: ${cfg.kubelet.kubeReservedMemory}}
       evictionHard:
         imagefs.available: 1%
-        memory.available: 100Mi
+        memory.available: ${cfg.kubelet.evictionHardMemory}
         nodefs.available: 1%
         nodefs.inodesFree: 1%
+      evictionSoft: {memory.available: ${cfg.kubelet.evictionSoftMemory}}
+      evictionSoftGracePeriod: {memory.available: 1m}
+      evictionMaxPodGracePeriod: 60
       volumeStatsAggPeriod: "0"
       imageGCHighThresholdPercent: 99
       imageGCLowThresholdPercent: 97

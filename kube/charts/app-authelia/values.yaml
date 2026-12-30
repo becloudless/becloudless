@@ -233,7 +233,7 @@ resources:
                   secretKey: password
                   remoteRef:
                     key: mailu-authelia
-                    property: password
+                    property: smtp-password
 
     authelia-valkey:
       dependsOn:
@@ -538,11 +538,10 @@ resources:
                 subject:
                   - [ 'group:app_qbittorrent' ]
                 policy: two_factor
-              - domain: # the viewers and the admins of Frigate (the role is given by the group, see app-frigate)
+              - domain: # Frigate: `app_frigate` is a viewer, `adm_frigate` (app-su) an admin (the role is given by the group, see app-frigate)
                   - frigate.{{ .Values.app.domain }}
                 subject:
                   - [ 'group:app_frigate' ]
-                  - [ 'group:app_frigate_admin' ]
                 policy: two_factor
               - domain:
                   - jellyfin.{{ .Values.app.domain }}
@@ -713,6 +712,7 @@ suApps:
   mailu: {}
   immich: {}
   seerr: {}
+  frigate: {}
 
 # The access control of a client is the group `app_<id>` (second factor) by default: the UIs and the apps have their `app_<name>` group, the
 # admin of an app is the group `adm_<app>` gained on demand with app-su. To get a client secret by hand:

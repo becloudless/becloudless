@@ -1,4 +1,37 @@
 {{- /* the start script of the container `sftp` is a file of the chart (`files/start.sh`), put in the ConfigMap `sftp-users` of the release `sftp` (mounted in `/config`) */}}
 {{- include "app.files.configMap" (dict "rootContext" $ "release" "sftp" "configMap" "sftp-users" "files" (list "start.sh")) }}
 
+{{- /* the accounts: the users of the group `app_sftp` (listed in `groups`, or given by `apps: all`, see app-lldap) that have a key */}}
+{{- $accounts := dict }}
+{{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
+  {{- $user = $user | default dict }}
+  {{- if and (or (has "app_sftp" ($user.groups | default list)) (eq (toString $user.apps) "all")) $user.sshpublickey }}
+    {{- $_ := set $accounts $id $user.sshpublickey }}
+  {{- end }}
+{{- end }}
+
+{{- /* one line for each account: `<id> <uid> <public key>` */}}
+{{- $lines := list }}
+{{- range $id, $key := $accounts }}
+  {{- $lines = append $lines (printf "%s %d %s" $id (add 20000 (mod (adler32sum $id | int) 40000)) $key) }}
+{{- end }}
+{{- $_ := set (index .Values.resources.fluxHelmReleases.sftp.values.resources.configMaps "sftp-users").data "users" (join "\n" $lines) }}
+
+{{- /* the volumes of `shared`: a claim each, mounted read only in the chroot of every account */}}
+{{- range $name, $volume := .Values.shared }}
+  {{- if has $name (list "files" "data" "config" "nginx-config" "tls" "hostkey") }}
+    {{- fail (printf "shared: the name %q is used by the chart" $name) }}
+  {{- end }}
+  {{- $mounts := dict }}
+  {{- range $id, $key := $accounts }}
+    {{- $_ := set $mounts (printf "%s-%s" $name $id) (dict "name" $name "mountPath" (printf "/data/%s/%s" $id $name) "readOnly" true) }}
+  {{- end }}
+  {{- $claim := dict "storageClassName" $volume.storageClassName "accessModes" (list "ReadOnlyMany") "resources" (dict "requests" (dict "storage" "1Gi")) }}
+  {{- $source := dict "name" $name "persistentVolumeClaim" (dict "claimName" (printf "ref:%s" $name) "readOnly" true) }}
+  {{- $pod := dict "volumes" (dict $name $source) "containers" (dict "sftp" (dict "volumeMounts" $mounts)) }}
+  {{- $_ := mergeOverwrite $.Values.resources.fluxHelmReleases.sftp (dict "values" (dict "resources" (dict
+        "persistentVolumeClaims" (dict $name $claim)
+        "deployments" (dict "sftp" (dict "template" (dict "spec" $pod)))))) }}
+{{- end }}
+
 {{- include "app.loader.all" $ }}

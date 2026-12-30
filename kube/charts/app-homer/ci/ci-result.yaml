@@ -167,6 +167,35 @@ spec:
               # that cannot log in to the app would not see it. A new tile needs its logo in the Dockerfile of the image (an app with none
               # keeps a font `icon`, like whoami).
               services:
+                - name: "System"
+                  icon: "fas fa-cogs"
+                  items:
+                    - name: WhoAmI
+                      subtitle: Info about current connection
+                      icon: "fas fa-id-card"
+                      url: https://whoami.test.com
+                    - name: Authelia
+                      subtitle: Login portal
+                      logo: assets/logos/authelia.svg
+                      url: https://authelia.test.com
+                    - name: Lldap
+                      subtitle: Accounts management
+                      logo: assets/logos/lldap.svg
+                      url: https://lldap.test.com
+                      class: access-lldap
+                - name: "Personal"
+                  icon: "fas fa-user"
+                  items:
+                    - name: Syncthing
+                      subtitle: Files synchronization
+                      logo: assets/logos/syncthing.svg
+                      url: https://syncthing.test.com
+                      class: access-syncthing
+                    - name: Tuwunel
+                      subtitle: Matrix sessions
+                      icon: fas fa-user-cog
+                      url: https://matrix.test.com/_tuwunel/oidc/account?action=org.matrix.sessions_list
+                      class: access-tuwunel
                 - name: "Media"
                   icon: "fas fa-photo-video"
                   items:
@@ -216,35 +245,6 @@ spec:
                       logo: assets/logos/frigate.svg
                       url: https://frigate.test.com
                       class: access-frigate
-                - name: "Personal"
-                  icon: "fas fa-user"
-                  items:
-                    - name: Syncthing
-                      subtitle: Files synchronization
-                      logo: assets/logos/syncthing.svg
-                      url: https://syncthing.test.com
-                      class: access-syncthing
-                    - name: Tuwunel
-                      subtitle: Matrix sessions
-                      icon: fas fa-user-cog
-                      url: https://matrix.test.com/_tuwunel/oidc/account?action=org.matrix.sessions_list
-                      class: access-tuwunel
-                - name: "System"
-                  icon: "fas fa-cogs"
-                  items:
-                    - name: WhoAmI
-                      subtitle: Info about current connection
-                      icon: "fas fa-id-card"
-                      url: https://whoami.test.com
-                    - name: Authelia
-                      subtitle: Login portal
-                      logo: assets/logos/authelia.svg
-                      url: https://authelia.test.com
-                    - name: Lldap
-                      subtitle: Accounts management
-                      logo: assets/logos/lldap.svg
-                      url: https://lldap.test.com
-                      class: access-lldap
                 - name: "Observability"
                   icon: "fas fa-chart-line"
                   items:
@@ -395,7 +395,7 @@ spec:
               }
               map $http_remote_groups $css_frigate {
                 default ".access-frigate { cursor: not-allowed; } .access-frigate .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-frigate:hover .card { transform: none !important; } body #main-section .access-frigate:hover .card-content { color: var(--link) !important; }";
-                "~(^|,)(app_frigate|app_frigate_admin)(,|$)" "";
+                "~(^|,)(app_frigate)(,|$)" "";
               }
               map $http_remote_groups $css_grafana {
                 default ".access-grafana { cursor: not-allowed; } .access-grafana .card { opacity: 0.65; filter: grayscale(1); pointer-events: none; } body #main-section .access-grafana:hover .card { transform: none !important; } body #main-section .access-grafana:hover .card-content { color: var(--link) !important; }";

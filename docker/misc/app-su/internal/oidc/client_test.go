@@ -24,6 +24,8 @@ type fakeProvider struct {
 	idTokenSubject   string
 	userinfoSubject  string
 	userinfoUsername string
+	authTime         int64
+	privateKey       *rsa.PrivateKey
 	discoveryFailure atomic.Bool
 }
 
@@ -40,6 +42,8 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		idTokenSubject:   "subject-1",
 		userinfoSubject:  "subject-1",
 		userinfoUsername: "N0Rad",
+		authTime:         time.Now().Unix(),
+		privateKey:       privateKey,
 	}
 
 	mux := http.NewServeMux()
@@ -71,9 +75,9 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			http.Error(writer, `{"error": "invalid_grant"}`, http.StatusBadRequest)
 			return
 		}
-		claims := fmt.Sprintf(`{"iss": %q, "aud": %q, "sub": %q, "nonce": %q, "iat": %d, "exp": %d}`,
+		claims := fmt.Sprintf(`{"iss": %q, "aud": %q, "sub": %q, "nonce": %q, "iat": %d, "exp": %d, "auth_time": %d}`,
 			provider.server.URL, provider.idTokenAudience, provider.idTokenSubject, provider.idTokenNonce,
-			time.Now().Unix(), time.Now().Add(time.Hour).Unix())
+			time.Now().Unix(), time.Now().Add(time.Hour).Unix(), provider.authTime)
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(map[string]any{
 			"access_token": "access-token",
@@ -99,13 +103,20 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 }
 
 func (provider *fakeProvider) client() *Client {
-	return NewClient(Config{IssuerURL: provider.server.URL, ClientID: "su-client", ClientSecret: "su-secret", RedirectURL: "https://su.example.com/callback"})
+	return NewClient(Config{IssuerURL: provider.server.URL, ClientID: "su-client", ClientSecret: "su-secret", RedirectURL: "https://su.example.com/callback", CLIClientID: "su-cli"})
+}
+
+// cliToken is an id_token of the public client of `bcl su`, logged in at authTime.
+func (provider *fakeProvider) cliToken(authTime time.Time) string {
+	claims := fmt.Sprintf(`{"iss": %q, "aud": "su-cli", "sub": "subject-1", "iat": %d, "exp": %d, "auth_time": %d, "preferred_username": "n0rad", "groups": ["su_all"]}`,
+		provider.server.URL, time.Now().Unix(), time.Now().Add(time.Hour).Unix(), authTime.Unix())
+	return oidctest.SignIDToken(provider.privateKey, "test-key", gooidc.RS256, claims)
 }
 
 func TestAuthenticateReturnsTheUserAndItsGroups(t *testing.T) {
 	provider := newFakeProvider(t)
 
-	identity, err := provider.client().Authenticate(t.Context(), "good-code", "expected-nonce")
+	identity, err := provider.client().Authenticate(t.Context(), "good-code", "expected-nonce", time.Now().Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,13 +138,17 @@ func TestAuthenticateRejections(t *testing.T) {
 		"audience of another app": {"good-code", "expected-nonce", func(provider *fakeProvider) { provider.idTokenAudience = "other" }, "verify id_token"},
 		"userinfo of another sub": {"good-code", "expected-nonce", func(provider *fakeProvider) { provider.userinfoSubject = "someone-else" }, "subject"},
 		"no username":             {"good-code", "expected-nonce", func(provider *fakeProvider) { provider.userinfoUsername = "" }, "preferred_username"},
+		"login before su login": {"good-code", "expected-nonce", func(provider *fakeProvider) {
+			provider.authTime = time.Now().Add(-time.Minute - AuthTimeSkew).Unix()
+		}, "too old"},
+		"no auth_time": {"good-code", "expected-nonce", func(provider *fakeProvider) { provider.authTime = 0 }, "auth_time"},
 	}
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			provider := newFakeProvider(t)
 			testCase.mutate(provider)
 
-			_, err := provider.client().Authenticate(t.Context(), testCase.code, testCase.nonce)
+			_, err := provider.client().Authenticate(t.Context(), testCase.code, testCase.nonce, time.Now().Add(-time.Minute))
 
 			if err == nil || !strings.Contains(err.Error(), testCase.expected) {
 				t.Fatalf("error %v, expected one with %q", err, testCase.expected)
@@ -155,7 +170,8 @@ func TestAuthorizationURL(t *testing.T) {
 	if !strings.HasPrefix(authorizationURL, provider.server.URL+"/authorize?") ||
 		query.Get("client_id") != "su-client" || query.Get("state") != "the-state" || query.Get("nonce") != "the-nonce" ||
 		query.Get("response_type") != "code" || query.Get("redirect_uri") != "https://su.example.com/callback" ||
-		!strings.Contains(" "+query.Get("scope")+" ", " groups ") || !strings.Contains(" "+query.Get("scope")+" ", " openid ") {
+		!strings.Contains(" "+query.Get("scope")+" ", " groups ") || !strings.Contains(" "+query.Get("scope")+" ", " openid ") ||
+		query.Get("prompt") != "login" {
 		t.Fatalf("authorization url %s", authorizationURL)
 	}
 }
@@ -171,5 +187,18 @@ func TestDiscoveryIsRetriedLazily(t *testing.T) {
 	provider.discoveryFailure.Store(false)
 	if _, err := client.AuthorizationURL(t.Context(), "s", "n"); err != nil {
 		t.Fatalf("discovery must be retried once the provider is back: %v", err)
+	}
+}
+
+func TestVerifyTokenRequiresARecentLogin(t *testing.T) {
+	provider := newFakeProvider(t)
+	client := provider.client()
+
+	identity, err := client.VerifyToken(t.Context(), provider.cliToken(time.Now().Add(-time.Minute)))
+	if err != nil || identity.UserID != "n0rad" {
+		t.Fatalf("recent login rejected: %v %+v", err, identity)
+	}
+	if _, err := client.VerifyToken(t.Context(), provider.cliToken(time.Now().Add(-MaxAuthAge-AuthTimeSkew-time.Second))); err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Fatalf("old login accepted: %v", err)
 	}
 }

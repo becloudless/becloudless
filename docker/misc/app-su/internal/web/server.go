@@ -48,7 +48,7 @@ type Elevator interface {
 
 type Authenticator interface {
 	AuthorizationURL(ctx context.Context, state string, nonce string) (string, error)
-	Authenticate(ctx context.Context, code string, expectedNonce string) (oidc.Identity, error)
+	Authenticate(ctx context.Context, code string, expectedNonce string, loginStart time.Time) (oidc.Identity, error)
 	VerifyToken(ctx context.Context, rawIDToken string) (oidc.Identity, error)
 }
 
@@ -115,6 +115,8 @@ type userSession struct {
 type loginState struct {
 	State string `json:"s"`
 	Nonce string `json:"n"`
+	// Started is the start of the login (unix seconds): the user must authenticate after it (`prompt=login`).
+	Started int64 `json:"t"`
 }
 
 func (server *Server) handleLogin(writer http.ResponseWriter, request *http.Request) {
@@ -124,7 +126,7 @@ func (server *Server) handleLogin(writer http.ResponseWriter, request *http.Requ
 		server.fail(writer, "login", err, http.StatusInternalServerError)
 		return
 	}
-	sealed, err := server.codec.Seal(loginPurpose, loginState{State: state, Nonce: nonce}, loginStateLifetime)
+	sealed, err := server.codec.Seal(loginPurpose, loginState{State: state, Nonce: nonce, Started: time.Now().Unix()}, loginStateLifetime)
 	if err != nil {
 		server.fail(writer, "login", err, http.StatusInternalServerError)
 		return
@@ -160,7 +162,7 @@ func (server *Server) handleCallback(writer http.ResponseWriter, request *http.R
 		return
 	}
 
-	identity, err := server.authenticator.Authenticate(request.Context(), query.Get("code"), expected.Nonce)
+	identity, err := server.authenticator.Authenticate(request.Context(), query.Get("code"), expected.Nonce, time.Unix(expected.Started, 0))
 	if err != nil {
 		server.fail(writer, "callback", err, http.StatusBadGateway)
 		return

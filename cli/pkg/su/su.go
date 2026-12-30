@@ -56,6 +56,8 @@ func (client *Client) do(ctx context.Context, method string, path string, out an
 	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusOK, http.StatusNoContent:
+	case http.StatusUnauthorized:
+		return errs.With("Unauthorized: app-su requires a recent login (the password is asked again), log in again or update bcl")
 	case http.StatusForbidden:
 		return errs.With("Forbidden: your user is not allowed to elevate to this app (needs the lldap group su_all or su_<app>)")
 	case http.StatusNotFound:

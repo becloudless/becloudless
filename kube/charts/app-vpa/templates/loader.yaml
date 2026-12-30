@@ -15,7 +15,8 @@
 {{- $controlledValues := ternary "RequestsOnly" "RequestsAndLimits" (eq $mode "RequestsOnly") }}
 {{- $replacements := dict "__VPA_CONTROLLED_VALUES__" $controlledValues
                           "__VPA_CPU_LIMIT_FACTOR__" (toString .Values.limitFactors.cpu)
-                          "__VPA_MEMORY_LIMIT_FACTOR__" (toString .Values.limitFactors.memory) }}
+                          "__VPA_MEMORY_LIMIT_FACTOR__" (toString .Values.limitFactors.memory)
+                          "__VPA_DEFAULT_MAX_MEMORY__" (printf "%dMi" (int .Values.defaultMaxMemoryMi)) }}
 {{- $featureValues := include "app.kyvernoPolicies" (dict "rootContext" $ "release" "vpa-post" "replacements" $replacements) | fromYaml }}
 {{- $podLimits := get (index $featureValues.resources.fluxHelmReleases "vpa-post").values.resources.kyvernoClusterPolicies "vpa-pod-limits" }}
 {{- $rules := list }}
@@ -23,9 +24,12 @@
   {{- if has $rule.name (get $limitRules $mode) }}{{- $rules = append $rules $rule }}{{- end }}
 {{- end }}
 {{- $_ := set $podLimits "rules" $rules }}
-{{- $containerPolicy := dict "containerName" "*" "controlledValues" $controlledValues "controlledResources" (list "cpu" "memory") }}
-{{- $resourcePolicy := dict "containerPolicies" (list $containerPolicy) }}
-{{- $operatorVPAs := dict "prometheus" (dict "resourcePolicy" $resourcePolicy) "alertmanager" (dict "resourcePolicy" (deepCopy $resourcePolicy)) }}
+{{- /* capped as the generated VPAs: without it, the restart and compaction peaks of Prometheus raised its request to twice its usage */}}
+{{- $operatorVPAs := dict }}
+{{- range $vpa, $maxMemoryMi := dict "prometheus" .Values.prometheusMaxMemoryMi "alertmanager" .Values.defaultMaxMemoryMi }}
+  {{- $containerPolicy := dict "containerName" "*" "controlledValues" $controlledValues "controlledResources" (list "cpu" "memory") "maxAllowed" (dict "memory" (printf "%dMi" (int $maxMemoryMi))) }}
+  {{- $_ := set $operatorVPAs $vpa (dict "resourcePolicy" (dict "containerPolicies" (list $containerPolicy))) }}
+{{- end }}
 {{- $_ := set $featureValues.resources.fluxHelmReleases "vpa-prometheus" (dict "values" (dict "resources" (dict "verticalPodAutoscalers" $operatorVPAs))) }}
 {{- $_ := set $ "Values" (mustMergeOverwrite $featureValues $.Values) }}
 

@@ -19,6 +19,14 @@ spec:
         protocol: TCP
       - port: "8554"
         protocol: TCP
+  - toEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: frigate-detector
+        app.kubernetes.io/instance: frigate
+    toPorts:
+    - ports:
+      - port: "5555"
+        protocol: TCP
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: frigate
@@ -31,6 +39,27 @@ spec:
     toPorts:
     - ports:
       - port: "8971"
+        protocol: TCP
+---
+# Source: app-frigate/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: frigate-detector
+  namespace: default
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: frigate-detector
+      app.kubernetes.io/instance: frigate
+  ingress:
+  - fromEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: frigate
+        app.kubernetes.io/instance: frigate
+    toPorts:
+    - ports:
+      - port: "5555"
         protocol: TCP
 ---
 # Source: app-frigate/templates/loader.yaml
@@ -51,6 +80,8 @@ spec:
   dependsOn:
   - name: app-csi-nfs
     namespace: csi-nfs
+  - name: app-intel-gpu-plugin
+    namespace: intel-gpu-plugin
   driftDetection:
     mode: enabled
   healthCheckExprs:
@@ -87,16 +118,25 @@ spec:
               app.kubernetes.io/instance: frigate
             name: frigate
             namespace: default
+          frigate-detector:
+            labels:
+              app.kubernetes.io/component: frigate-detector
+              app.kubernetes.io/instance: frigate
+            name: frigate-detector
+            namespace: default
         persistentVolumeClaims:
           frigate-config:
             name: frigate-config
             namespace: default
-          frigate-media:
-            name: frigate-media
+          frigate-recordings:
+            name: frigate-recordings
             namespace: default
         services:
           frigate:
             name: frigate
+            namespace: default
+          frigate-detector:
+            name: frigate-detector
             namespace: default
       frigate-integration:
         certManagerCertificates:
@@ -142,6 +182,65 @@ spec:
 
               with open(output, "w") as f:
                   yaml.safe_dump(config, f, sort_keys=False)
+            zmq-openvino.py: |-
+              # The remote detector of Frigate (deployment `frigate-detector`, see the header of values.yaml): the OpenVINO detector of Frigate itself behind the
+              # protocol of its `zmq` detector (frigate/detectors/plugins/zmq_ipc.py), on a TCP socket. The model is the one given by the environment (by
+              # default the one of the image, same as the `model` of `cluster.yml`): it is not received from Frigate.
+              import json
+              import logging
+              import os
+              import sys
+
+              import numpy as np
+              import zmq
+
+              sys.path.insert(0, "/opt/frigate")
+
+              from frigate.detectors.detector_config import ModelConfig  # noqa: E402
+              from frigate.detectors.plugins.openvino import OvDetector, OvDetectorConfig  # noqa: E402
+
+              logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+              log = logging.getLogger("zmq-openvino")
+
+              model_path = os.environ.get("MODEL_PATH", "/openvino-model/ssdlite_mobilenet_v2.xml")
+              model_name = os.path.basename(model_path)
+              detector = OvDetector(
+                  OvDetectorConfig(
+                      type="openvino",
+                      device=os.environ.get("OPENVINO_DEVICE", "GPU"),
+                      model=ModelConfig(
+                          path=model_path,
+                          width=int(os.environ.get("MODEL_WIDTH", "300")),
+                          height=int(os.environ.get("MODEL_HEIGHT", "300")),
+                          input_tensor=os.environ.get("MODEL_INPUT_TENSOR", "nhwc"),
+                          input_pixel_format=os.environ.get("MODEL_INPUT_PIXEL_FORMAT", "bgr"),
+                          model_type=os.environ.get("MODEL_TYPE", "ssd"),
+                      ),
+                  )
+              )
+
+              socket = zmq.Context().socket(zmq.REP)
+              socket.bind(os.environ.get("ZMQ_ENDPOINT", "tcp://*:5555"))
+              log.info("serving %s", model_name)
+
+              while True:
+                  frames = socket.recv_multipart()
+                  try:
+                      header = json.loads(frames[0])
+                      if header.get("model_request"):
+                          available = header.get("model_name") == model_name
+                          if not available:
+                              log.error("Frigate asks for the model %s, this detector has %s", header.get("model_name"), model_name)
+                          socket.send_json({"model_available": available, "model_loaded": available})
+                      elif header.get("model_data"):
+                          log.error("Frigate sent the model %s: not supported, set MODEL_PATH", header.get("model_name"))
+                          socket.send_json({"model_saved": False, "model_loaded": False})
+                      else:
+                          tensor = np.frombuffer(frames[1], dtype=header["dtype"]).reshape(header["shape"])
+                          socket.send(np.ascontiguousarray(detector.detect_raw(tensor), dtype=np.float32).tobytes())
+                  except Exception:
+                      log.exception("request failed")
+                      socket.send(np.zeros((20, 6), np.float32).tobytes())
         frigate-template:
           data:
             cluster.yml: '# the cameras, the detector... of the cluster, see the header
@@ -159,7 +258,7 @@ spec:
                   user: remote-user
                   role: remote-groups
                   role_map:
-                    admin: [app_frigate_admin]
+                    admin: [adm_frigate] # the admin on demand (app-su)
                     viewer: [app_frigate]
                 default_role: viewer
                 logout_url: https://authelia.test.com/logout
@@ -167,8 +266,24 @@ spec:
                 version_check: false
               record:
                 enabled: true
+                continuous:
+                  days: 1
+                motion:
+                  days: 7.5
               snapshots:
                 enabled: true
+              detectors:
+                ov: # the remote detector, see the header
+                  type: zmq
+                  endpoint: tcp://frigate-detector:5555
+              model: # the model of the detector: the one of the image
+                width: 300
+                height: 300
+                input_tensor: nhwc
+                input_pixel_format: bgr
+                path: /openvino-model/ssdlite_mobilenet_v2.xml
+                labelmap_path: /openvino-model/coco_91cl_bkgr.txt
+              cameras: {"gate":{"detect":{"height":360,"width":640},"ffmpeg":{"inputs":[{"path":"rtsp://{FRIGATE_CAMERA_USER}:{FRIGATE_CAMERA_PASSWORD}@192.168.90.11:554/Streaming/Channels/101","roles":["record"]},{"path":"rtsp://{FRIGATE_CAMERA_USER}:{FRIGATE_CAMERA_PASSWORD}@192.168.90.11:554/Streaming/Channels/102","roles":["detect"]}],"output_args":{"record":"preset-record-generic-audio-aac"}}},"yard-cam":{"ffmpeg":{"inputs":[{"path":"rtsp://{FRIGATE_YARD_CAM_USER}:{FRIGATE_YARD_CAM_PASSWORD}@192.168.90.12:8554/stream1","roles":["detect","record"]}]}}} # JSON: YAML on one line, whatever the indentation of this file when it is templated
       deployments:
         frigate:
           replicas: 1
@@ -231,7 +346,6 @@ spec:
                     media:
                       mountPath: /media/frigate
                       name: media
-                      subPath: Frigate
                     nginx:
                       mountPath: /usr/local/nginx
                       name: nginx
@@ -313,7 +427,7 @@ spec:
                 media:
                   name: media
                   persistentVolumeClaim:
-                    claimName: ref:frigate-media
+                    claimName: ref:frigate-recordings
                 nginx:
                   emptyDir: {}
                   name: nginx
@@ -336,24 +450,92 @@ spec:
                   configMap:
                     name: ref:frigate-template
                   name: template
+        frigate-detector:
+          annotations:
+            vpa.bcl.tf/max-memory: 1Gi
+            vpa.bcl.tf/min-memory: 768Mi
+          replicas: 1
+          template:
+            metadata:
+              annotations:
+                policy.bcl.tf/skipPodSetHostUsers: "true"
+            spec:
+              automountServiceAccountToken: false
+              containers:
+                frigate-detector:
+                  command:
+                  - python3
+                  - /scripts/zmq-openvino.py
+                  env:
+                    HOME: /tmp
+                    OPENVINO_DEVICE: GPU
+                  image: ghcr.io/blakeblackshear/frigate:0.18.4
+                  name: frigate-detector
+                  ports:
+                    zmq:
+                      containerPort: 5555
+                  probe:
+                    tcpSocket:
+                      port: 5555
+                  resources:
+                    limits:
+                      gpu.intel.com/i915: 1
+                      memory: 2Gi
+                    requests:
+                      cpu: 50m
+                      memory: 512Mi
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                  volumeMounts:
+                    scripts:
+                      mountPath: /scripts
+                      name: scripts
+                      readOnly: true
+                    tmp:
+                      mountPath: /tmp
+                      name: tmp
+              nodeSelector:
+                kubernetes.io/arch: amd64
+              securityContext:
+                runAsGroup: 1000
+                runAsUser: 1000
+              tolerations:
+              - effect: NoSchedule
+                key: bcl.tf/no-persistent-storage
+                operator: Equal
+                value: "true"
+              volumes:
+                scripts:
+                  configMap:
+                    name: ref:frigate-scripts
+                  name: scripts
+                tmp:
+                  emptyDir: {}
+                  name: tmp
       persistentVolumeClaims:
         frigate-config:
           resources:
             requests:
               storage: 5Gi
           storageClassName: longhorn-db
-        frigate-media:
+        frigate-recordings:
           accessModes:
           - ReadWriteMany
           resources:
             requests:
               storage: 1Gi
-          storageClassName: nfs-media
+          storageClassName: nfs-frigate
       services:
         frigate:
           ports:
             http:
               port: 8971
+        frigate-detector:
+          ports:
+            zmq:
+              port: 5555
 ---
 # Source: app-frigate/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -414,16 +596,25 @@ spec:
               app.kubernetes.io/instance: frigate
             name: frigate
             namespace: default
+          frigate-detector:
+            labels:
+              app.kubernetes.io/component: frigate-detector
+              app.kubernetes.io/instance: frigate
+            name: frigate-detector
+            namespace: default
         persistentVolumeClaims:
           frigate-config:
             name: frigate-config
             namespace: default
-          frigate-media:
-            name: frigate-media
+          frigate-recordings:
+            name: frigate-recordings
             namespace: default
         services:
           frigate:
             name: frigate
+            namespace: default
+          frigate-detector:
+            name: frigate-detector
             namespace: default
       frigate-integration:
         certManagerCertificates:

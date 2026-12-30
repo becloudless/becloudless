@@ -289,6 +289,16 @@ resources:
                             labelsFromPath:
                               container: [containerName]
                             valueFrom: [target, memory]
+                      - name: verticalpodautoscaler_status_recommendation_containerrecommendations_uncappedtarget
+                        help: Recommended memory (bytes) of the container, before the minAllowed and maxAllowed of the VPA.
+                        commonLabels: {resource: memory, unit: byte}
+                        each:
+                          type: Gauge
+                          gauge:
+                            path: [status, recommendation, containerRecommendations]
+                            labelsFromPath:
+                              container: [containerName]
+                            valueFrom: [uncappedTarget, memory]
                       - name: verticalpodautoscaler_status_recommendation_containerrecommendations_target
                         help: Recommended CPU (cores) of the container.
                         commonLabels: {resource: cpu, unit: core}

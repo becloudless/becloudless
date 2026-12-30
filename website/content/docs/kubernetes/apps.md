@@ -38,9 +38,9 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `longhorn-config` | Storage | Longhorn StorageClass and backup targets |
 | `mailu` | Email | Self-hosted email stack (SMTP, IMAP, webmail) |
 | `metrics-server` | Platform | Kubernetes resource metrics (used by HPA and `kubectl top`) |
-| `mautrix-gmessages` | Productivity | Bridge between Google Messages (SMS and RCS) and the Matrix homeserver `tuwunel` (each user pairs its phone as a Messages for web device, the chats become Matrix rooms) |
-| `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms) |
-| `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms) |
+| `mautrix-gmessages` | Productivity | Bridge between Google Messages (SMS and RCS) and the Matrix homeserver `tuwunel` (each user pairs its phone as a Messages for web device, the chats become Matrix rooms). In no group: enabled per cluster |
+| `mautrix-signal` | Productivity | Bridge between Signal and the Matrix homeserver `tuwunel` (each user links its account as a Signal device, the chats become Matrix rooms). In no group: enabled per cluster |
+| `mautrix-whatsapp` | Productivity | Bridge between WhatsApp and the Matrix homeserver `tuwunel` (each user links its account as a WhatsApp Web device, the chats become Matrix rooms). In no group: enabled per cluster |
 | `multus` | Networking | Meta-CNI plugin for attaching multiple network interfaces to pods |
 | `multus-config` | Networking | NetworkAttachmentDefinitions for Multus |
 | `ntfy` | Observability | Self-hosted notification server: the critical alerts of Alertmanager on the phone, and the UnifiedPush distributor (Matrix push gateway) of Element X, with no Google or other server. Groups `prometheus` and `matrix` (default alert receiver of `prometheus`, default push gateway of `tuwunel`) |
@@ -56,9 +56,9 @@ All applications are defined under `kube/apps/`, one directory per app.
 | `radarr` | Media | Movies manager (same as `sonarr`, group `app_radarr`) |
 | `lidarr` | Media | Music manager (same as `sonarr`, group `app_lidarr`) |
 | `pinchflat` | Media | YouTube channels and playlists downloader (Pinchflat-NGX, the videos are in the `YouTube` folder of the library of `jellyfin`), SSO with Authelia |
-| `frigate` | Security | NVR: records the cameras of the cluster values and detects objects (recordings on the NAS, `nfs-media` of `csi-nfs`), behind Authelia with the groups `app_frigate` (viewer) and `app_frigate_admin` (admin, not given by `apps: all`) |
+| `frigate` | Security | NVR: records the cameras of the cluster values and detects objects (recordings on the NAS, `nfs-frigate` of `csi-nfs`), behind Authelia with the groups `app_frigate` (viewer) and `app_frigate_admin` (admin, not given by `apps: all`) |
 | `prowlarr` | Media | Indexers of `sonarr`, `radarr` and `lidarr`, which it registers and syncs (deploy the four together, group `app_prowlarr`) |
-| `sftp` | Productivity | SFTP server over TLS on the Gateway (one chrooted directory for each lldap user of `app_sftp`, login with an SSH key and the approval of Authelia, with its second factor) |
+| `sftp` | Productivity | SFTP server over TLS on the Gateway (one chrooted directory for each lldap user of `app_sftp`, login with an SSH key and the approval of Authelia, with its second factor; optional read only folders shared by all, values `shared`) |
 | `stalwart` | Email | **NOT READY, do not use** (use `mailu`): all-in-one mail server (SMTP, IMAP, JMAP, web UI) with an embedded database, mail ports public on the Gateway |
 | `syncthing` | Productivity | Continuous file synchronization (one instance for each user, web UI behind Authelia, and a public relay on TCP 22067 of the Gateway) |
 | `terraform` | Platform | Terraform runner for cloud resources |

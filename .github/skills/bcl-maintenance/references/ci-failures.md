@@ -43,8 +43,8 @@ One entry per pattern: symptom, cause, fix, how it was confirmed. Replace an ent
 
 ## Renovate: many green `renovate/*` branches not merged
 
-- Cause, before `automergeType: pr`: with branch automerge, Renovate merged one branch per run and rebased the others, restarting their
+- Cause: with branch automerge, Renovate merged one branch per run and rebased the others, restarting their
   CI. The first branches in alphabetical order (`renovate/becloudless`, the bcl pin) were rebased before each merge and never merged.
 - Confirmed: Renovate Cron log `Branch automerged` once per run, then `Branch is behind base branch and needs rebasing` for the others.
-- Now GitHub merges each PR when its required checks are green. A green PR that stays open: check that auto-merge is enabled on it
-  and that the `build` and `changes / changes` checks of the `main` ruleset ran on its head commit.
+- Check that the branch's current head has green checks and that it is up to date with `main`; the previous green head does not count
+  after a rebase.

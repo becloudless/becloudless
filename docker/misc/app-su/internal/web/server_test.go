@@ -23,6 +23,7 @@ type fakeAuthenticator struct {
 	authenticateOK bool
 	lastNonce      string
 	lastState      string
+	lastLoginStart time.Time
 }
 
 func (authenticator *fakeAuthenticator) AuthorizationURL(_ context.Context, state string, nonce string) (string, error) {
@@ -30,7 +31,8 @@ func (authenticator *fakeAuthenticator) AuthorizationURL(_ context.Context, stat
 	return "https://auth.example.com/authorize?state=" + state, nil
 }
 
-func (authenticator *fakeAuthenticator) Authenticate(_ context.Context, code string, expectedNonce string) (oidc.Identity, error) {
+func (authenticator *fakeAuthenticator) Authenticate(_ context.Context, code string, expectedNonce string, loginStart time.Time) (oidc.Identity, error) {
+	authenticator.lastLoginStart = loginStart
 	if !authenticator.authenticateOK || code != "good-code" || expectedNonce != authenticator.lastNonce {
 		return oidc.Identity{}, errors.New("rejected")
 	}
@@ -129,6 +131,9 @@ func (environment testEnvironment) login(t *testing.T) *http.Cookie {
 	sessionCookie := cookieNamed(callbackResponse, sessionCookieName)
 	if callbackResponse.Code != http.StatusSeeOther || callbackResponse.Header().Get("Location") != "/" || sessionCookie == nil {
 		t.Fatalf("callback: %d %v", callbackResponse.Code, callbackResponse.Header())
+	}
+	if since := time.Since(environment.authenticator.lastLoginStart); since < 0 || since > time.Minute {
+		t.Fatalf("the login start sealed in the login cookie is not passed to the authentication: %v", environment.authenticator.lastLoginStart)
 	}
 	return sessionCookie
 }

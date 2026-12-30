@@ -21,10 +21,11 @@ Verified failure patterns: [references/ci-failures.md](references/ci-failures.md
 
 - `main` is the default branch. The maintainer works on `develop` and merges it into `main` with a squash PR titled `Develop (#<n>)`.
 - Renovate runs from `renovate-cron.yaml` on `main` and targets `main`. Minor, patch, pin, digest and lock file maintenance are
-  automerged by GitHub (`automergeType: pr`, `platformAutomerge`): Renovate opens a PR with auto-merge enabled, GitHub squashes it into
-  `main` as soon as the checks required by the `main` ruleset (`build`, `changes / changes`) are green. Branches are only rebased when
-  conflicted (`rebaseWhen: conflicted`), the ruleset does not require them to be up to date.
-  Majors get a PR (`feat(...)!` / `ci(...)!` titles) after `minimumReleaseAge` (30 days for majors).
+  automerged by Renovate (`automergeType: branch`, `platformAutomerge: false`): it checks CI on the update branch and fast-forwards
+  `main` without opening a PR. The workflow's GitHub App is already allowed to push directly by the `main` ruleset.
+  `rebaseWhen: auto` keeps automerge branches up to date; Renovate merges at most one per base branch per run.
+  Majors get a PR (`feat(...)!` / `ci(...)!` titles) after `minimumReleaseAge` (30 days for majors), as do manual-review exceptions.
+  Renovate can also open a PR if branch automerge fails. Existing PRs are not converted back to branches without PRs.
 - So `main` gets commits that are not on `develop`: they have to be merged back into `develop` by the maintainer.
 - `daily-release.yaml` (03:42 UTC) tags `main` with `cli/gomake release` when `main` has commits since the latest tag.
 - CI does not build the CLI of the branch: Charts, Docker and Renovate Cron download the bcl release pinned in
@@ -57,10 +58,8 @@ branches, `renovate/*` branches without PR with their checks, other branches wit
 table: area, status, proposed action.
 
 Read it with these facts:
-- An open Renovate PR with auto-merge enabled is an automerge in progress. A green one that stays open means a required check is missing
-  or auto-merge was disabled; red ones need a fix (section 4).
-- A `renovate/*` branch without PR is a leftover of the former branch automerge (`automergeType: branch`, one merge per run, the first
-  branches in alphabetical order starved): the next Renovate Cron run opens its PR.
+- A `renovate/*` branch without a PR is normal for branch automerge. For a green branch that remains unmerged, check the Renovate Cron
+  log for a rebase that restarted CI or a rejected direct push. Red branches need a fix (section 4).
 - A branch older than months, green, not in the `Processing N branches:` line of the Renovate Cron log is orphaned: propose deletion.
 
 ## 4. CI failure triage
@@ -94,7 +93,8 @@ Add every new verified pattern to [references/ci-failures.md](references/ci-fail
 ## 5. Renovate PRs (majors)
 
 For each open PR from `health.sh`:
-- Green, patch/minor: should not exist as a PR (automerge is by branch); check why (`gh pr view <n> --json body`).
+- Green patch/minor PR: check whether it is a manual-review exception, an existing PR, or a branch-automerge fallback
+  (`gh pr view <n> --json body`).
 - Major: `git worktree add /tmp/pr-<n> origin/<branch>`, read the upstream changelog or `UPGRADE.md` between both versions, find the
   users (`grep -rn '<image or chart>' kube/charts --include=values.yaml`), run the chart build in the worktree. Report the breaking
   changes and make the values/templates edits there. Green does not mean safe: a major can pass the goldens and still need a data

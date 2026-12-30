@@ -109,6 +109,9 @@ spec:
           nfs-downloads:
             name: nfs-downloads
             namespace: default
+          nfs-frigate:
+            name: nfs-frigate
+            namespace: default
           nfs-media:
             name: nfs-media
             namespace: default
@@ -230,6 +233,23 @@ spec:
             onDelete: retain
             server: nas.test.com
             share: /downloads
+            subDir: .
+          provisioner: nfs.csi.k8s.io
+          reclaimPolicy: Delete
+          volumeBindingMode: Immediate
+        nfs-frigate:
+          annotations:
+            storageclass.kubernetes.io/is-default-class: "false"
+          mountOptions:
+          - nfsvers=4.2
+          - xprtsec=mtls
+          - hard
+          - noatime
+          - nosharecache
+          parameters:
+            onDelete: retain
+            server: nas.test.com
+            share: /frigate
             subDir: .
           provisioner: nfs.csi.k8s.io
           reclaimPolicy: Delete

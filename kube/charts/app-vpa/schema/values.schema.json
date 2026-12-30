@@ -61,6 +61,12 @@
       },
       "required": ["cpu", "memory"],
       "type": "object"
+    },
+    "defaultMaxMemoryMi": {
+      "default": 4096,
+      "description": "The largest memory request (MiB) of a generated VPA when its workload has no annotation `vpa.bcl.tf/max-memory`: stops the OOM kills of a crash loop from raising the recommendation above the memory of a node.",
+      "minimum": 1,
+      "type": "integer"
     }
   },
   "type": "object"

@@ -198,7 +198,6 @@ spec:
           policy: two_factor
           subject:
           - - group:app_frigate
-          - - group:app_frigate_admin
         - domain:
           - jellyfin.test.com
           policy: two_factor
@@ -339,6 +338,7 @@ spec:
                 subject:
                 - group:su_all
                 - group:su_forgejo
+                - group:su_frigate
                 - group:su_grafana
                 - group:su_immich
                 - group:su_jellyfin
@@ -355,6 +355,7 @@ spec:
                 subject:
                 - group:su_all
                 - group:su_forgejo
+                - group:su_frigate
                 - group:su_grafana
                 - group:su_immich
                 - group:su_jellyfin
@@ -1634,7 +1635,7 @@ spec:
             password:
               remoteRef:
                 key: mailu-authelia
-                property: password
+                property: smtp-password
               secretKey: password
           refreshInterval: 1h
           secretStoreRef: ref:mailu

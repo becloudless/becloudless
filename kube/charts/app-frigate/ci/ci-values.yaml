@@ -2,3 +2,23 @@ app:
   domain: test.com
   name: test
   lldapdn: dc=test,dc=com
+cameras:
+  gate:
+    host: 192.168.90.11
+    record: /Streaming/Channels/101
+    detect: /Streaming/Channels/102
+    config:
+      detect:
+        width: 640
+        height: 360
+      ffmpeg:
+        output_args:
+          record: preset-record-generic-audio-aac
+  yard-cam:
+    host: 192.168.90.12
+    port: 8554
+    record: /stream1
+    login: yard-cam
+record:
+  continuous: 1
+  motion: 7.5

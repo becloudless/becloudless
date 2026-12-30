@@ -13,7 +13,6 @@ lldapBootstrap:
     - app_fluxwebhook
     - app_forgejo
     - app_frigate # a viewer of the cameras
-    - app_frigate_admin # an admin of Frigate (the settings), needs `app_frigate`'s login too: not given by `apps: all`
     - app_grafana
     - app_immich
     - app_immich_one_factor
@@ -40,7 +39,6 @@ lldapBootstrap:
     - app_vikunja
   # the `app_*` groups `apps: all` of a user does NOT give: not logins of an app (the first skips the second factor, the second reads the metrics)
   allAppsExcluded:
-    - app_frigate_admin
     - app_immich_one_factor
     - app_pushprox
   # the custom attributes of the users, used by the OIDC claims of authelia and by the apps
@@ -75,6 +73,7 @@ suApps:
   mailu: {}
   immich: {}
   seerr: {}
+  frigate: {}
 
 resources:
 
