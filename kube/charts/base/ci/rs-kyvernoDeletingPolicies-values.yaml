@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=../schema/values.schema.json
+
+resources:
+  kyvernoDeletingPolicies:
+    main:
+      schedule: "*/5 * * * *"
+      matchConstraints:
+        resourceRules:
+          - apiGroups: [""]
+            apiVersions: ["v1"]
+            operations: ["*"]
+            resources: ["pods"]
+      conditions:
+        terminated:
+          expression: "object.?status.?phase.orValue('') == 'Succeeded'"

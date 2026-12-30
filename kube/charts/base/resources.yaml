@@ -431,6 +431,15 @@ resources:
     sourceCRD:
       url: https://raw.githubusercontent.com/kyverno/kyverno/v1.19.2/config/crds/policies.kyverno.io/policies.kyverno.io_validatingpolicies.yaml
       crdVersion: v1
+  - name: kyvernoDeletingPolicies
+    clusterScoped: true
+    sourceCRD:
+      url: https://raw.githubusercontent.com/kyverno/kyverno/v1.19.2/config/crds/policies.kyverno.io/policies.kyverno.io_deletingpolicies.yaml
+      crdVersion: v1
+    mutations:
+      itemFields:
+        conditions:
+          keyField: name # `conditions.terminated: {expression: ...}` is `conditions: [{name: terminated, expression: ...}]`
   - name: verticalPodAutoscalers
     sourceCRD:
       url: https://raw.githubusercontent.com/kubernetes/autoscaler/vertical-pod-autoscaler-1.8.1/vertical-pod-autoscaler/deploy/vpa-v1-crd-gen.yaml

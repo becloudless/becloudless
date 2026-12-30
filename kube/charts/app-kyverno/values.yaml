@@ -96,3 +96,33 @@ resources:
     kyverno-post:
       dependsOn:
         - ref:kyverno
+      values:
+        resources:
+          # A pod stopped by the kubelet (preemption, node pressure eviction, node shutdown) stays as a terminated object, the
+          # ReplicaSet has already replaced it. Nothing deletes it before thousands of terminated pods, so an operator that keeps
+          # its leader lock until its pod is deleted (leader-for-life of the old operator-sdk, secret-generator for one) blocks its
+          # new pods forever: delete them. The pods of the Jobs are kept, their Job manages them.
+          kyvernoDeletingPolicies:
+            pod-delete-terminated-replicaset:
+              schedule: "*/5 * * * *"
+              matchConstraints:
+                resourceRules:
+                  - apiGroups: [""]
+                    apiVersions: [v1]
+                    operations: ["*"]
+                    resources: [pods]
+              conditions:
+                terminated:
+                  expression: "object.?status.?phase.orValue('') in ['Succeeded', 'Failed']"
+                owned-by-replicaset:
+                  expression: "object.metadata.?ownerReferences.orValue([]).exists(r, r.kind == 'ReplicaSet' && r.?controller.orValue(false))"
+          # the cleanup controller aggregates this role
+          clusterRoles:
+            kyverno-cleanup-pods:
+              labels:
+                rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+              rules:
+                pods:
+                  apiGroups: [""]
+                  resources: [pods]
+                  verbs: [get, list, watch, delete]

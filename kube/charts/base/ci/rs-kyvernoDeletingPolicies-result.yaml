@@ -1,0 +1,21 @@
+---
+# Source: base-test/templates/loader.yaml
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: test-release
+spec:
+  conditions:
+  - expression: object.?status.?phase.orValue('') == 'Succeeded'
+    name: terminated
+  matchConstraints:
+    resourceRules:
+    - apiGroups:
+      - ""
+      apiVersions:
+      - v1
+      operations:
+      - '*'
+      resources:
+      - pods
+  schedule: '*/5 * * * *'

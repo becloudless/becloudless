@@ -12,8 +12,11 @@
 # SSO: the `authelia` login source, the users are created at their first login. Not configured: mails.
 # The organization `app.name`, its teams and its members: the CronJob `forgejo-orgsync` below.
 
-fluxWebhook:
-  repository: "" # owner/repo; set to register a push webhook for a Flux GitRepository
+# A private repository read by a Flux GitRepository (`sourceNamespace`/`sourceName`, its url `ssh://git@forgejo-ssh.<namespace of forgejo>/<owner>/<repo>.git`,
+# its `secretRef` the Secret `forgejo-flux-source`): set `repository` (owner/repo) to generate its deploy key and its push webhook
+# (release `forgejo-flux-source` below). app-bcl gives the job its Role in `sourceNamespace`: set these values on the app `forgejo`.
+fluxSource:
+  repository: ""
   branch: main
   sourceName: infra
   sourceNamespace: bcl
@@ -435,55 +438,64 @@ resources:
                           configMap:
                             name: forgejo-orgsync
 
-    forgejo-flux-webhook:
+    # Flux reads the repository `fluxSource.repository` with a deploy key and is notified of its pushes, nothing is given by hand (see `fluxSource`).
+    # The CronJob generates the key and the known host of `forgejo-ssh` (trusted on first use, then a changed host key fails the job: delete the
+    # Secret to trust the new one) in the Secret `forgejo-flux-source` of the namespace of the source (its Role there comes from app-bcl),
+    # registers the key as a read-only deploy key and a push hook to the Receiver below, and removes the stale ones it created.
+    forgejo-flux-source:
       enabled: false
       dependsOn:
         - ref:forgejo
       values:
         resources:
           fluxReceivers:
-            forgejo-flux-webhook:
+            forgejo-flux-source:
               type: github
               events: [push]
               secretRef:
-                name: forgejo-flux-webhook
+                name: forgejo-flux-source
               resources:
                 - apiVersion: source.toolkit.fluxcd.io/v1
                   kind: GitRepository
-                  name: "{{ .Values.fluxWebhook.sourceName }}"
-                  namespace: "{{ .Values.fluxWebhook.sourceNamespace }}"
+                  name: "{{ .Values.fluxSource.sourceName }}"
+                  namespace: "{{ .Values.fluxSource.sourceNamespace }}"
           stringSecrets:
-            forgejo-flux-webhook:
+            forgejo-flux-source:
               fields:
                 token:
                   fieldName: token
+          serviceAccounts:
+            forgejo-flux-source:
+              automountServiceAccountToken: false
           ciliumNetworkPolicies:
-            forgejo-flux-webhook-delivery:
+            forgejo-flux-source-delivery:
               endpointSelector:
                 matchLabels: {app.kubernetes.io/name: forgejo}
               ingress:
                 sync:
                   fromEndpoints:
                     sync:
-                      matchLabels: {app.kubernetes.io/component: forgejo-flux-webhook}
-                  toPorts: [3000]
+                      matchLabels: {app.kubernetes.io/component: forgejo-flux-source}
+                  toPorts: [3000, 2222]
               egress:
                 flux:
                   toEndpoints:
                     notification-controller:
                       matchLabels: {"k8s:io.kubernetes.pod.namespace": flux-system, "k8s:app": notification-controller}
                   toPorts: [9292]
-            forgejo-flux-webhook:
+            forgejo-flux-source:
               endpointSelector:
-                matchLabels: {app.kubernetes.io/component: forgejo-flux-webhook}
+                matchLabels: {app.kubernetes.io/component: forgejo-flux-source}
               egress:
-                forgejo:
+                forgejo: # the API, and the host key
                   toEndpoints:
                     forgejo:
                       matchLabels: {app.kubernetes.io/name: forgejo}
-                  toPorts: [3000]
+                  toPorts: [3000, 2222]
+                kube-apiserver: # the Secret of the source
+                  toEntities: [kube-apiserver]
           cronJobs:
-            forgejo-flux-webhook:
+            forgejo-flux-source:
               schedule: "*/5 * * * *"
               concurrencyPolicy: Forbid
               jobTemplate:
@@ -492,24 +504,45 @@ resources:
                   activeDeadlineSeconds: 120
                   template:
                     spec:
-                      automountServiceAccountToken: false
+                      serviceAccountName: forgejo-flux-source
+                      automountServiceAccountToken: true
                       restartPolicy: Never
                       securityContext:
                         runAsNonRoot: true
                         runAsUser: 65534
+                        runAsGroup: 65534
                         seccompProfile:
                           type: RuntimeDefault
+                      initContainers:
+                        keys: # the host key of `forgejo-ssh`, and a key used if the Secret does not exist yet
+                          name: keys
+                          image: docker.io/alpine/git:2.56.1 # renovate: versioning=loose
+                          command:
+                            - sh
+                            - -c
+                            - >-
+                              ssh-keyscan -T 10 forgejo-ssh.{{ .Release.Namespace }} | grep -v '^#' | sort > /work/known_hosts &&
+                              ssh-keygen -q -t ed25519 -N '' -C forgejo-flux-source -f /work/identity
+                          securityContext:
+                            allowPrivilegeEscalation: false
+                            readOnlyRootFilesystem: true
+                            capabilities:
+                              drop: [ALL]
+                          volumeMounts:
+                            work: {name: work, mountPath: /work}
                       containers:
                         sync:
                           name: sync
                           image: docker.io/alpine/k8s:1.38.0 # renovate: versioning=loose
-                          command: [bash, /scripts/flux-webhook.sh]
+                          command: [bash, /scripts/flux-source.sh]
                           env:
                             FORGEJO_URL: http://forgejo-http.{{ .Release.Namespace }}.svc.cluster.local:3000
-                            FORGEJO_REPOSITORY: "{{ .Values.fluxWebhook.repository }}"
-                            GIT_BRANCH: "{{ .Values.fluxWebhook.branch }}"
-                            RECEIVER_NAME: forgejo-flux-webhook
+                            FORGEJO_REPOSITORY: "{{ .Values.fluxSource.repository }}"
+                            GIT_BRANCH: "{{ .Values.fluxSource.branch }}"
+                            RECEIVER_NAME: forgejo-flux-source
                             RECEIVER_NAMESPACE: "{{ .Release.Namespace }}"
+                            SOURCE_NAMESPACE: "{{ .Values.fluxSource.sourceNamespace }}"
+                            SOURCE_SECRET: forgejo-flux-source
                           securityContext:
                             allowPrivilegeEscalation: false
                             readOnlyRootFilesystem: true
@@ -519,11 +552,12 @@ resources:
                             scripts: {name: scripts, mountPath: /scripts, readOnly: true}
                             forgejo-admin: {name: forgejo-admin, mountPath: /credentials, readOnly: true}
                             webhook-token: {name: webhook-token, mountPath: /webhook, readOnly: true}
+                            work: {name: work, mountPath: /work, readOnly: true}
                       volumes:
                         scripts:
                           name: scripts
                           configMap:
-                            name: forgejo-flux-webhook
+                            name: forgejo-flux-source
                         forgejo-admin:
                           name: forgejo-admin
                           secret:
@@ -531,7 +565,10 @@ resources:
                         webhook-token:
                           name: webhook-token
                           secret:
-                            secretName: forgejo-flux-webhook
+                            secretName: forgejo-flux-source
+                        work:
+                          name: work
+                          emptyDir: {}
 
 expose:
   forgejo: # no forward auth: the git clients can not follow the login redirect

@@ -1,12 +1,12 @@
 {{- /* the scripts of the containers are files of the chart (`files/`), put in the ConfigMap `forgejo-orgsync` of the release `forgejo-orgsync` */}}
 {{- include "app.files.configMap" (dict "rootContext" $ "release" "forgejo-orgsync" "configMap" "forgejo-orgsync" "files" (list "orgsync.sh")) }}
 
-{{- if .Values.fluxWebhook.repository }}
-  {{- if not (regexMatch `^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$` .Values.fluxWebhook.repository) }}
-    {{- fail "fluxWebhook.repository must be owner/repo" }}
+{{- if .Values.fluxSource.repository }}
+  {{- if not (regexMatch `^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$` .Values.fluxSource.repository) }}
+    {{- fail "fluxSource.repository must be owner/repo" }}
   {{- end }}
-  {{- $_ := set (index .Values.resources.fluxHelmReleases "forgejo-flux-webhook") "enabled" true }}
-  {{- include "app.files.configMap" (dict "rootContext" $ "release" "forgejo-flux-webhook" "configMap" "forgejo-flux-webhook" "files" (list "flux-webhook.sh")) }}
+  {{- $_ := set (index .Values.resources.fluxHelmReleases "forgejo-flux-source") "enabled" true }}
+  {{- include "app.files.configMap" (dict "rootContext" $ "release" "forgejo-flux-source" "configMap" "forgejo-flux-source" "files" (list "flux-source.sh")) }}
 {{- end }}
 
 {{- include "app.loader.all" $ }}

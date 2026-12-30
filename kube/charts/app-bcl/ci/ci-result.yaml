@@ -95,6 +95,15 @@ kind: Namespace
 metadata:
   annotations:
     helm.sh/resource-policy: keep
+  name: git
+spec: {}
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   name: longhorn-system
 spec: {}
 ---
@@ -255,6 +264,19 @@ apiVersion: v1
 kind: LimitRange
 metadata:
   name: default-container-requests
+  namespace: "git"
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 10m
+        memory: 16Mi
+---
+# Source: app-bcl/templates/limit-ranges.yaml
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-container-requests
   namespace: "kube-node-lease"
 spec:
   limits:
@@ -402,6 +424,15 @@ kind: ServiceAccount
 metadata:
   annotations:
     helm.sh/resource-policy: keep
+  name: flux-forgejo
+  namespace: git
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   name: flux-gateway-api
   namespace: gateway-api
 ---
@@ -448,6 +479,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -476,6 +508,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -504,6 +537,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -532,6 +566,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -560,6 +595,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -588,6 +624,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -616,6 +653,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -644,6 +682,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -672,6 +711,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -700,6 +740,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -728,6 +769,36 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
+      - gateway-api
+      - kube
+      - longhorn
+      - something
+      lldapUsers: {}
+      lldapdn: dc=test,dc=com
+      name: test
+kind: ConfigMap
+metadata:
+  name: global-values
+  namespace: git
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+data:
+  values.yaml: |-
+    app:
+      domain: test.com
+      enabledApps:
+      - backup-restore
+      - bcl
+      - cilium
+      - coredns
+      - elevated
+      - elevated-alias
+      - elevated-elsewhere
+      - elevated-no-ui
+      - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -756,6 +827,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -784,6 +856,7 @@ data:
       - elevated-elsewhere
       - elevated-no-ui
       - flux
+      - forgejo
       - gateway-api
       - kube
       - longhorn
@@ -1025,6 +1098,30 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: backup-restore
+  namespace: git
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - create
+  - patch
+- apiGroups:
+  - secretgenerator.mittwald.de
+  resources:
+  - stringsecrets
+  verbs:
+  - get
+  - list
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-restore
   namespace: something
 rules:
 - apiGroups:
@@ -1046,6 +1143,28 @@ rules:
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forgejo-flux-source
+  namespace: gitops
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resourceNames:
+  - forgejo-flux-source
+  resources:
+  - secrets
+  verbs:
+  - get
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: backup-restore
@@ -1095,6 +1214,21 @@ kind: RoleBinding
 metadata:
   name: backup-restore
   namespace: elevated-no-ui
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: backup-restore
+subjects:
+- kind: ServiceAccount
+  name: backup-restore
+  namespace: backup-restore
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-restore
+  namespace: git
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -1193,6 +1327,23 @@ kind: RoleBinding
 metadata:
   annotations:
     helm.sh/resource-policy: keep
+  name: flux-forgejo
+  namespace: git
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+- kind: ServiceAccount
+  name: flux-forgejo
+  namespace: git
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
   name: flux-something
   namespace: something
 roleRef:
@@ -1203,6 +1354,21 @@ subjects:
 - kind: ServiceAccount
   name: flux-something
   namespace: something
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forgejo-flux-source
+  namespace: gitops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forgejo-flux-source
+subjects:
+- kind: ServiceAccount
+  name: forgejo-flux-source
+  namespace: git
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -1408,6 +1574,61 @@ spec:
           serviceAccountName: flux-flux
         fluxKustomizations:
           serviceAccountName: flux-flux
+  valuesFrom:
+  - kind: ConfigMap
+    name: global-values
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: app-forgejo
+  namespace: git
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/app-forgejo
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: default
+  dependsOn:
+  - name: restore-forgejo
+    namespace: backup-restore
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 20m
+  interval: 10m
+  rollback:
+    cleanupOnFail: true
+  serviceAccountName: flux-forgejo
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    defaults:
+      resources:
+        fluxHelmReleases:
+          serviceAccountName: flux-forgejo
+        fluxKustomizations:
+          serviceAccountName: flux-forgejo
+    fluxSource:
+      repository: test/config
+      sourceNamespace: gitops
   valuesFrom:
   - kind: ConfigMap
     name: global-values
@@ -1830,6 +2051,58 @@ spec:
   values:
     restore:
       namespace: elevated-no-ui
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: restore-forgejo
+  namespace: backup-restore
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/restore-app
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: default
+  dependsOn:
+  - name: app-backup-restore
+    namespace: backup-restore
+  - name: backup-restore-pre
+    namespace: backup-restore
+  - name: longhorn-backup
+    namespace: backup-restore
+  - name: app-longhorn
+    namespace: longhorn-system
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 1h
+  interval: 1h
+  rollback:
+    cleanupOnFail: true
+  serviceAccountName: flux-backup-restore
+  timeout: 1h
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+    timeout: 1h
+  values:
+    restore:
+      namespace: git
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2

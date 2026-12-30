@@ -193,6 +193,10 @@ spec:
   values:
     refs:
       kyverno-post:
+        clusterRoles:
+          kyverno-cleanup-pods:
+            name: kyverno-cleanup-pods
+            namespace: default
         kyvernoClusterPolicies:
           container-disallow-latest-tag:
             name: container-disallow-latest-tag
@@ -233,7 +237,26 @@ spec:
           pod-set-seccomp-profile:
             name: pod-set-seccomp-profile
             namespace: default
+        kyvernoDeletingPolicies:
+          pod-delete-terminated-replicaset:
+            name: pod-delete-terminated-replicaset
+            namespace: default
     resources:
+      clusterRoles:
+        kyverno-cleanup-pods:
+          labels:
+            rbac.kyverno.io/aggregate-to-cleanup-controller: "true"
+          rules:
+            pods:
+              apiGroups:
+              - ""
+              resources:
+              - pods
+              verbs:
+              - get
+              - list
+              - watch
+              - delete
       kyvernoClusterPolicies:
         container-disallow-latest-tag:
           failurePolicy: Ignore
@@ -686,6 +709,25 @@ spec:
                   | length(@) {{"}}"}}'
                 operator: Equals
                 value: 0
+      kyvernoDeletingPolicies:
+        pod-delete-terminated-replicaset:
+          conditions:
+            owned-by-replicaset:
+              expression: object.metadata.?ownerReferences.orValue([]).exists(r, r.kind
+                == 'ReplicaSet' && r.?controller.orValue(false))
+            terminated:
+              expression: object.?status.?phase.orValue('') in ['Succeeded', 'Failed']
+          matchConstraints:
+            resourceRules:
+            - apiGroups:
+              - ""
+              apiVersions:
+              - v1
+              operations:
+              - '*'
+              resources:
+              - pods
+          schedule: '*/5 * * * *'
 ---
 # Source: app-kyverno/templates/loader.yaml
 apiVersion: source.toolkit.fluxcd.io/v1
