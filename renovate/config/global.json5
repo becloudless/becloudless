@@ -11,13 +11,11 @@
   // the bots commit on the renovate branches too (charts.yaml regenerates the ci-results): it is not a modification by someone else
   gitIgnoredAuthors: ["/\\[bot\\]@users\\.noreply\\.github\\.com$/"],
 
-  // GitHub merges the PR as soon as the checks required by the ruleset of the default branch are green. With branch automerge, renovate merged
-  // only one branch per run and rebased the others, restarting their CI: the first branches in the alphabetical order never got merged
-  automergeType: "pr",
-  platformAutomerge: true,
+  automergeType: "branch",
+  platformAutomerge: false,
   automergeStrategy: "squash",
-  // the ruleset does not require the branches to be up to date: rebasing when behind would only restart the CI
-  rebaseWhen: "conflicted",
+  // Branch automerge needs a fast-forward, so rebase automerge candidates when they fall behind.
+  rebaseWhen: "auto",
 
   branchConcurrentLimit: 0,
   minimumReleaseAge: "3 days",
