@@ -12,6 +12,12 @@
 # SSO: the `authelia` login source, the users are created at their first login. Not configured: mails.
 # The organization `app.name`, its teams and its members: the CronJob `forgejo-orgsync` below.
 
+fluxWebhook:
+  repository: "" # owner/repo; set to register a push webhook for a Flux GitRepository
+  branch: main
+  sourceName: infra
+  sourceNamespace: bcl
+
 resources:
 
   fluxHelmRepositories:
@@ -428,6 +434,104 @@ resources:
                           name: script
                           configMap:
                             name: forgejo-orgsync
+
+    forgejo-flux-webhook:
+      enabled: false
+      dependsOn:
+        - ref:forgejo
+      values:
+        resources:
+          fluxReceivers:
+            forgejo-flux-webhook:
+              type: github
+              events: [push]
+              secretRef:
+                name: forgejo-flux-webhook
+              resources:
+                - apiVersion: source.toolkit.fluxcd.io/v1
+                  kind: GitRepository
+                  name: "{{ .Values.fluxWebhook.sourceName }}"
+                  namespace: "{{ .Values.fluxWebhook.sourceNamespace }}"
+          stringSecrets:
+            forgejo-flux-webhook:
+              fields:
+                token:
+                  fieldName: token
+          ciliumNetworkPolicies:
+            forgejo-flux-webhook-delivery:
+              endpointSelector:
+                matchLabels: {app.kubernetes.io/name: forgejo}
+              ingress:
+                sync:
+                  fromEndpoints:
+                    sync:
+                      matchLabels: {app.kubernetes.io/component: forgejo-flux-webhook}
+                  toPorts: [3000]
+              egress:
+                flux:
+                  toEndpoints:
+                    notification-controller:
+                      matchLabels: {"k8s:io.kubernetes.pod.namespace": flux-system, "k8s:app": notification-controller}
+                  toPorts: [9292]
+            forgejo-flux-webhook:
+              endpointSelector:
+                matchLabels: {app.kubernetes.io/component: forgejo-flux-webhook}
+              egress:
+                forgejo:
+                  toEndpoints:
+                    forgejo:
+                      matchLabels: {app.kubernetes.io/name: forgejo}
+                  toPorts: [3000]
+          cronJobs:
+            forgejo-flux-webhook:
+              schedule: "*/5 * * * *"
+              concurrencyPolicy: Forbid
+              jobTemplate:
+                spec:
+                  backoffLimit: 0
+                  activeDeadlineSeconds: 120
+                  template:
+                    spec:
+                      automountServiceAccountToken: false
+                      restartPolicy: Never
+                      securityContext:
+                        runAsNonRoot: true
+                        runAsUser: 65534
+                        seccompProfile:
+                          type: RuntimeDefault
+                      containers:
+                        sync:
+                          name: sync
+                          image: docker.io/alpine/k8s:1.38.0 # renovate: versioning=loose
+                          command: [bash, /scripts/flux-webhook.sh]
+                          env:
+                            FORGEJO_URL: http://forgejo-http.{{ .Release.Namespace }}.svc.cluster.local:3000
+                            FORGEJO_REPOSITORY: "{{ .Values.fluxWebhook.repository }}"
+                            GIT_BRANCH: "{{ .Values.fluxWebhook.branch }}"
+                            RECEIVER_NAME: forgejo-flux-webhook
+                            RECEIVER_NAMESPACE: "{{ .Release.Namespace }}"
+                          securityContext:
+                            allowPrivilegeEscalation: false
+                            readOnlyRootFilesystem: true
+                            capabilities:
+                              drop: [ALL]
+                          volumeMounts:
+                            scripts: {name: scripts, mountPath: /scripts, readOnly: true}
+                            forgejo-admin: {name: forgejo-admin, mountPath: /credentials, readOnly: true}
+                            webhook-token: {name: webhook-token, mountPath: /webhook, readOnly: true}
+                      volumes:
+                        scripts:
+                          name: scripts
+                          configMap:
+                            name: forgejo-flux-webhook
+                        forgejo-admin:
+                          name: forgejo-admin
+                          secret:
+                            secretName: forgejo-admin
+                        webhook-token:
+                          name: webhook-token
+                          secret:
+                            secretName: forgejo-flux-webhook
 
 expose:
   forgejo: # no forward auth: the git clients can not follow the login redirect

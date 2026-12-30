@@ -212,6 +212,14 @@ spec:
     - ports:
       - port: "9090"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/name: forgejo
+        k8s:io.kubernetes.pod.namespace: forgejo
+    toPorts:
+    - ports:
+      - port: "9292"
+        protocol: TCP
   - fromEntities:
     - ingress
     - host
@@ -229,6 +237,14 @@ metadata:
   namespace: default
 spec:
   egress:
+  - toEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/name: forgejo
+        k8s:io.kubernetes.pod.namespace: forgejo
+    toPorts:
+    - ports:
+      - port: "2222"
+        protocol: TCP
   - toEntities:
     - ingress
     toPorts:

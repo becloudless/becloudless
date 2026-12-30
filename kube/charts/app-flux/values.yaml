@@ -51,6 +51,11 @@ resources:
         gateway: # the public addresses of the sources hosted in the cluster are the gateway
           toEntities: [ingress]
           toPorts: [22, 80, 443]
+        forgejo-ssh:
+          toEndpoints:
+            forgejo:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": forgejo, "k8s:app.kubernetes.io/name": forgejo}
+          toPorts: [2222]
         internet: # the git repositories, the helm repositories and the OCI registries: any name, the sources are set by the clusters
           toFQDNs:
             any: {matchPattern: "*"} # TODO being explicit about public targets.
@@ -147,6 +152,11 @@ resources:
           toPorts: [9090]
         webhook-receiver:
           fromEntities: [ingress, host, remote-node]
+          toPorts: [9292]
+        forgejo-webhook:
+          fromEndpoints:
+            forgejo:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": forgejo, "k8s:app.kubernetes.io/name": forgejo}
           toPorts: [9292]
       egress:
         kube-apiserver:

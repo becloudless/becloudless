@@ -27,6 +27,12 @@ Details:
 - Flux does not re-run a HelmRelease when only its `valuesFrom` ConfigMap changes unless the ConfigMap has the label `reconcile.fluxcd.io/watch: Enabled`. Otherwise run `flux reconcile hr <name> -n <ns>`.
 - An app with a startup check to an external host (SMTP, NTP, OIDC issuer) needs an explicit egress policy: the failure only shows after the pods restart (old pods predate the default-deny policy).
 
+## Forgejo push webhooks for Flux
+
+Set `apps.forgejo.values.fluxWebhook.repository` to `owner/repo` to register a push hook for an existing Flux `GitRepository` (defaults: `bcl/infra`, branch `main`). Override `sourceNamespace`, `sourceName`, or `branch` under `fluxWebhook` as needed. The Forgejo chart generates the token and Receiver in the Forgejo namespace; no public Flux route or Kubernetes API access from the sync job is needed. The target `GitRepository` still needs its own Git credentials. Flux must allow the cross-namespace Receiver reference when the source is in another namespace.
+
+Forgejo v15's API cannot PATCH the signing secret: the sync job creates a replacement before deleting a stale managed hook. Ownership is marked with a URL fragment, not a query string, because Flux matches the full request URI.
+
 ## CloudNativePG with cert-manager certificates
 
 Apps using user-managed certs have four objects in `kube/apps/<app>/postgresql/`: a CA Certificate (`isCA`, self-signed issuer), server, app and replication Certificates. Symptom of the deadlock: Cluster status `generating streaming replication client certificate: failed to verify certificate: x509: certificate signed by unknown authority`, new instance pods never get a PVC, or a stale `-join` Job shows `Complete` against a deleted PVC.

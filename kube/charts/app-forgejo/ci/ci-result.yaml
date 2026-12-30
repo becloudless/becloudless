@@ -215,6 +215,325 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
+  name: forgejo-flux-webhook
+  namespace: default
+spec:
+  chart:
+    spec:
+      chart: ./kube/charts/base-loader
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: bcl
+        namespace: bcl
+  dependsOn:
+  - name: forgejo
+  driftDetection:
+    mode: enabled
+  healthCheckExprs:
+  - apiVersion: postgresql.cnpg.io/v1
+    current: has(status.readyInstances) && status.readyInstances >= 1 && has(status.currentPrimary)
+      && status.currentPrimary != ''
+    kind: Cluster
+  install:
+    crds: CreateReplace
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  interval: 10m
+  timeout: 10m
+  upgrade:
+    cleanupOnFail: true
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 5m
+  values:
+    refs:
+      forgejo-flux-webhook:
+        ciliumNetworkPolicies:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+          forgejo-flux-webhook-delivery:
+            name: forgejo-flux-webhook-delivery
+            namespace: default
+        configMaps:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        cronJobs:
+          forgejo-flux-webhook:
+            labels:
+              app.kubernetes.io/component: forgejo-flux-webhook
+              app.kubernetes.io/instance: forgejo-flux-webhook
+            name: forgejo-flux-webhook
+            namespace: default
+        fluxReceivers:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        stringSecrets:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+      forgejo-integration:
+        certManagerCertificates:
+          forgejo-gateway:
+            name: forgejo-gateway
+            namespace: default
+            secretName: tls-forgejo-gateway
+          ssh-gateway:
+            name: ssh-gateway
+            namespace: default
+            secretName: tls-ssh-gateway
+        ciliumNetworkPolicies:
+          ssh-tls:
+            name: ssh-tls
+            namespace: default
+        configMaps:
+          ssh-tls:
+            name: ssh-tls
+            namespace: default
+        deployments:
+          ssh-tls:
+            labels:
+              app.kubernetes.io/component: ssh-tls
+              app.kubernetes.io/instance: forgejo-integration
+            name: ssh-tls
+            namespace: default
+        httpRoutes:
+          forgejo:
+            name: forgejo
+            namespace: default
+        listenerSets:
+          forgejo:
+            name: forgejo
+            namespace: default
+        services:
+          ssh-tls:
+            name: ssh-tls
+            namespace: default
+        tlsRoutes:
+          ssh:
+            name: ssh
+            namespace: default
+      forgejo-orgsync:
+        configMaps:
+          forgejo-orgsync:
+            name: forgejo-orgsync
+            namespace: default
+        cronJobs:
+          forgejo-orgsync:
+            labels:
+              app.kubernetes.io/component: forgejo-orgsync
+              app.kubernetes.io/instance: forgejo-orgsync
+            name: forgejo-orgsync
+            namespace: default
+      forgejo-pre:
+        externalSecrets:
+          forgejo-oidc:
+            name: forgejo-oidc
+            namespace: default
+        roleBindings:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
+        roles:
+          forgejo-admin-reader:
+            name: forgejo-admin-reader
+            namespace: default
+        secretStores:
+          authelia:
+            name: authelia
+            namespace: default
+        serviceAccounts:
+          authelia-reader:
+            name: authelia-reader
+            namespace: default
+    resources:
+      ciliumNetworkPolicies:
+        forgejo-flux-webhook:
+          egress:
+            forgejo:
+              toEndpoints:
+                forgejo:
+                  matchLabels:
+                    app.kubernetes.io/name: forgejo
+              toPorts:
+              - 3000
+          endpointSelector:
+            matchLabels:
+              app.kubernetes.io/component: forgejo-flux-webhook
+        forgejo-flux-webhook-delivery:
+          egress:
+            flux:
+              toEndpoints:
+                notification-controller:
+                  matchLabels:
+                    k8s:app: notification-controller
+                    k8s:io.kubernetes.pod.namespace: flux-system
+              toPorts:
+              - 9292
+          endpointSelector:
+            matchLabels:
+              app.kubernetes.io/name: forgejo
+          ingress:
+            sync:
+              fromEndpoints:
+                sync:
+                  matchLabels:
+                    app.kubernetes.io/component: forgejo-flux-webhook
+              toPorts:
+              - 3000
+      configMaps:
+        forgejo-flux-webhook:
+          data:
+            flux-webhook.sh: |-
+              #!/usr/bin/env bash
+              set -euo pipefail
+
+              fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+              hook_prefix=http://webhook-receiver.flux-system.svc.cluster.local/hook/
+              # A fragment identifies our hooks in Forgejo without changing the request URI Flux matches.
+              marker='#managed=forgejo-flux-webhook'
+              api_url="$FORGEJO_URL/api/v1/repos/$FORGEJO_REPOSITORY/hooks"
+
+              token=$(cat /webhook/token)
+              [[ -n "$token" ]] || fail "The generated Flux webhook token is empty"
+              digest=$(printf '%s' "$token" "$RECEIVER_NAME" "$RECEIVER_NAMESPACE" | sha256sum)
+              bare_url="$hook_prefix${digest%% *}"
+              hook_url="$bare_url$marker"
+
+              admin_user=$(cat /credentials/username)
+              admin_password=$(cat /credentials/password)
+              [[ -n "$admin_user" && -n "$admin_password" ]] || fail "The Forgejo admin credential is empty"
+              auth=$(printf '%s:%s' "$admin_user" "$admin_password" | base64 -w0)
+              api() {
+                curl --silent --show-error --fail --max-time 15 \
+                  --header @<(printf 'Authorization: Basic %s\n' "$auth") \
+                  --header 'Content-Type: application/json' "$@"
+              }
+
+              managed='[]'
+              for ((page=1; ; page++)); do
+                hooks=$(api "$api_url?limit=50&page=$page")
+                count=$(jq -er 'if type == "array" then length else error("Expected a list of Forgejo hooks") end' <<< "$hooks")
+                if (( count == 0 )); then break; fi
+                if jq -e --arg url "$bare_url" 'any(.[]; .url == $url)' <<< "$hooks" >/dev/null; then
+                  fail "An unmanaged Forgejo hook already targets this Receiver; remove it to hand over to forgejo-flux-webhook"
+                fi
+                managed=$(jq -c --argjson previous "$managed" --arg prefix "$hook_prefix" --arg marker "$marker" '
+                  $previous + map(select(.url | startswith($prefix) and endswith($marker) and
+                    (ltrimstr($prefix) | rtrimstr($marker) | test("^[0-9a-f]{64}$"))))
+                ' <<< "$hooks")
+              done
+
+              hook_id=$(jq -r --arg url "$hook_url" --arg branch "$GIT_BRANCH" '
+                map(select(.url == $url and .type == "forgejo" and .content_type == "json" and
+                  .branch_filter == $branch and .events == ["push"] and .active)) | first | .id // empty
+              ' <<< "$managed")
+              if [[ -z "$hook_id" ]]; then
+                # Forgejo v15 cannot PATCH the signing secret. Create the replacement before deleting a stale hook.
+                hook_id=$(printf '%s' "$token" | jq -Rs --arg url "$hook_url" --arg branch "$GIT_BRANCH" '
+                  {type: "forgejo", active: true, events: ["push"], branch_filter: $branch,
+                   config: {url: $url, content_type: "json", secret: .}}
+                ' | api --data-binary @- "$api_url" | jq -er '.id | select(type == "number" and . > 0)') ||
+                  fail "Could not create the Forgejo webhook"
+                echo "Registered the Forgejo webhook"
+              fi
+
+              stale_ids=$(jq -r --argjson keep "$hook_id" '.[] | select(.id != $keep) | .id' <<< "$managed")
+              for stale_id in $stale_ids; do
+                [[ "$stale_id" =~ ^[0-9]+$ ]] || fail "Forgejo returned an invalid webhook ID"
+                status=$(api -X DELETE -o /dev/null -w '%{http_code}' "$api_url/$stale_id")
+                [[ "$status" == 204 ]] || fail "Unexpected response removing a stale managed Forgejo webhook: $status"
+                echo "Removed a stale managed Forgejo webhook"
+              done
+      cronJobs:
+        forgejo-flux-webhook:
+          concurrencyPolicy: Forbid
+          jobTemplate:
+            spec:
+              activeDeadlineSeconds: 120
+              backoffLimit: 0
+              template:
+                spec:
+                  automountServiceAccountToken: false
+                  containers:
+                    sync:
+                      command:
+                      - bash
+                      - /scripts/flux-webhook.sh
+                      env:
+                        FORGEJO_REPOSITORY: test/config
+                        FORGEJO_URL: http://forgejo-http.default.svc.cluster.local:3000
+                        GIT_BRANCH: stable
+                        RECEIVER_NAME: forgejo-flux-webhook
+                        RECEIVER_NAMESPACE: default
+                      image: docker.io/alpine/k8s:1.38.0
+                      name: sync
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        capabilities:
+                          drop:
+                          - ALL
+                        readOnlyRootFilesystem: true
+                      volumeMounts:
+                        forgejo-admin:
+                          mountPath: /credentials
+                          name: forgejo-admin
+                          readOnly: true
+                        scripts:
+                          mountPath: /scripts
+                          name: scripts
+                          readOnly: true
+                        webhook-token:
+                          mountPath: /webhook
+                          name: webhook-token
+                          readOnly: true
+                  restartPolicy: Never
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 65534
+                    seccompProfile:
+                      type: RuntimeDefault
+                  volumes:
+                    forgejo-admin:
+                      name: forgejo-admin
+                      secret:
+                        secretName: forgejo-admin
+                    scripts:
+                      configMap:
+                        name: forgejo-flux-webhook
+                      name: scripts
+                    webhook-token:
+                      name: webhook-token
+                      secret:
+                        secretName: forgejo-flux-webhook
+          schedule: '*/5 * * * *'
+      fluxReceivers:
+        forgejo-flux-webhook:
+          events:
+          - push
+          resources:
+          - apiVersion: source.toolkit.fluxcd.io/v1
+            kind: GitRepository
+            name: config
+            namespace: gitops
+          secretRef:
+            name: forgejo-flux-webhook
+          type: github
+      stringSecrets:
+        forgejo-flux-webhook:
+          fields:
+            token:
+              fieldName: token
+---
+# Source: app-forgejo/templates/loader.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
   name: forgejo-integration
   namespace: default
 spec:
@@ -255,6 +574,33 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      forgejo-flux-webhook:
+        ciliumNetworkPolicies:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+          forgejo-flux-webhook-delivery:
+            name: forgejo-flux-webhook-delivery
+            namespace: default
+        configMaps:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        cronJobs:
+          forgejo-flux-webhook:
+            labels:
+              app.kubernetes.io/component: forgejo-flux-webhook
+              app.kubernetes.io/instance: forgejo-flux-webhook
+            name: forgejo-flux-webhook
+            namespace: default
+        fluxReceivers:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        stringSecrets:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
       forgejo-integration:
         certManagerCertificates:
           forgejo-gateway:
@@ -543,6 +889,33 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      forgejo-flux-webhook:
+        ciliumNetworkPolicies:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+          forgejo-flux-webhook-delivery:
+            name: forgejo-flux-webhook-delivery
+            namespace: default
+        configMaps:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        cronJobs:
+          forgejo-flux-webhook:
+            labels:
+              app.kubernetes.io/component: forgejo-flux-webhook
+              app.kubernetes.io/instance: forgejo-flux-webhook
+            name: forgejo-flux-webhook
+            namespace: default
+        fluxReceivers:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        stringSecrets:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
       forgejo-integration:
         certManagerCertificates:
           forgejo-gateway:
@@ -815,6 +1188,33 @@ spec:
       retryInterval: 5m
   values:
     refs:
+      forgejo-flux-webhook:
+        ciliumNetworkPolicies:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+          forgejo-flux-webhook-delivery:
+            name: forgejo-flux-webhook-delivery
+            namespace: default
+        configMaps:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        cronJobs:
+          forgejo-flux-webhook:
+            labels:
+              app.kubernetes.io/component: forgejo-flux-webhook
+              app.kubernetes.io/instance: forgejo-flux-webhook
+            name: forgejo-flux-webhook
+            namespace: default
+        fluxReceivers:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
+        stringSecrets:
+          forgejo-flux-webhook:
+            name: forgejo-flux-webhook
+            namespace: default
       forgejo-integration:
         certManagerCertificates:
           forgejo-gateway:
