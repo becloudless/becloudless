@@ -1,6 +1,15 @@
 set -eu
 
-mkdir -p /etc/pam_oauth2_device /etc/ssh/authorized_keys
+# alpine keeps its PAM files in /usr/lib/pam.d: /etc/pam.d does not exist, its files take precedence
+mkdir -p /etc/pam.d /etc/pam_oauth2_device /etc/ssh/authorized_keys
+
+# with USER_FILES each user has its own directory, else they all have the same one: only the volumes of `shared`
+if [ "$USER_FILES" = true ]; then
+  chroot=/data/%u
+else
+  chroot=/data
+  mkdir -p /data # there is no volume, and no share may create it
+fi
 
 cat > /etc/pam_oauth2_device/config.json <<EOF
 {
@@ -36,7 +45,7 @@ X11Forwarding no
 AllowTcpForwarding no
 Subsystem sftp internal-sftp
 ForceCommand internal-sftp
-ChrootDirectory /data/%u
+ChrootDirectory $chroot
 # every client comes from the nginx sidecar (127.0.0.1, and the probe): the penalties per source address
 # (connections closed before the authentication) would block everybody
 PerSourcePenalties no
@@ -47,6 +56,7 @@ while read -r name uid key || [ -n "$name" ]; do
   [ -n "$name" ] || continue
   adduser -D -H -h /files -s /sbin/nologin -u "$uid" "$name"
   echo "$key" > "/etc/ssh/authorized_keys/$name"
+  [ "$USER_FILES" = true ] || continue
   mkdir -p "/data/$name/files"
   chown root:root "/data/$name" # sshd wants the root of the chroot owned by root
   chmod 755 "/data/$name"

@@ -17,14 +17,26 @@
 {{- end }}
 {{- $_ := set (index .Values.resources.fluxHelmReleases.sftp.values.resources.configMaps "sftp-users").data "users" (join "\n" $lines) }}
 
+{{- /* without files of their own, the users have no volume */}}
+{{- if not .Values.userFiles }}
+  {{- $resources := .Values.resources.fluxHelmReleases.sftp.values.resources }}
+  {{- $_ := unset $resources.persistentVolumeClaims "data" }}
+  {{- $_ := unset $resources.deployments.sftp.template.spec.volumes "data" }}
+  {{- $_ := unset $resources.deployments.sftp.template.spec.containers.sftp.volumeMounts "data" }}
+{{- end }}
+
 {{- /* the volumes of `shared`: a claim each, mounted read only in the chroot of every account */}}
 {{- range $name, $volume := .Values.shared }}
   {{- if has $name (list "files" "data" "config" "nginx-config" "tls" "hostkey") }}
     {{- fail (printf "shared: the name %q is used by the chart" $name) }}
   {{- end }}
   {{- $mounts := dict }}
-  {{- range $id, $key := $accounts }}
-    {{- $_ := set $mounts (printf "%s-%s" $name $id) (dict "name" $name "mountPath" (printf "/data/%s/%s" $id $name) "readOnly" true) }}
+  {{- if $.Values.userFiles }}
+    {{- range $id, $key := $accounts }}
+      {{- $_ := set $mounts (printf "%s-%s" $name $id) (dict "name" $name "mountPath" (printf "/data/%s/%s" $id $name) "readOnly" true) }}
+    {{- end }}
+  {{- else }}
+    {{- $_ := set $mounts $name (dict "name" $name "mountPath" (printf "/data/%s" $name) "readOnly" true) }}
   {{- end }}
   {{- $claim := dict "storageClassName" $volume.storageClassName "accessModes" (list "ReadOnlyMany") "resources" (dict "requests" (dict "storage" "1Gi")) }}
   {{- $source := dict "name" $name "persistentVolumeClaim" (dict "claimName" (printf "ref:%s" $name) "readOnly" true) }}

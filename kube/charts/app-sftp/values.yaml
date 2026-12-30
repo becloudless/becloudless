@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=../app/schema/values.schema.json
 
-# SFTP server (sshd, only the sftp subsystem, each user chrooted in its own directory of a volume backed up daily by longhorn).
+# SFTP server (sshd, only the sftp subsystem, each user chrooted in its own directory of a volume backed up daily by longhorn,
+# see `userFiles`).
 #
 #  - the users are the ones of `app.lldapUsers` that are members of the lldap group `app_sftp` (listed in their `groups`, or given by
 #    `apps: all`) and have the custom attribute
@@ -19,9 +20,13 @@
 #    The DNS record of the connected name (`sftp.<domain>`, or a wildcard) has to point to the Gateway, `ssh-sftp.<domain>` is
 #    only the SNI and needs a certificate, not necessarily a record;
 #  - the host key is made by cert-manager (ECDSA, valid 100 years and never rotated: clients would see the key change);
-#  - the volumes of `shared` are folders that every user can read (not write), next to its own one.
+#  - the volumes of `shared` are folders that every user can read (not write), next to its own one if it has one.
 #
 # The image is `alpine-sftp` (docker/alpine/alpine-sftp). The script that makes the accounts, the configuration of sshd and starts it is `files/start.sh`.
+
+# Whether the users have files of their own, in `/files`. With `false` there is no volume `data` (setting it on an existing
+# release deletes it with its files): every user is chrooted in the same directory, that only has the volumes of `shared`.
+userFiles: true
 
 # Volumes mounted read only in the directory of every user, by name: each one is a claim named like it, of the StorageClass `storageClassName`,
 # that the users find at `/<name>`. With app-csi-rclone (`rclone-sftp`), the administrator gives the secret of the same name in the namespace of the
@@ -135,6 +140,7 @@ resources:
                       command: [ sh, /config/start.sh ] # the accounts and the configuration of sshd, see `files/start.sh`
                       env:
                         AUTHELIA_URL: https://authelia.{{ .Values.app.domain }}
+                        USER_FILES: "{{ .Values.userFiles }}"
                         CLIENT_ID:
                           secretKeyRef:
                             name: sftp-oidc
