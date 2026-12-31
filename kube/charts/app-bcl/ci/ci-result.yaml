@@ -465,6 +465,14 @@ metadata:
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: v1
+automountServiceAccountToken: false
+kind: ServiceAccount
+metadata:
+  name: sops-age
+  namespace: default
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
 data:
   values.yaml: |-
     app:
@@ -868,6 +876,44 @@ kind: ConfigMap
 metadata:
   name: global-values
   namespace: something
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: v1
+data:
+  sops-age.sh: |-
+    #!/usr/bin/env bash
+    # The age key decrypting the sops files of the Flux Kustomizations of this namespace: the Secret `$SECRET` (`age.agekey`) is created
+    # once and kept (an existing one is used as is, never changed: replacing it means encrypting every file again), and its recipient (the
+    # public key) is published in the ConfigMap `$RECIPIENT_CONFIGMAP` for the `.sops.yaml` of the repository (`bcl kube sops-sync`, see the feature sopsAge of the chart app-bcl).
+    set -euo pipefail
+
+    fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+    key=/work/age.agekey
+
+    if kubectl -n "$NAMESPACE" get secret "$SECRET" -o 'jsonpath={.data.age\.agekey}' > /work/encoded 2> /work/error; then
+      base64 -d /work/encoded > "$key" || fail "The key age.agekey of the Secret $NAMESPACE/$SECRET is not base64"
+      [[ -s "$key" ]] || fail "The Secret $NAMESPACE/$SECRET has no key age.agekey"
+    else
+      grep -q NotFound /work/error || fail "$(cat /work/error)"
+      # a classic X25519 key: sops (and Flux) can not use the post-quantum ones of age-keygen without the age-plugin-pq
+      age-keygen -pq=false -o "$key" 2> /dev/null
+      kubectl -n "$NAMESPACE" create secret generic "$SECRET" --from-file=age.agekey="$key" --dry-run=client -o yaml |
+        kubectl label --local -f - app.kubernetes.io/managed-by=sops-age -o yaml |
+        kubectl create -f - > /dev/null
+      echo "Created the Secret $NAMESPACE/$SECRET"
+    fi
+
+    recipient=$(age-keygen -y "$key") || fail "The Secret $NAMESPACE/$SECRET is not an age key"
+    [[ -n "$recipient" ]] || fail "No recipient in the Secret $NAMESPACE/$SECRET"
+
+    kubectl -n "$NAMESPACE" create configmap "$RECIPIENT_CONFIGMAP" --from-literal=recipient="$recipient" --dry-run=client -o yaml |
+      kubectl apply --server-side --field-manager=sops-age -f - > /dev/null
+    echo "Recipient: $recipient"
+kind: ConfigMap
+metadata:
+  name: sops-age
+  namespace: default
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1165,6 +1211,38 @@ rules:
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sops-age
+  namespace: default
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  - configmaps
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resourceNames:
+  - sops-age-recipient
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - patch
+- apiGroups:
+  - ""
+  resourceNames:
+  - sops-age
+  resources:
+  - secrets
+  verbs:
+  - get
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: backup-restore
@@ -1369,6 +1447,112 @@ subjects:
 - kind: ServiceAccount
   name: forgejo-flux-source
   namespace: git
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sops-age
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sops-age
+subjects:
+- kind: ServiceAccount
+  name: sops-age
+  namespace: default
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  labels:
+    app.kubernetes.io/component: sops-age
+    app.kubernetes.io/instance: test-release
+    app.kubernetes.io/name: app-bcl
+  name: sops-age
+  namespace: default
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 120
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: sops-age
+            app.kubernetes.io/instance: test-release
+            app.kubernetes.io/name: app-bcl
+        spec:
+          automountServiceAccountToken: true
+          containers:
+          - command:
+            - bash
+            - /scripts/sops-age.sh
+            env:
+            - name: HOME
+              value: /work
+            - name: NAMESPACE
+              value: default
+            - name: RECIPIENT_CONFIGMAP
+              value: sops-age-recipient
+            - name: SECRET
+              value: sops-age
+            image: ghcr.io/becloudless/alpine-age:0.0.0
+            name: sops-age
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /scripts
+              name: scripts
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+            - mountPath: /work
+              name: work
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 65534
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          serviceAccountName: sops-age
+          volumes:
+          - configMap:
+              name: sops-age
+            name: scripts
+          - emptyDir: {}
+            name: tmp
+          - emptyDir:
+              medium: Memory
+            name: work
+      ttlSecondsAfterFinished: 86400
+  schedule: '*/5 * * * *'
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sops-age
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - kube-apiserver
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: sops-age
 ---
 # Source: app-bcl/templates/loader.yaml
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -2155,3 +2339,23 @@ spec:
   values:
     restore:
       namespace: something
+---
+# Source: app-bcl/templates/loader.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: infra
+  namespace: default
+spec:
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  interval: 10m
+  path: ./kube/clusters/test
+  prune: true
+  retryInterval: 1m
+  sourceRef:
+    kind: GitRepository
+    name: bcl
+  wait: true

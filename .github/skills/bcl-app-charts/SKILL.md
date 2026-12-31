@@ -33,6 +33,19 @@ Set `apps.forgejo.values.fluxSource.repository` to `owner/repo` (defaults: GitRe
 
 The job only touches what it marks: the Secret label `app.kubernetes.io/managed-by: forgejo-flux-source`, deploy key titles `forgejo-flux-source-<hash of the key>` (titles must be unique per repository, so a replacement gets a new title), hook URLs with the fragment `#managed=forgejo-flux-source` (a fragment, not a query string: Flux matches the full request URI). A changed host key fails the job: delete the Secret to trust the new key (a new deploy key replaces the old). Forgejo v15's API cannot PATCH a hook's signing secret: the job creates a replacement before deleting a stale managed hook. `ssh-keyscan` writes `# host:port SSH-2.0-<version>` banners to stdout: they are filtered, or an upgrade of Forgejo would look like a host key change. The release waits for the Receiver, which needs secret-generator: a stuck secret-generator fails the install, and Flux uninstalls the failed release.
 
+## The sops age key of Flux (`sopsAge` of app-bcl)
+
+The cluster owns the age key, Git follows. app-bcl's Kustomizations get `decryption: {provider: sops, secretRef: {name: sops-age}}` from `defaults.resources.fluxKustomizations`. The feature `sopsAge` (on by default, `templates/features/_sopsAge.tpl`) adds a CronJob `sops-age` in the release namespace, every 5 minutes, with the image `docker/alpine/alpine-age` (age and kubectl). That job runs `files/sops-age.sh`:
+- if the Secret `sops-age` (`age.agekey`) does not exist, it creates it, labelled `app.kubernetes.io/managed-by: sops-age`;
+- an existing Secret is adopted and never changed: replacing the key means encrypting every file again;
+- it then publishes the recipient in the ConfigMap `sops-age-recipient`.
+
+Until the first run, the Kustomization fails on the encrypted files, then recovers on retry. From the cluster folder (the kube context comes from it), run `bcl kube sops-sync [--anchor flux]`. It reads the ConfigMap, replaces the key of the anchor in the root `.sops.yaml`, and runs sops `updatekeys` on the files whose rule includes it, decrypting with the user's own age key. Commit the result. A second run is a no-op.
+
+Pitfalls:
+- `age-keygen` 1.4+ generates post-quantum `age1pq1…` keys by default. sops cannot encrypt for them without `age-plugin-pq`, so the job uses `-pq=false`.
+- The image tag in `sopsAge.image` exists only after CI publishes `docker/alpine/alpine-age`: publish it before the chart references it.
+
 ## CloudNativePG with cert-manager certificates
 
 Apps using user-managed certs have four objects in `kube/apps/<app>/postgresql/`: a CA Certificate (`isCA`, self-signed issuer), server, app and replication Certificates. Symptom of the deadlock: Cluster status `generating streaming replication client certificate: failed to verify certificate: x509: certificate signed by unknown authority`, new instance pods never get a PVC, or a stale `-join` Job shows `Complete` against a deleted PVC.

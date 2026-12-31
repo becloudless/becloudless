@@ -222,6 +222,21 @@
       },
       "description": "Apps, keyed by name.",
       "type": "object"
+    },
+    "sopsAge": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The age key of sops of the Flux Kustomizations, generated and kept by the cluster (see templates/features/_sopsAge.tpl).",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the CronJob sops-age creates the Secret sops-age and publishes its recipient in the ConfigMap sops-age-recipient."
+        },
+        "image": {
+          "type": "string",
+          "description": "The image of the CronJob, with age-keygen and kubectl (docker/alpine/alpine-age)."
+        }
+      }
     }
   },
   "type": "object"

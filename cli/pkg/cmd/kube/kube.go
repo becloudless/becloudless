@@ -18,6 +18,7 @@ func KubeCmd() *cobra.Command {
 		kubeLoginCmd(),
 		kubeNodesCmd(),
 		kubeSecretCmd(),
+		kubeSopsSyncCmd(),
 	)
 	return &cmd
 }
