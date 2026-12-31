@@ -53,6 +53,15 @@ spec:
     - ports:
       - port: "8686"
         protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        k8s:app.kubernetes.io/component: qbittorrent
+        k8s:app.kubernetes.io/instance: qbittorrent
+        k8s:io.kubernetes.pod.namespace: qbittorrent
+    toPorts:
+    - ports:
+      - port: "8686"
+        protocol: TCP
 ---
 # Source: app-lidarr/templates/loader.yaml
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -133,9 +142,15 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
         stringSecrets:
           lidarr-api:
@@ -300,9 +315,15 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
         stringSecrets:
           lidarr-api:
@@ -466,9 +487,15 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
         stringSecrets:
           lidarr-api:
@@ -561,9 +588,15 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
         stringSecrets:
           lidarr-api:
@@ -578,8 +611,26 @@ spec:
               kind: ServiceAccount
               name: lidarr-reader
               namespace: prowlarr
+        qbittorrent-secrets-reader:
+          roleRef: ref:qbittorrent-secrets-reader
+          subjects:
+            lidarr-reader:
+              kind: ServiceAccount
+              name: lidarr-reader
+              namespace: qbittorrent
       roles:
         prowlarr-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - lidarr-api
+              resources:
+              - secrets
+              verbs:
+              - get
+        qbittorrent-secrets-reader:
           rules:
             secrets:
               apiGroups:

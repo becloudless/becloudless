@@ -8,7 +8,8 @@
 # `config.xml` of the volume only keeps what the environment does not give:
 #  - the databases are PostgreSQL (CloudNativePG), the main one and the one of the logs (Radarr needs the two, it does not create them: the
 #    second is created at the bootstrap of the cluster);
-#  - the API key is generated in `radarr-api` (secret-generator), Prowlarr reads it (its SecretStore) to register Radarr and sync its indexers;
+#  - the API key is generated in `radarr-api` (secret-generator), Prowlarr reads it (its SecretStore) to register Radarr and sync its indexers, qBittorrent
+#    to remove the torrents imported (`free-space` of app-qbittorrent);
 #  - the authentication is the one of Authelia (forward auth, group `app_radarr`): Radarr has no login (`AUTH__METHOD: External`), only its API
 #    asks for the API key.
 # The volume `radarr-config` has the images of the movies (`MediaCover`, they are downloaded again when lost) and the data protection keys.
@@ -40,6 +41,11 @@ resources:
           fromEndpoints:
             seerr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": seerr, "k8s:app.kubernetes.io/instance": seerr, "k8s:app.kubernetes.io/component": seerr}
+          toPorts: [7878]
+        qbittorrent: # `free-space` asks what is imported (history, queue)
+          fromEndpoints:
+            qbittorrent:
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": qbittorrent, "k8s:app.kubernetes.io/instance": qbittorrent, "k8s:app.kubernetes.io/component": qbittorrent}
           toPorts: [7878]
       egress:
         postgresql:
@@ -99,7 +105,7 @@ resources:
                   encoding: hex
                   length: "32"
 
-          # lets Prowlarr and Seerr (their SecretStores) read the API key, and only this secret
+          # lets Prowlarr, Seerr and qBittorrent (their SecretStores) read the API key, and only this secret
           roles:
             prowlarr-secrets-reader:
               rules:
@@ -110,6 +116,14 @@ resources:
                   verbs: [ get ]
 
             seerr-secrets-reader:
+              rules:
+                secrets:
+                  apiGroups: [ "" ]
+                  resources: [ secrets ]
+                  resourceNames: [ radarr-api ]
+                  verbs: [ get ]
+
+            qbittorrent-secrets-reader:
               rules:
                 secrets:
                   apiGroups: [ "" ]
@@ -132,6 +146,13 @@ resources:
                   kind: ServiceAccount
                   name: radarr-reader
                   namespace: seerr
+            qbittorrent-secrets-reader:
+              roleRef: ref:qbittorrent-secrets-reader
+              subjects:
+                radarr-reader:
+                  kind: ServiceAccount
+                  name: radarr-reader
+                  namespace: qbittorrent
 
     radarr:
       dependsOn:

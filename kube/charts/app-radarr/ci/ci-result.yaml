@@ -64,6 +64,15 @@ spec:
         protocol: TCP
   - fromEndpoints:
     - matchLabels:
+        k8s:app.kubernetes.io/component: qbittorrent
+        k8s:app.kubernetes.io/instance: qbittorrent
+        k8s:io.kubernetes.pod.namespace: qbittorrent
+    toPorts:
+    - ports:
+      - port: "7878"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
         k8s:app.kubernetes.io/component: seerr
         k8s:app.kubernetes.io/instance: seerr
         k8s:io.kubernetes.pod.namespace: seerr
@@ -163,12 +172,18 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
             namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
@@ -868,12 +883,18 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
             namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
@@ -1050,12 +1071,18 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
             namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
@@ -1161,12 +1188,18 @@ spec:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
             namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
+            namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
             namespace: default
         roles:
           prowlarr-secrets-reader:
             name: prowlarr-secrets-reader
+            namespace: default
+          qbittorrent-secrets-reader:
+            name: qbittorrent-secrets-reader
             namespace: default
           seerr-secrets-reader:
             name: seerr-secrets-reader
@@ -1184,6 +1217,13 @@ spec:
               kind: ServiceAccount
               name: radarr-reader
               namespace: prowlarr
+        qbittorrent-secrets-reader:
+          roleRef: ref:qbittorrent-secrets-reader
+          subjects:
+            radarr-reader:
+              kind: ServiceAccount
+              name: radarr-reader
+              namespace: qbittorrent
         seerr-secrets-reader:
           roleRef: ref:seerr-secrets-reader
           subjects:
@@ -1193,6 +1233,17 @@ spec:
               namespace: seerr
       roles:
         prowlarr-secrets-reader:
+          rules:
+            secrets:
+              apiGroups:
+              - ""
+              resourceNames:
+              - radarr-api
+              resources:
+              - secrets
+              verbs:
+              - get
+        qbittorrent-secrets-reader:
           rules:
             secrets:
               apiGroups:
