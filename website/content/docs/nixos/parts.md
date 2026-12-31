@@ -16,6 +16,7 @@ Parts are optional feature modules that can be mixed into any machine regardless
 | `dataDisks` | `dataDisks.nix` | Additional data disk declarations and mount points |
 | `disk` | `disk.nix` | Root disk partitioning and filesystem setup (disko) |
 | `docker` | `docker.nix` | Docker daemon and rootless Docker for the main user |
+| `fingerprint` | `fingerprint.nix` | fprintd fingerprint auth (sudo, polkit, GDM); enabled by default on workstations |
 | `printScan` | `printScan.nix` | CUPS printing and SANE scanning support |
 | `sound` | `sound.nix` | PipeWire audio stack |
 | `syncthing` | `syncthing.nix` | Syncthing continuous file synchronisation |

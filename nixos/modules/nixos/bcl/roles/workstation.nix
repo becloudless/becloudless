@@ -14,6 +14,7 @@ in
     bcl.boot.quiet = true;
     bcl.boot.ssh = false;
     bcl.bluetooth.enable = true;
+    bcl.fingerprint.enable = lib.mkDefault true;
     bcl.sound.enable = true;
     bcl.wifi.enable = true;
     bcl.docker.enable = true;
