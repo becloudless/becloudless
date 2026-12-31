@@ -21,6 +21,7 @@ Code style (naming, comments, refactoring) is in `AGENTS.md` and `CONTRIBUTING.m
 4. Ask before anything destructive or hard to reverse: deleting PVC/PV/volumes/backups, removing etcd members, `rm -rf`, force push, resetting a device, changing a live production network config. A temporary, reversible, read-mostly test (e.g. writing a CPU register until reboot) is fine once the user said to do it; describe what it does and how to undo it first.
 5. Public repositories must not contain private data: no names of private infra repos, personal domains, host names, IPs, people. Use `example.com`, `<host>`, `<cluster>`. Re-read what you wrote before finishing.
 6. Do not create markdown documentation files unless asked. Do not add features, refactors or comments beyond the request.
+7. Recommend and use only free, open-source, self-hosted services. Do not depend on paid service tiers or vendor-hosted components, including control planes and relays.
 
 ## Keep the skills current
 
