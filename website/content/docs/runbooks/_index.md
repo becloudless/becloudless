@@ -13,6 +13,7 @@ Runbooks document step-by-step operational procedures for common (and not-so-com
 - Steps marked **⚠️ destructive** will cause downtime or data loss if run incorrectly.
 
 {{< cards >}}
+  {{< card link="install-nixos" title="Install NixOS" >}}
   {{< card link="bootstrap-cluster" title="Bootstrap Cluster" >}}
   {{< card link="disaster-recovery" title="Disaster Recovery" >}}
   {{< card link="rotate-secrets" title="Rotate Secrets" >}}

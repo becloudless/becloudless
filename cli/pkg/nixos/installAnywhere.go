@@ -134,7 +134,7 @@ func InstallAnywhere(sshConfig *runner.SshConnectionConfig, options InstallOptio
 		}
 	} else if info.Memory > 0 && info.Memory < kexecMinMemoryKiB {
 		return errs.WithF(data.WithField("memoryMiB", info.Memory/1024),
-			"Not enough memory to kexec the installer (1.5 GiB needed): boot the host on the NixOS installer iso and install again")
+			"Not enough memory to kexec the installer (2 GB needed): boot the host on the NixOS installer iso and install again")
 	}
 
 	// kexec
@@ -176,8 +176,8 @@ func InstallAnywhere(sshConfig *runner.SshConnectionConfig, options InstallOptio
 	return nil
 }
 
-// nixos-anywhere loads its whole installer in memory to kexec into it
-const kexecMinMemoryKiB = 1536 * 1024
+// nixos-anywhere loads its whole installer in memory to kexec into it: a host sold with 2 GB, which reports a bit less, still works
+const kexecMinMemoryKiB = 1800 * 1024
 
 // below it, the store of the installer (a tmpfs of half the memory) cannot hold the closure of disko, copied before the disks exist
 const lowMemoryInstallerKiB = 4 * 1024 * 1024

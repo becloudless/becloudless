@@ -24,6 +24,7 @@ bcl nixos install --host <ip> --system <hostname>
 ```
 
 This runs `nixos-anywhere` to partition, format, and install NixOS using the machine's configuration from the flake.
+On a host with less than 2 GB of memory, see [Install NixOS]({{< relref "docs/runbooks/install-nixos" >}}).
 
 After the first boot, verify:
 
