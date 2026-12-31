@@ -834,7 +834,8 @@ func applyGitKustomization(ctx kube.Context, ks map[string]any, repository map[s
 	}
 
 	logs.WithField("target", target).Info("Applying kustomization from git repository")
-	apply := exec.Command("kubectl", "apply", "--server-side", "--force-conflicts", "-o", "name", "-k", target)
+	// as the kustomize-controller of flux, which takes these resources over (see prepareAndApplyFluxHelmRelease)
+	apply := exec.Command("kubectl", "apply", "--server-side", "--force-conflicts", "--field-manager=kustomize-controller", "-o", "name", "-k", target)
 	apply.Env = append(os.Environ(), fmt.Sprintf("KUBECONFIG=%s", ctx.KubeConfig))
 	var stderr bytes.Buffer
 	apply.Stderr = &stderr

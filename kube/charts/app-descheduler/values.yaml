@@ -23,6 +23,9 @@ resources:
             kind: HelmRepository
             name: descheduler
       values:
+        # A run that never ends (ex: its pod stuck in ContainerCreating) would block the CronJob forever (`concurrencyPolicy: Forbid`):
+        # killed before the next run (every 2 minutes).
+        activeDeadlineSeconds: 110
         # Helm replaces lists instead of merging them, so the whole default profile is repeated here; only the
         # DefaultEvictor podProtections and the LowNodeUtilization args differ from the chart defaults.
         deschedulerPolicy:

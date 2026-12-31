@@ -200,6 +200,9 @@ func applyFluxHelmReleaseWithHelm(ctx kube.Context, resourcesPath string, object
 }
 
 func prepareAndApplyFluxHelmRelease(ctx kube.Context, hr flux.HelmRelease, resourcesPath string, adoptResources bool) error {
+	// Apply as the helm-controller of flux, which takes the release over: with another field manager, a field that a later version of the
+	// chart drops stays owned by the bootstrap and is never removed (a stale `envoy-xds-mode: ads` of cilium broke its envoy).
+	helmkube.ManagedFieldsManager = "helm-controller"
 	settings := cli.New()
 	settings.KubeConfig = ctx.KubeConfig
 
