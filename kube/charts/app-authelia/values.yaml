@@ -177,6 +177,9 @@ resources:
             authelia-jwks:
               secretName: authelia-jwks
               commonName: authelia-jwks
+              privateKey: # RS256 needs an RSA key
+                algorithm: RSA
+                size: 4096
               issuerRef:
                 name: self-signed
                 kind: ClusterIssuer

@@ -109,6 +109,14 @@ defaults:
       # of both `imageName` and postgresql parameters in the same update: change them in two steps.
       primaryUpdateMethod: switchover
 
+    certManagerCertificates:
+      # ECDSA P-256 instead of the RSA 2048 of cert-manager, and a new key at each renewal. A key that must not change (an identity, a CA)
+      # sets `rotationPolicy: Never`, a consumer that only takes RSA (RS256 signatures) sets `algorithm: RSA`
+      privateKey:
+        algorithm: ECDSA
+        size: 256
+        rotationPolicy: Always
+
     persistentVolumeClaims:
       accessModes:
         ReadWriteOnce: ReadWriteOnce # TODO
