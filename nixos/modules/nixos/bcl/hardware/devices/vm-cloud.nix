@@ -16,7 +16,7 @@
       boot.initrd.availableKernelModules = [ "ata_piix" "uhci_hcd" ];
       boot.initrd.kernelModules = [ "virtio" ];
 
-      bcl.system.devices = lib.mkDefault [ "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0-0-0-0" ];
+      bcl.system.devices = lib.mkDefault [ "/dev/sda" ];
     })
   ];
 }
