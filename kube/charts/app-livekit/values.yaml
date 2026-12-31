@@ -5,7 +5,7 @@
 # call, they need lk-jwt-service), and LiveKit tells it who joins and leaves the calls with a webhook.
 # The signaling (WebSocket) is `livekit.<domain>` through the Gateway (`expose` below). The media is UDP 7882 (one port for every call, ICE) and
 # TCP 7881 (the fallback of the clients that can not use UDP): both are published by the edge nodes (the `udp` and the `tcp` of `app-edge`, the
-# latter with `proxyProtocol: false`, and `bcl.edge.upstream.udpPorts` / `tcpPorts` of the nodes, which open the ports). LiveKit does not see the
+# latter with `proxyProtocol: false`, and `bcl.edge.destinations.<name>.udpPorts` / `tcpPorts` of the nodes, which open the ports). LiveKit does not see the
 # address of the clients (no PROXY header for the media). `nodeIp` is the public address the clients send the media to (the one of the edge node).
 # The key is `matrix` and the secret (`livekit-keys`) is generated here, and copied in the namespace of tuwunel by external-secrets (the store
 # `livekit`, the service account `livekit-reader`, which the role of `livekit-pre` allows to read this secret only), as `jellyfin` and `seerr`.

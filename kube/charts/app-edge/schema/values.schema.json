@@ -29,7 +29,7 @@
       "properties": {
         "address": {
           "default": "10.99.0.254",
-          "description": "The address of this pod in the tunnel network (the last usable address of `bcl.edge.cidr` by default on the nodes, `bcl.edge.upstream.address`).",
+          "description": "The address of this pod in the tunnel network (`bcl.edge.destinations.<name>.address` of the edge nodes): one per cluster when an edge node serves several clusters.",
           "type": "string"
         },
         "prefixLength": {
@@ -80,7 +80,7 @@
         "additionalProperties": false,
         "properties": {
           "port": {
-            "description": "The public port, one of `bcl.edge.upstream.tcpPorts` of the edge nodes. The pod listens for the edge nodes on `tcpPortOffset` + `port`.",
+            "description": "The public port, one of `bcl.edge.destinations.<name>.tcpPorts` of the edge nodes. The pod listens for the edge nodes on `tcpPortOffset` + `port`.",
             "maximum": 65535,
             "minimum": 1,
             "type": "integer"
@@ -107,7 +107,7 @@
     },
     "tcpPortOffset": {
       "default": 10000,
-      "description": "Added to a public port of `tcp` to get the port the pod listens on for the edge nodes (`bcl.edge.upstream.tcpPortOffset`).",
+      "description": "Added to a public port of `tcp` to get the port the pod listens on for the edge nodes (`bcl.edge.destinations.<name>.tcpPortOffset`).",
       "maximum": 60000,
       "minimum": 1,
       "type": "integer"
@@ -117,7 +117,7 @@
         "additionalProperties": false,
         "properties": {
           "port": {
-            "description": "The public port, one of `bcl.edge.upstream.udpPorts` of the edge nodes. The pod listens for the edge nodes on `udpPortOffset` + `port`.",
+            "description": "The public port, one of `bcl.edge.destinations.<name>.udpPorts` of the edge nodes. The pod listens for the edge nodes on `udpPortOffset` + `port`.",
             "maximum": 65535,
             "minimum": 1,
             "type": "integer"
@@ -139,7 +139,7 @@
     },
     "udpPortOffset": {
       "default": 10000,
-      "description": "Added to a public port of `udp` to get the port the pod listens on for the edge nodes (`bcl.edge.upstream.udpPortOffset`).",
+      "description": "Added to a public port of `udp` to get the port the pod listens on for the edge nodes (`bcl.edge.destinations.<name>.udpPortOffset`).",
       "maximum": 60000,
       "minimum": 1,
       "type": "integer"

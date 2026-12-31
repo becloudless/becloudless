@@ -5,42 +5,134 @@ let
   # the private key of the tunnel: derived from the SSH host key at each start, never stored
   wgKeyFile = "/run/wireguard/${ifName}.key";
 
-  upstreamServer = port: "server upstream ${cfg.upstream.address}:${toString port} send-proxy-v2 source ${cfg.address}";
+  destinations = lib.attrValues cfg.destinations;
+  defaults = lib.filter (d: d.default) destinations;
+  defaultDestination = if defaults == [ ] then null else lib.head defaults;
 
-  # the public ports listen on IPv4 and IPv6
-  bind = port: "bind :::${toString port} v4v6";
+  tcpPorts = lib.concatMap (d: d.tcpPorts) destinations;
+  udpPorts = lib.concatMap (d: d.udpPorts) destinations;
+  hostnames = lib.concatMap (d: d.hostnames) destinations;
+  duplicates = list: lib.unique (lib.filter (x: lib.count (y: y == x) list > 1) list);
 
-  # The UDP ports: nginx (a stream proxy keeps one session for each client address, what socat does not), to the entry point of the
-  # cluster in the tunnel. The PROXY protocol does not exist for UDP: the cluster sees the address of the tunnel (the connections leave from
-  # it, `proxy_bind`: the only source address its peer accepts). A session ends after `proxy_timeout` without a datagram. One worker: the
-  # datagrams of a client must all reach the same one.
-  udpConfig = pkgs.writeText "edge-udp-nginx.conf" ''
-    daemon off;
-    worker_processes 1;
-    pid /run/edge-udp/nginx.pid;
-    error_log stderr warn;
-    events { worker_connections 1024; }
-    stream {
-    ${lib.concatMapStringsSep "\n" (port: ''
-      server {
-        listen ${toString port} udp;
-        listen [::]:${toString port} udp ipv6only=on;
-        proxy_pass ${cfg.upstream.address}:${toString (port + cfg.upstream.udpPortOffset)};
-        proxy_bind ${cfg.address};
-        proxy_timeout 60s;
-      }
-    '') cfg.upstream.udpPorts}
+  # every public port listens on IPv4 and IPv6 (nginx makes the IPv6 socket `ipv6only` by default)
+  listen = port: params: ''
+    listen ${toString port}${params};
+    listen [::]:${toString port}${params};
+  '';
+
+  # the connections to a cluster leave from the address of this node in the tunnel, the only source its peer accepts
+  streamProxy = ''
+    proxy_bind ${cfg.address};
+    proxy_connect_timeout 10s;
+  '';
+
+  httpProxy = d: ''
+    location / {
+      proxy_pass http://${d.address}:${toString d.httpPort};
+      proxy_bind ${cfg.address};
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto http;
+      proxy_set_header Connection "";
     }
   '';
+
+  destinationModule = { name, ... }: {
+    options = {
+      address = lib.mkOption {
+        type = lib.types.str;
+        example = "10.99.0.254";
+        description = ''
+          Address of the entry point of the cluster in the tunnel network (`tunnel.address` of the chart `app-edge`): one per cluster,
+          different from the addresses of the edge nodes.
+        '';
+      };
+
+      publicKey = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "WireGuard public key of the cluster. Without it the tunnel has no peer for this cluster yet.";
+      };
+
+      hostnames = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ ".example.com" ];
+        description = ''
+          Names served by this cluster, read from the SNI of the TLS connections (443) and from the `Host` of the HTTP requests (80): an
+          exact name (`example.com`), a wildcard (`*.example.com`) or both at once (`.example.com`), the names of nginx.
+        '';
+      };
+
+      default = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Receives the connections whose name matches no `hostnames` (one destination at most). Without a default destination they are
+          closed.
+        '';
+      };
+
+      httpsPort = lib.mkOption {
+        type = lib.types.port;
+        default = 8443;
+        description = "Port of the entry point of the cluster for the TLS connections (with the PROXY protocol).";
+      };
+
+      httpPort = lib.mkOption {
+        type = lib.types.port;
+        default = 9080;
+        description = ''
+          Port of the entry point of the cluster for the HTTP requests (port 80: the redirections to HTTPS and the ACME HTTP-01
+          challenges). nginx routes them by `Host` and sends the address of the client in `X-Forwarded-For`, not with the PROXY protocol.
+        '';
+      };
+
+      tcpPorts = lib.mkOption {
+        type = lib.types.listOf lib.types.port;
+        default = [ ];
+        example = [ 25 465 993 ];
+        description = ''
+          TCP ports of this cluster (each public port belongs to one destination), opened to everybody and forwarded as they are, with the
+          PROXY protocol (the address of the client in its header), to the entry point of the cluster on `tcpPortOffset` + the port.
+        '';
+      };
+
+      tcpPortOffset = lib.mkOption {
+        type = lib.types.ints.between 1 60000;
+        default = 10000;
+        description = "Added to a port of `tcpPorts` to get the port of the entry point of the cluster.";
+      };
+
+      udpPorts = lib.mkOption {
+        type = lib.types.listOf lib.types.port;
+        default = [ ];
+        example = [ 7882 ];
+        description = ''
+          UDP ports of this cluster (each public port belongs to one destination), opened to everybody and forwarded (one session for each
+          client) to the entry point of the cluster on `udpPortOffset` + the port. There is no PROXY header for UDP: the cluster does not
+          see the address of the client.
+        '';
+      };
+
+      udpPortOffset = lib.mkOption {
+        type = lib.types.ints.between 1 60000;
+        default = 10000;
+        description = "Added to a port of `udpPorts` to get the port of the entry point of the cluster.";
+      };
+    };
+  };
 in
 {
   options.bcl.edge = {
     enable = lib.mkEnableOption ''
-      the node as an entry point of a cluster from the internet (like a Cloudflare Tunnel, no router in the path): a WireGuard tunnel that
-      the cluster dials, and a haproxy that owns the ports 80 and 443 (every name goes through the tunnel, TLS and HTTP as they are) and
-      sends the address of the client with the PROXY protocol, so the Gateway of the cluster sees it. Several nodes can do it for the same
-      cluster (one DNS record each): each has its own tunnel `address`. The private key of the tunnel is the SSH host key of the node
-      (`sshKeyFile`) converted to X25519 (the conversion of `ssh-to-age`): the public key to declare on the cluster is given by
+      the node as an entry point of clusters from the internet (like a Cloudflare Tunnel, no router in the path). Each cluster
+      (`destinations`) dials the node with WireGuard: the node only listens, and each side keeps its own private key, only the public keys
+      are exchanged. An nginx owns the public ports: 443 is routed by the SNI and forwarded as it is (TLS ends in the cluster) with the
+      address of the client in the PROXY protocol, 80 is routed by the `Host`, and the other TCP and UDP ports by port. Several nodes can do
+      it for the same clusters (one DNS record each): each has its own tunnel `address`. The private key of the tunnel is the SSH host key
+      of the node (`sshKeyFile`) converted to X25519 (the conversion of `ssh-to-age`): the public key to declare on the clusters is given by
       `wg show ${ifName} public-key` on the node, or computed offline from the SSH private key with
       `grep -v -e '^-----' <key> | base64 -d | tail -c +162 | head -c 32 | openssl dgst -sha512 -binary | head -c 32 | base64 | wg pubkey`.
 
@@ -52,7 +144,7 @@ in
     cidr = lib.mkOption {
       type = lib.types.str;
       default = "10.99.0.0/24";
-      description = "Tunnel network, the same for the nodes and the cluster (the chart `app-edge` has the same default).";
+      description = "Tunnel network, the same for the nodes and the clusters (the chart `app-edge` has the same default).";
     };
 
     address = lib.mkOption {
@@ -75,7 +167,22 @@ in
     listenPort = lib.mkOption {
       type = lib.types.port;
       default = 51820;
-      description = "UDP port of the tunnel, the cluster dials it on the public address of the node.";
+      description = "UDP port of the tunnel, the clusters dial it on the public address of the node.";
+    };
+
+    destinations = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule destinationModule);
+      default = { };
+      example = lib.literalExpression ''
+        {
+          main = { address = "10.99.0.254"; publicKey = "<public key>"; hostnames = [ ".example.com" ]; tcpPorts = [ 25 465 993 ]; };
+          lab = { address = "10.99.0.253"; publicKey = "<public key>"; hostnames = [ ".example.org" ]; };
+        }
+      '';
+      description = ''
+        The clusters this node is the entry point of, by name: one WireGuard peer each (its `address` in the tunnel network), the names it
+        serves on 80 and 443 and the TCP and UDP ports it owns.
+      '';
     };
 
     upstream = {
@@ -83,74 +190,62 @@ in
         type = lib.types.str;
         default = lib.bcl.net.cidrhost cfg.cidr (-2);
         defaultText = lib.literalExpression "last usable address of `bcl.edge.cidr`";
-        example = "10.99.0.254";
-        description = "Address in the tunnel network of the entry point of the cluster, where the requests are sent.";
+        description = "Legacy, see `destinations`: `address` of the destination `upstream`.";
       };
 
       publicKey = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "WireGuard public key of the cluster. Without it the tunnel has no peer yet.";
-      };
-
-      httpPort = lib.mkOption {
-        type = lib.types.port;
-        default = 8080;
-        description = "Port of the entry point of the cluster for the HTTP requests (with the PROXY protocol).";
+        description = ''
+          Legacy, see `destinations`: when set, the `upstream` options declare the destination `upstream`, the default one (every name),
+          with these ports.
+        '';
       };
 
       httpsPort = lib.mkOption {
         type = lib.types.port;
         default = 8443;
-        description = "Port of the entry point of the cluster for the TLS connections (with the PROXY protocol).";
+        description = "Legacy, see `destinations`.";
       };
 
       tcpPorts = lib.mkOption {
         type = lib.types.listOf lib.types.port;
         default = [ 25 465 993 ]; # smtp, submissions, imaps
-        description = ''
-          TCP ports opened to everybody and forwarded as they are (with the PROXY protocol, the address of the client in its header) to
-          the entry point of the cluster, on the port `tcpPortOffset` + the port (the mail ports of the cluster, by default smtp,
-          submissions and imaps).
-        '';
+        description = "Legacy, see `destinations`.";
       };
 
       tcpPortOffset = lib.mkOption {
         type = lib.types.ints.between 1 60000;
         default = 10000;
-        description = "Added to a port of `tcpPorts` to get the port of the entry point of the cluster.";
+        description = "Legacy, see `destinations`.";
       };
 
       udpPorts = lib.mkOption {
         type = lib.types.listOf lib.types.port;
         default = [ ];
-        example = [ 7882 ];
-        description = ''
-          UDP ports opened to everybody and forwarded (by a proxy that keeps one session for each client) to the entry point of the
-          cluster, on the port `udpPortOffset` + the port. There is no PROXY header for UDP: the cluster does not see the address of the
-          client.
-        '';
+        description = "Legacy, see `destinations`.";
       };
 
       udpPortOffset = lib.mkOption {
         type = lib.types.ints.between 1 60000;
         default = 10000;
-        description = "Added to a port of `udpPorts` to get the port of the entry point of the cluster.";
+        description = "Legacy, see `destinations`.";
       };
     };
 
     egress.enable = lib.mkEnableOption ''
-      the outgoing connections of the cluster through this node (the SOCKS proxy of the chart `app-edge`, see its `egress`): what comes from
-      the entry point of the cluster (`upstream.address`) towards the internet is forwarded and leaves from the public address of the node
+      the outgoing connections of the clusters through this node (the SOCKS proxy of the chart `app-edge`, see its `egress`): what comes from
+      the entry point of a destination (its `address`) towards the internet is forwarded and leaves from the public address of the node
       (NAT), the same one the `tcpPorts` and `udpPorts` are published on. The answers come back by the tunnel. Nothing else is forwarded:
       the other addresses of the tunnel network have no NAT
     '';
 
     relay = {
       enable = lib.mkEnableOption ''
-        the relay of the outgoing mails of the cluster: a Postfix that only listens on the tunnel address (port `relay.port`) and
-        delivers the mails from the address of the node, the one of its reverse DNS and of the SPF record of the domains. The cluster
-        sends its mails to it through the tunnel (its mail server has no direct access to the port 25 of the internet)
+        the relay of the outgoing mails of the clusters: a Postfix that only listens on the tunnel address (port `relay.port`), accepts the
+        mails of the destinations only, and delivers them from the address of the node, the one of its reverse DNS and of the SPF record of
+        the domains. A cluster sends its mails to it through the tunnel (its mail server has no direct access to the port 25 of the
+        internet)
       '';
 
       hostname = lib.mkOption {
@@ -168,20 +263,50 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    bcl.edge.destinations = lib.mkIf (cfg.upstream.publicKey != null) {
+      upstream = {
+        inherit (cfg.upstream) address publicKey httpsPort tcpPorts tcpPortOffset udpPorts udpPortOffset;
+        default = true;
+      };
+    };
+
+    assertions = [
+      {
+        assertion = lib.length defaults <= 1;
+        message = "bcl.edge.destinations: one default destination at most, not ${toString (map (d: d.address) defaults)}.";
+      }
+      {
+        assertion = duplicates tcpPorts == [ ] && !(lib.elem 80 tcpPorts) && !(lib.elem 443 tcpPorts);
+        message = "bcl.edge.destinations: a TCP port belongs to one destination, 80 and 443 to none (${toString (duplicates tcpPorts)}).";
+      }
+      {
+        assertion = duplicates udpPorts == [ ] && !(lib.elem cfg.listenPort udpPorts);
+        message = "bcl.edge.destinations: a UDP port belongs to one destination, the tunnel port to none (${toString (duplicates udpPorts)}).";
+      }
+      {
+        assertion = duplicates hostnames == [ ];
+        message = "bcl.edge.destinations: a name belongs to one destination (${toString (duplicates hostnames)}).";
+      }
+      {
+        assertion = duplicates (map (d: d.address) destinations ++ [ cfg.address ]) == [ ];
+        message = "bcl.edge.destinations: each destination has its own address in the tunnel network, not the one of the node.";
+      }
+    ];
+
     networking.wireguard.interfaces.${ifName} = {
       ips = [ "${cfg.address}/${toString (lib.bcl.net.cidrPrefixLength cfg.cidr)}" ];
       listenPort = cfg.listenPort;
       mtu = 1380; # the tunnel runs over the pod network of the cluster (vxlan)
       privateKeyFile = wgKeyFile;
-      peers = lib.optional (cfg.upstream.publicKey != null) {
-        publicKey = cfg.upstream.publicKey;
-        allowedIPs = [ "${cfg.upstream.address}/32" ];
-      };
+      peers = map (d: {
+        publicKey = d.publicKey;
+        allowedIPs = [ "${d.address}/32" ];
+      }) (lib.filter (d: d.publicKey != null) destinations);
     };
 
     networking.firewall = {
-      allowedTCPPorts = [ 80 443 ] ++ cfg.upstream.tcpPorts;
-      allowedUDPPorts = [ cfg.listenPort ] ++ cfg.upstream.udpPorts;
+      allowedTCPPorts = [ 80 443 ] ++ tcpPorts;
+      allowedUDPPorts = [ cfg.listenPort ] ++ udpPorts;
       interfaces.${ifName}.allowedTCPPorts = lib.optional cfg.relay.enable cfg.relay.port;
     };
 
@@ -205,85 +330,79 @@ in
       '';
     };
 
-    # the NAT of the entry point of the cluster only (`internalIPs`, any other source is not translated), whatever the interface of the node:
-    # the address of the tunnel can not be the source of a packet that comes from elsewhere
-    networking.nat = lib.mkIf cfg.egress.enable {
+    # the NAT of the entry points of the clusters only (`internalIPs`, any other source is not translated), whatever the interface of the
+    # node: the address of the tunnel can not be the source of a packet that comes from elsewhere
+    networking.nat = lib.mkIf (cfg.egress.enable && destinations != [ ]) {
       enable = true;
-      internalIPs = [ "${cfg.upstream.address}/32" ];
+      internalIPs = map (d: "${d.address}/32") destinations;
     };
 
     # the queue of the relay holds the mails it accepted and did not deliver yet (the root is a tmpfs)
     environment.persistence."/nix".directories = lib.optional cfg.relay.enable { directory = "/var/lib/postfix"; };
 
-    services.haproxy = {
+    services.nginx = {
       enable = true;
-      config = ''
-        defaults
-          mode tcp
-          timeout connect 10s
-          timeout client 1h
-          timeout server 1h
-          timeout tunnel 1h
-          timeout http-request 10s
+      # 443: forwarded as it is (the certificates are the ones of the clusters), routed by the SNI. The TCP ports: forwarded to the cluster
+      # that owns them, which reads the PROXY header (v1, the client is the connection) in its entry point. The UDP ports: a session for each
+      # client address, ended after `proxy_timeout` without a datagram; `reuseport` keeps the datagrams of a client on one worker.
+      streamConfig = ''
+        map $ssl_preread_server_name $edge_https {
+          hostnames;
+          ${lib.concatMapStrings (d: lib.concatMapStrings (h: "${h} ${d.address}:${toString d.httpsPort};\n") d.hostnames) destinations}
+          ${lib.optionalString (defaultDestination != null) "default ${defaultDestination.address}:${toString defaultDestination.httpsPort};"}
+        }
 
-        # TLS: forwarded as it is (the certificates are the ones of the cluster)
-        frontend https
-          ${bind 443}
-          default_backend upstream-https
+        server {
+          ${listen 443 ""}
+          ssl_preread on;
+          proxy_pass $edge_https;
+          proxy_protocol on;
+          proxy_timeout 1h;
+          ${streamProxy}
+        }
+        ${lib.concatMapStrings (d: lib.concatMapStrings (port: ''
+          server {
+            ${listen port ""}
+            proxy_pass ${d.address}:${toString (port + d.tcpPortOffset)};
+            proxy_protocol on;
+            proxy_timeout 1h;
+            ${streamProxy}
+          }
+        '') d.tcpPorts) destinations}
+        ${lib.concatMapStrings (d: lib.concatMapStrings (port: ''
+          server {
+            ${listen port " udp reuseport"}
+            proxy_pass ${d.address}:${toString (port + d.udpPortOffset)};
+            proxy_timeout 60s;
+            ${streamProxy}
+          }
+        '') d.udpPorts) destinations}
+      '';
 
-        backend upstream-https
-          ${upstreamServer cfg.upstream.httpsPort}
-
-        frontend http
-          ${bind 80}
-          mode http
-          default_backend upstream-http
-
-        backend upstream-http
-          mode http
-          # a connection carries the address of one client in its PROXY header: never shared
-          http-reuse never
-          ${upstreamServer cfg.upstream.httpPort}
-
-        # TCP (mail): forwarded to the cluster, which reads the PROXY header of its mail server
-        ${lib.concatMapStringsSep "\n" (port: ''
-        frontend tcp-${toString port}
-          ${bind port}
-          default_backend upstream-tcp-${toString port}
-
-        backend upstream-tcp-${toString port}
-          ${upstreamServer (port + cfg.upstream.tcpPortOffset)}
-        '') cfg.upstream.tcpPorts}
+      # 80: routed by the `Host` (the ACME HTTP-01 challenges of each cluster, its redirections to HTTPS). A name of no destination goes to
+      # the default destination, or is closed without an answer.
+      appendHttpConfig = ''
+        server {
+          ${listen 80 " default_server"}
+          ${if defaultDestination != null then httpProxy defaultDestination else "return 444;"}
+        }
+        ${lib.concatMapStrings (d: lib.optionalString (d.hostnames != [ ]) ''
+          server {
+            ${listen 80 ""}
+            server_name ${toString d.hostnames};
+            ${httpProxy d}
+          }
+        '') destinations}
       '';
     };
 
-    # `source`: the connections to the cluster leave with the address of the tunnel, the only one its peer accepts
-    systemd.services.haproxy = {
+    systemd.services.nginx = {
       after = [ "wireguard-${ifName}.service" ];
       wants = [ "wireguard-${ifName}.service" ];
     };
 
-    systemd.services.edge-udp = lib.mkIf (cfg.upstream.udpPorts != [ ]) {
-      description = "UDP ports of the entry point of the cluster";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "wireguard-${ifName}.service" ];
-      wants = [ "wireguard-${ifName}.service" ];
-      serviceConfig = {
-        ExecStart = "${pkgs.nginx}/bin/nginx -e stderr -c ${udpConfig} -p /run/edge-udp/";
-        Restart = "on-failure";
-        RuntimeDirectory = "edge-udp";
-        DynamicUser = true;
-        AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
-        CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];
-        NoNewPrivileges = true;
-        PrivateTmp = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-      };
-    };
-
-    # The relay of the outgoing mails: only the cluster (the address of its entry point in the tunnel) can use it, nothing is delivered
-    # locally, the mails leave from the address of the node.
+    # The relay of the outgoing mails: only the clusters (the addresses of their entry points in the tunnel) can use it, nothing is
+    # delivered locally, the mails leave from the address of the node.
     services.postfix = lib.mkIf cfg.relay.enable {
       enable = true;
       settings.main = {
@@ -291,13 +410,13 @@ in
         inet_interfaces = "loopback-only";
         inet_protocols = "ipv4";
         mydestination = [ ];
-        mynetworks = [ "${cfg.upstream.address}/32" ];
+        mynetworks = map (d: "${d.address}/32") destinations;
         smtpd_relay_restrictions = "permit_mynetworks, reject";
         smtp_tls_security_level = "may";
         smtp_helo_name = "$myhostname";
       };
-      # the smtpd of the master.cf listens on the tunnel address and the port of the relay, not on the port 25 of every address (the
-      # haproxy has it)
+      # the smtpd of the master.cf listens on the tunnel address and the port of the relay, not on the port 25 of every address (nginx has
+      # it)
       settings.master.smtp_inet.name = lib.mkForce "${cfg.address}:${toString cfg.relay.port}";
     };
 

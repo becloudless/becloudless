@@ -3,17 +3,20 @@
 # The entry point of the cluster from the internet through the edge nodes (the nodes with the NixOS module `bcl.edge`, the role `edge` for a plain VPS without cluster): like a Cloudflare Tunnel, no router in
 # the path and the address of the clients is kept.
 #
-#   client -> edge node (haproxy: 80/443, by the SNI / Host) -> WireGuard tunnel -> this pod (haproxy) -> Gateway `shared` of the cluster
-#   client -> edge node (haproxy: the `tcp` ports, 25/465/993 for a mail server) -> tunnel -> this pod -> the service of the mail server
+#   client -> edge node (nginx: 443 by the SNI, PROXY header) -> WireGuard tunnel -> this pod (haproxy, 8443) -> Gateway `shared` of the cluster
+#   client -> edge node (nginx: 80 by the Host, `X-Forwarded-For`) -> tunnel -> this pod (haproxy, 9080) -> Gateway `shared` (ACME HTTP-01, redirections)
+#   client -> edge node (nginx: the `tcp` ports, 25/465/993 for a mail server) -> tunnel -> this pod -> the service of the mail server
 #   client -> edge node (nginx: the `udp` ports, the media of the calls) -> tunnel -> this pod (nginx, a session for each client) -> the service of the server
 #   mail server -> this pod (service `edge-relay`: the outgoing mails) -> tunnel -> postfix of an edge node -> the internet, from the address of the edge node
 #   torrent client -> this pod (service `edge-egress`: SOCKS5, TCP and UDP) -> tunnel -> NAT of an edge node -> the internet, from the address of the edge node
 #     (with the `tcp` and `udp` ports of the client published by the edge node: its peers see one address, in and out, and nothing leaves the cluster
 #     by its own address)
 #
-# The pod dials every edge node (the edge nodes only listen), so the cluster needs no open port nor public address. Each haproxy sends the address of the
-# client with the PROXY protocol (v2): the edge node to this pod, this pod to the Gateway, which takes it as the address of the client (it is logged and
-# forwarded in `X-Forwarded-For` to the apps; the forward auth does not get it). Cilium is set with, in the cluster values of the cilium app:
+# The pod dials every edge node (the edge nodes only listen), so the cluster needs no open port nor public address, and each side keeps its own private
+# key. An edge node can serve several clusters (`bcl.edge.destinations`), routed by the SNI and the Host: each cluster has its own `tunnel.address`.
+# The edge node sends the address of the client with the PROXY protocol (v1) to this pod, and this pod (v2) to the Gateway, which takes it as the address of the
+# client (it is logged and forwarded in `X-Forwarded-For` to the apps; the forward auth does not get it). The port 80 of the edge node is HTTP routed by the Host:
+# it comes to the port 9080 without PROXY header, the address of the client is in `X-Forwarded-For`. Cilium is set with, in the cluster values of the cilium app:
 #   resources.fluxHelmReleases.cilium.values.gatewayAPI: {enableProxyProtocol: true}
 # The Gateway then rejects the connections without the PROXY header (it is global to its listeners): the clients of the LAN and the pods of the
 # cluster come through this pod too, which takes the LoadBalancer IP the Gateway had (`loadBalancerIP`). The Gateway moves to another address
@@ -28,14 +31,15 @@
 #
 # Not done by this chart:
 #  - the private key of the tunnel, in the Secret `edge-wireguard` (key `privatekey`) of the namespace of the app, and its public key in
-#    `bcl.edge.upstream.publicKey` of the edge nodes. The Secret is committed encrypted in the repository of the cluster (sops):
+#    `bcl.edge.destinations.<name>.publicKey` of the edge nodes. The Secret is committed encrypted in the repository of the cluster (sops):
 #      priv=$(wg genkey); echo "$priv" | wg pubkey   # the public key
 #      printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: edge-wireguard, namespace: edge}\nstringData: {privatekey: %s}\n' "$priv" \
 #        | sops -e --filename-override <cluster>/edge/wireguard.secret.yaml /dev/stdin > <cluster>/edge/wireguard.secret.yaml
 #  - the public key and the address of each edge node in `nodes` (`wg show wg-edge public-key` on the edge node, `bcl.edge.address`; the key
 #    is also the one derived from the SSH host key of the node, see `bcl.edge`).
 
-# The tunnel network (the same as `bcl.edge` of the edge nodes), the address of this pod in it.
+# The tunnel network (the same as `bcl.edge` of the edge nodes), the address of this pod in it (`bcl.edge.destinations.<name>.address` of the edge
+# nodes, different for each cluster an edge node serves).
 tunnel:
   address: 10.99.0.254
   prefixLength: 24
@@ -48,7 +52,7 @@ tunnel:
 #   edge1: {address: edge1.example.com, publicKey: <public key>}
 nodes: {}
 
-# The TCP services (not HTTP: the mail protocols) published by the edge nodes (`bcl.edge.upstream.tcpPorts`), by name: `port` is the public
+# The TCP services (not HTTP: the mail protocols) published by the edge nodes (`bcl.edge.destinations.<name>.tcpPorts`), by name: `port` is the public
 # port, `backend` the `host:port` of the server inside the cluster, which gets the PROXY header (v2) of the edge node with the address of the client.
 # This pod listens for the edge nodes on `tcpPortOffset` + `port`. A server that does not read the PROXY header (a media server) sets
 # `proxyProtocol: false`: this pod then sends the plain stream (the server does not see the address of the client).
@@ -59,7 +63,7 @@ nodes: {}
 tcp: {}
 tcpPortOffset: 10000
 
-# The UDP services (the media of the calls) published by the edge nodes (`bcl.edge.upstream.udpPorts`), by name: `port` is the public port,
+# The UDP services (the media of the calls) published by the edge nodes (`bcl.edge.destinations.<name>.udpPorts`), by name: `port` is the public port,
 # `backend` the `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`: nginx does
 # not use the search domains, and resolves it when a client comes, so the pod starts without the server). There is no PROXY header for UDP: the
 # server sees the address of this pod. This pod listens for the edge nodes on `udpPortOffset` + `port`, one session for each client (it ends after
