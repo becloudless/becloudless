@@ -128,6 +128,15 @@ func InstallAnywhere(sshConfig *runner.SshConnectionConfig, options InstallOptio
 		sshPassword = openedPassword.String()
 	}
 
+	if info.IsInstaller {
+		if err := prepareLowMemoryInstaller(finalRunner, info.Memory); err != nil {
+			return errs.WithE(err, "Failed to prepare the memory of the installer")
+		}
+	} else if info.Memory > 0 && info.Memory < kexecMinMemoryKiB {
+		return errs.WithF(data.WithField("memoryMiB", info.Memory/1024),
+			"Not enough memory to kexec the installer (1.5 GiB needed): boot the host on the NixOS installer iso and install again")
+	}
+
 	// kexec
 	if _, err := anywhereRunner.Exec(&[]string{"SSHPASS=" + sshPassword}, nil, nil, nil, "nixos-anywhere", append(nixosAnywhereArgs,
 		"--phases", "kexec",
@@ -163,6 +172,36 @@ func InstallAnywhere(sshConfig *runner.SshConnectionConfig, options InstallOptio
 		installUser+"@"+sshConfig.Host,
 	)...); err != nil {
 		return errs.WithE(err, "disco,install,reboot phase failed")
+	}
+	return nil
+}
+
+// nixos-anywhere loads its whole installer in memory to kexec into it
+const kexecMinMemoryKiB = 1536 * 1024
+
+// below it, the store of the installer (a tmpfs of half the memory) cannot hold the closure of disko, copied before the disks exist
+const lowMemoryInstallerKiB = 4 * 1024 * 1024
+
+// prepareLowMemoryInstaller adds a compressed swap in memory (zram) and grows the writable store of the installer iso to use it.
+// It only lasts until the reboot of the installer, and does nothing when already done.
+func prepareLowMemoryInstaller(run runner.Runner, memoryKiB int) error {
+	if memoryKiB <= 0 || memoryKiB >= lowMemoryInstallerKiB {
+		return nil
+	}
+	logs.WithField("memoryMiB", memoryKiB/1024).Info("Low memory installer, add a zram swap and grow its writable store")
+	size := strconv.Itoa(2*memoryKiB) + "K"
+	script := `set -e
+if ! swapon --show=NAME --noheadings | grep -q zram; then
+  modprobe zram
+  dev=$(zramctl --find --size ` + size + ` --algorithm zstd)
+  mkswap "$dev" >/dev/null
+  swapon --priority 100 "$dev"
+fi
+if mountpoint -q /nix/.rw-store; then
+  mount -o remount,size=` + size + ` /nix/.rw-store
+fi`
+	if err := run.ExecCmd("sh", "-c", script); err != nil {
+		return errs.WithE(err, "Failed to add the zram swap")
 	}
 	return nil
 }

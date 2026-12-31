@@ -2,8 +2,8 @@
 
 {
   config = lib.mkMerge [
-    { bcl.hardware.knownDevices = [ "vm-cloud" ]; }
-    (lib.mkIf (config.bcl.hardware.device == "vm-cloud") {
+    { bcl.hardware.knownDevices = [ "vm-cloud" "vm-cloud-efi" ]; }
+    (lib.mkIf (builtins.elem config.bcl.hardware.device [ "vm-cloud" "vm-cloud-efi" ]) {
 
       hardware.enableRedistributableFirmware = false; # VM do not need firmware
 
@@ -11,7 +11,8 @@
       # unlock the disk) nor the disk
       bcl.hardware.commons = [ "qemu-guest" ];
 
-      bcl.boot.loader = "bios";
+      # the provider firmware: legacy BIOS (vm-cloud), or UEFI (vm-cloud-efi)
+      bcl.boot.loader = if config.bcl.hardware.device == "vm-cloud-efi" then "efi" else "bios";
 
       boot.initrd.availableKernelModules = [ "ata_piix" "uhci_hcd" ];
       boot.initrd.kernelModules = [ "virtio" ];
