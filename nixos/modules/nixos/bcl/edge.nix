@@ -26,6 +26,8 @@ let
   mailPorts = lib.optional smtpEnabled 25 ++ mailTlsPorts;
   mailCertDir = config.security.acme.certs.${cfg.mail.hostname}.directory;
   mailAuthSocket = "/run/nginx/edge-mail-auth.sock";
+  # out of /var/lib/acme: that one is persisted (a bind mount), which hides the webroot tmpfiles created before the mount on the switch that adds it
+  acmeWebroot = "/run/acme-challenge";
   # the `RCPT TO:<user@domain>` line of the recipient, as nginx gives it to `auth_http`
   recipientRegex = domain: "~*@${lib.replaceStrings [ "." ] [ "\\." ] domain}>";
 
@@ -467,7 +469,7 @@ in
     security.acme = lib.mkIf smtpEnabled {
       acceptTerms = lib.mkDefault true;
       certs.${cfg.mail.hostname} = {
-        webroot = "/var/lib/acme/acme-challenge";
+        webroot = acmeWebroot;
         group = config.services.nginx.group;
         reloadServices = [ "nginx.service" ];
       };
@@ -593,7 +595,7 @@ in
             ${listen 80 ""}
             server_name ${cfg.mail.hostname};
             location /.well-known/acme-challenge/ {
-              root /var/lib/acme/acme-challenge;
+              root ${acmeWebroot};
             }
             location / {
               return 404;
