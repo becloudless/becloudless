@@ -11,7 +11,7 @@ resource "ovh_domain_zone_record" "domain_tld_mx" {
   zone      = var.domain
   fieldtype = "MX"
   ttl       = "600"
-  target    = "1 ${var.mail_domain}."
+  target    = "1 ${coalesce(var.mx_host, var.mail_domain)}."
 }
 
 resource "ovh_domain_zone_record" "domain_tld_dkim" {

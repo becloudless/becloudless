@@ -27,8 +27,9 @@ module "ovh_mail" {
   source = "./modules/ovh-mail"
 
   domain      = "example.com"
-  mx_target   = "mail.example.com"
-  dkim_record = "v=DKIM1; k=rsa; p=..."
+  mail_domain = "mail.example.com"
+  dkim_p      = "MIIB..."
+  mx_host     = "mx.example.net" # optional
 }
 ```
 
@@ -37,14 +38,10 @@ module "ovh_mail" {
 | Name | Type | Description |
 |---|---|---|
 | `domain` | `string` | The OVH-managed domain name |
-| `mx_target` | `string` | Hostname of the Mailu ingress |
-| `dkim_record` | `string` | DKIM public key record value |
-
-## Outputs
-
-| Name | Description |
-|---|---|
-| `mx_record` | The created MX record FQDN |
+| `mail_domain` | `string` | Name of the mail server for the clients (SRV records, SPF `a:`), and the MX when `mx_host` is not set |
+| `dkim_p` | `string` | DKIM public key (the `p=` value) |
+| `dmarc_rua` | `string` | Mailbox of the DMARC aggregate reports (optional) |
+| `mx_host` | `string` | The MX (a name with A records, e.g. shared by several servers and domains); null = `mail_domain` |
 
 ## Apply
 

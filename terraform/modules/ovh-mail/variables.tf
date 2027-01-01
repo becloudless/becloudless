@@ -17,3 +17,10 @@ variable "dmarc_rua" {
   type    = string
   default = ""
 }
+
+# the MX (a name with A records, no CNAME), e.g. a name shared by several servers (one A record each) for several domains; null = `mail_domain`.
+# The SPF (`mx a:<mail_domain>`) covers it
+variable "mx_host" {
+  type    = string
+  default = null
+}
