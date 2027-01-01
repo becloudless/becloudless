@@ -1,6 +1,13 @@
 { config, lib, pkgs, ... }:
 
 {
+  options.bcl.prometheus.pushproxDomain = lib.mkOption {
+    type = lib.types.str;
+    default = "pushprox.${config.bcl.global.domain}";
+    defaultText = lib.literalExpression ''"pushprox.''${config.bcl.global.domain}"'';
+    description = "Domain of the pushprox proxy the machine connects to, to be scraped by the prometheus of that infrastructure (e.g. a
+      machine of a hardware layer monitored by the cluster it hosts).";
+  };
 
   config = lib.mkIf (config.bcl.role.name != "") {
 
@@ -42,7 +49,7 @@
       script = ''
         set -euo pipefail
 
-        domain="pushprox.${config.bcl.global.domain}"
+        domain="${config.bcl.prometheus.pushproxDomain}"
         expiry=$(( $(date +%s) + 172800 ))
         signature="$(printf '%s %s' "$domain" "$expiry" | ssh-keygen -q -Y sign -f /nix/etc/ssh/ssh_host_ed25519_key -n pushprox)"
         token="$(printf '%s' "$signature" | sed '1d;$d' | tr -d '\n=' | tr '+/' '-_')"
