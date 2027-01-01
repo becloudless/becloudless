@@ -130,7 +130,6 @@ let
     ${lib.concatMapStringsSep "\n" (ns: "- ${ns}") kn.clusterDNS}
     clusterDomain: cluster.local
     featureGates:
-      SidecarContainers: true
       UserNamespacesSupport: true
   '';
 
@@ -212,7 +211,6 @@ let
           extraArgs:
           - {name: advertise-address, value: "${cp.address}"}
           - {name: etcd-servers, value: "${lib.concatStringsSep "," (lib.mapAttrsToList (n: m: "https://${m.address}:2379") etcdMasters)}"}
-          - {name: feature-gates, value: "SidecarContainers=true"}
           certSANs:
           - ${controlPlaneHost}
           ${lib.concatMapStringsSep "\n" (s: "  - ${s}") (
@@ -224,11 +222,9 @@ let
         controllerManager:
           extraArgs:
           - {name: bind-address, value: "0.0.0.0"}
-          - {name: feature-gates, value: "SidecarContainers=true"}
         scheduler:
           extraArgs:
           - {name: bind-address, value: "0.0.0.0"}
-          - {name: feature-gates, value: "SidecarContainers=true"}
 
         ---
         apiVersion: kubeadm.k8s.io/v1beta4
@@ -267,7 +263,6 @@ let
         clusterDNS:
         ${lib.concatMapStringsSep "\n" (ns: "- ${ns}") kn.clusterDNS}
         featureGates:
-          SidecarContainers: true
           UserNamespacesSupport: true
       '';
 
