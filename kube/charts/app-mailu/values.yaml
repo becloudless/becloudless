@@ -591,6 +591,24 @@ resources:
                         containers:
                         - name: clamav
                           command: [ /init-unprivileged ]
+        # rspamd compiles its rules and maps (hyperscan) at startup, a core for about a minute: its VPA learns that peak, and recreates the
+        # pod with a request that does not fit on a small node. Its CPU request is the one of the chart. The memory floor covers that
+        # compilation (~180Mi): a new VPA recommends far less before it has seen a start, and the pod is OOM killed in a loop.
+        rspamd-vpa:
+          kustomize:
+            patches:
+              rspamd:
+                target:
+                  kind: Deployment
+                  name: mailu-rspamd
+                patch:
+                  apiVersion: apps/v1
+                  kind: Deployment
+                  metadata:
+                    name: mailu-rspamd
+                    annotations:
+                      vpa.bcl.tf/controlled-resources: memory
+                      vpa.bcl.tf/min-memory: 256Mi # limit 384Mi (1.5 times)
         # The full text search index of a mailbox (fts_flatcurve, `/mail/<user>/[.<folder>/]fts-flatcurve/<shard>`) that gets corrupt (a write
         # interrupted by a full volume or a crash) is never repaired by dovecot: its indexer crashes (`Xapian::DatabaseCorruptError`, signal 6)
         # on every delivery to the mailbox, and the search of the mailbox is broken. This sidecar checks every shard and removes the whole
@@ -921,8 +939,8 @@ resources:
     #    API: `GET /api/v1/domain/<domain>`)
     #  - the account `authelia@<domain>` of the notifier of Authelia, with the password of the secret `mailu-authelia` (the account is created,
     #    or its password is set when it exists)
-    #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`), at `<id>@<app.domain>` (the id of the user in lldap,
-    #    whatever its email is: the address the web UI logs in, `proxyAuth`), created with a random password and never changed after: the user sets its
+    #  - the account of each user of lldap member of the group `app_mailu` (`app.lldapUsers`: `app_mailu` in `groups`, or `apps: all`), at
+    #    `<id>@<app.domain>` (the id of the user in lldap, whatever its email is: the address the web UI logs in, `proxyAuth`), created with a random password and never changed after: the user sets its
     #    password in the web UI. The account of a user removed from the group is kept (its mails).
     #  - the relayed domains (`relayedDomains`): the mails to these domains are sent on to their server (`smtp` of the relay of the API), set again at
     #    each run
@@ -979,7 +997,7 @@ resources:
                           # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
                           {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
                           {{- $u := $user | default dict }}
-                          {{- if has "app_mailu" ($u.groups | default list) }}
+                          {{- if or (has "app_mailu" ($u.groups | default list)) (eq (toString (get $u "apps" | default "")) "all") }}
                           {{ $id }} {{ $u.displayName | default $id }}
                           {{- end }}
                           {{- end }}

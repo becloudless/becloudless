@@ -739,6 +739,19 @@ spec:
           apiVersion: apps/v1
           kind: Deployment
           metadata:
+            annotations:
+              vpa.bcl.tf/controlled-resources: memory
+              vpa.bcl.tf/min-memory: 256Mi
+            name: mailu-rspamd
+        target:
+          kind: Deployment
+          name: mailu-rspamd
+  - kustomize:
+      patches:
+      - patch: |-
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
             name: any
           spec:
             template:
@@ -1626,7 +1639,7 @@ spec:
         mailu-accounts:
           activeDeadlineSeconds: 1200
           backoffLimit: 0
-          fullNameOverride: mailu-accounts-48de1123c4
+          fullNameOverride: mailu-accounts-fc71788707
           template:
             spec:
               containers:
@@ -1638,6 +1651,7 @@ spec:
                   env:
                     ACCOUNTS: |-
                       # <id> <display name>, the users of lldap member of `app_mailu`: the account is <id>@<domain>
+                      all all
                       external External
                       n0rad n0rad
                     API_TOKEN:
