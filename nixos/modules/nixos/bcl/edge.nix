@@ -14,6 +14,17 @@ let
   hostnames = lib.concatMap (d: d.hostnames) destinations;
   duplicates = list: lib.unique (lib.filter (x: lib.count (y: y == x) list > 1) list);
 
+  # the mail shared by the destinations: 25 by the domain of the recipient (nginx `mail`), 465 and 993 by the SNI
+  mailDomains = lib.concatMap (d: map lib.toLower d.mail.domains) destinations;
+  mailHostnames = lib.concatMap (d: d.mail.hostnames) destinations;
+  smtpEnabled = mailDomains != [ ];
+  mailTlsPorts = lib.optionals (mailHostnames != [ ]) [ 465 993 ];
+  mailPorts = lib.optional smtpEnabled 25 ++ mailTlsPorts;
+  mailCertDir = config.security.acme.certs.${cfg.mail.hostname}.directory;
+  mailAuthSocket = "/run/nginx/edge-mail-auth.sock";
+  # the `RCPT TO:<user@domain>` line of the recipient, as nginx gives it to `auth_http`
+  recipientRegex = domain: "~*@${lib.replaceStrings [ "." ] [ "\\." ] domain}>";
+
   # every public port listens on IPv4 and IPv6 (nginx makes the IPv6 socket `ipv6only` by default)
   listen = port: params: ''
     listen ${toString port}${params};
@@ -120,6 +131,35 @@ let
         type = lib.types.ints.between 1 60000;
         default = 10000;
         description = "Added to a port of `udpPorts` to get the port of the entry point of the cluster.";
+      };
+
+      mail = {
+        domains = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "example.com" ];
+          description = ''
+            Mail domains of this cluster: the port 25 of the node is shared by the destinations. An nginx `mail` proxy answers the sender
+            (STARTTLS with the certificate of `bcl.edge.mail.hostname`), reads the domain of the first recipient, and goes on with the
+            cluster of that domain on `tcpPortOffset` + 25, with the PROXY protocol (the address of the sender in its header): the mail server
+            of the cluster receives the `EHLO` of the node (its `mail.hostname`, the one of the sender is lost), the `MAIL FROM` and `RCPT TO`
+            of the sender, then the rest of the session as it is. An unknown
+            domain is refused (550), the node relays nothing. A sender that puts the recipients of two clusters in one transaction reaches
+            the cluster of the first one: the mail server refuses the others (a temporary error, `defer_unauth_destination` in Postfix, lets
+            the sender retry them separately).
+          '';
+        };
+
+        hostnames = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "mail.example.com" ];
+          description = ''
+            Names of the mail server of this cluster for the clients (the ports 465 and 993, implicit TLS, shared by the destinations): routed
+            by the SNI and forwarded as they are (TLS ends in the cluster) to `tcpPortOffset` + the port, with the PROXY protocol. Same forms
+            as `hostnames`. The ports with STARTTLS (587, 143, 4190) can not be routed: they are `tcpPorts` of a single destination.
+          '';
+        };
       };
     };
   };
@@ -260,6 +300,25 @@ in
         description = "TCP port of the relay on the tunnel address.";
       };
     };
+
+    mail = {
+      hostname = lib.mkOption {
+        type = lib.types.str;
+        default = cfg.relay.hostname;
+        defaultText = lib.literalExpression "config.bcl.edge.relay.hostname";
+        example = "edge1.example.com";
+        description = ''
+          Name of the node for the port 25 (`mail.domains` of the destinations): its greeting, and its certificate for STARTTLS, a Let's
+          Encrypt one (ACME HTTP-01 on the port 80 of the node: the name must resolve to the node and be no name of a destination).
+        '';
+      };
+
+      sizeLimit = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 52428800;
+        description = "Size of a mail announced on the port 25 (`SIZE` of the EHLO), the limit of the mail servers of the clusters.";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -291,6 +350,14 @@ in
         assertion = duplicates (map (d: d.address) destinations ++ [ cfg.address ]) == [ ];
         message = "bcl.edge.destinations: each destination has its own address in the tunnel network, not the one of the node.";
       }
+      {
+        assertion = duplicates mailDomains == [ ] && duplicates mailHostnames == [ ];
+        message = "bcl.edge.destinations: a mail domain or name belongs to one destination (${toString (duplicates mailDomains ++ duplicates mailHostnames)}).";
+      }
+      {
+        assertion = lib.all (port: !(lib.elem port tcpPorts)) mailPorts;
+        message = "bcl.edge.destinations: the ports ${toString mailPorts} are shared by the `mail` of the destinations, they can not be `tcpPorts`.";
+      }
     ];
 
     networking.wireguard.interfaces.${ifName} = {
@@ -305,7 +372,7 @@ in
     };
 
     networking.firewall = {
-      allowedTCPPorts = [ 80 443 ] ++ tcpPorts;
+      allowedTCPPorts = [ 80 443 ] ++ tcpPorts ++ mailPorts;
       allowedUDPPorts = [ cfg.listenPort ] ++ udpPorts;
       interfaces.${ifName}.allowedTCPPorts = lib.optional cfg.relay.enable cfg.relay.port;
     };
@@ -337,11 +404,26 @@ in
       internalIPs = map (d: "${d.address}/32") destinations;
     };
 
-    # the queue of the relay holds the mails it accepted and did not deliver yet (the root is a tmpfs)
-    environment.persistence."/nix".directories = lib.optional cfg.relay.enable { directory = "/var/lib/postfix"; };
+    # the queue of the relay holds the mails it accepted and did not deliver yet (the root is a tmpfs), the certificate of the port 25 is
+    # kept (the rate limits of Let's Encrypt)
+    environment.persistence."/nix".directories =
+      lib.optional cfg.relay.enable { directory = "/var/lib/postfix"; }
+      ++ lib.optional smtpEnabled { directory = "/var/lib/acme"; user = "acme"; group = "acme"; mode = "0755"; };
+
+    # the certificate of the port 25: HTTP-01, the challenge is served by the server of `mail.hostname` on the port 80
+    security.acme = lib.mkIf smtpEnabled {
+      acceptTerms = lib.mkDefault true;
+      certs.${cfg.mail.hostname} = {
+        webroot = "/var/lib/acme/acme-challenge";
+        group = config.services.nginx.group;
+        reloadServices = [ "nginx.service" ];
+      };
+    };
 
     services.nginx = {
       enable = true;
+      # the `mail` module is not in the default build
+      package = lib.mkIf smtpEnabled (lib.mkDefault (pkgs.nginx.override { withMail = true; }));
       # 443: forwarded as it is (the certificates are the ones of the clusters), routed by the SNI. The TCP ports: forwarded to the cluster
       # that owns them, which reads the PROXY header (v1, the client is the connection) in its entry point. The UDP ports: a session for each
       # client address, ended after `proxy_timeout` without a datagram; `reuseport` keeps the datagrams of a client on one worker.
@@ -377,6 +459,46 @@ in
             ${streamProxy}
           }
         '') d.udpPorts) destinations}
+        ${lib.concatMapStrings (port: ''
+          map $ssl_preread_server_name $edge_mail_${toString port} {
+            hostnames;
+            ${lib.concatMapStrings (d: lib.concatMapStrings (h: "${h} ${d.address}:${toString (port + d.tcpPortOffset)};\n") d.mail.hostnames) destinations}
+          }
+
+          server {
+            ${listen port ""}
+            ssl_preread on;
+            proxy_pass $edge_mail_${toString port};
+            proxy_protocol on;
+            proxy_timeout 1h;
+            ${streamProxy}
+          }
+        '') mailTlsPorts}
+      '';
+
+      # 25: the domain of the first recipient (`RCPT TO`) gives the destination. nginx answers the sender until then (STARTTLS ends here), asks
+      # `auth_http` (the server of `mailAuthSocket` below), then opens the session with the mail server of the cluster: the PROXY header, the
+      # `EHLO` of the sender (not XCLIENT: the mail servers do not trust it from us), its `MAIL FROM` and `RCPT TO`, then the rest as it is.
+      # `proxy_pass_error_message`: the refusals of the mail server reach the sender.
+      appendConfig = lib.optionalString smtpEnabled ''
+        mail {
+          server_name ${cfg.mail.hostname};
+          auth_http unix:${mailAuthSocket}:/;
+          proxy_pass_error_message on;
+          xclient off;
+          smtp_auth none;
+          smtp_capabilities "SIZE ${toString cfg.mail.sizeLimit}" 8BITMIME ENHANCEDSTATUSCODES;
+
+          server {
+            ${listen 25 ""}
+            protocol smtp;
+            starttls on;
+            ssl_certificate ${mailCertDir}/fullchain.pem;
+            ssl_certificate_key ${mailCertDir}/key.pem;
+            proxy_protocol on;
+            proxy_timeout 10m;
+          }
+        }
       '';
 
       # 80: routed by the `Host` (the ACME HTTP-01 challenges of each cluster, its redirections to HTTPS). A name of no destination goes to
@@ -393,12 +515,56 @@ in
             ${httpProxy d}
           }
         '') destinations}
+        ${lib.optionalString smtpEnabled ''
+          # the certificate of the port 25 (`mail.hostname`)
+          server {
+            ${listen 80 ""}
+            server_name ${cfg.mail.hostname};
+            location /.well-known/acme-challenge/ {
+              root /var/lib/acme/acme-challenge;
+            }
+            location / {
+              return 404;
+            }
+          }
+
+          # `auth_http` of the port 25: `Auth-Server` and `Auth-Port` of the cluster of the domain of the recipient, or the refusal
+          map $http_auth_smtp_to $edge_mail_server {
+            default "";
+            ${lib.concatMapStrings (d: lib.concatMapStrings (domain: "\"${recipientRegex domain}\" ${d.address};\n") d.mail.domains) destinations}
+          }
+
+          map $http_auth_smtp_to $edge_mail_port {
+            default "";
+            ${lib.concatMapStrings (d: lib.concatMapStrings (domain: "\"${recipientRegex domain}\" ${toString (25 + d.tcpPortOffset)};\n") d.mail.domains) destinations}
+          }
+
+          server {
+            listen unix:${mailAuthSocket};
+            access_log off;
+            location / {
+              if ($edge_mail_server = "") {
+                # `Auth-Wait`: the session goes on after the refusal (nginx closes it without), the next recipients are asked again
+                add_header Auth-Status "Relay access denied" always;
+                add_header Auth-Error-Code "550 5.7.1" always;
+                add_header Auth-Wait 1 always;
+                return 200;
+              }
+              add_header Auth-Status OK always;
+              add_header Auth-Server $edge_mail_server always;
+              add_header Auth-Port $edge_mail_port always;
+              return 200;
+            }
+          }
+        ''}
       '';
     };
 
     systemd.services.nginx = {
-      after = [ "wireguard-${ifName}.service" ];
-      wants = [ "wireguard-${ifName}.service" ];
+      after = [ "wireguard-${ifName}.service" ] ++ lib.optional smtpEnabled "acme-${cfg.mail.hostname}.service";
+      wants = [ "wireguard-${ifName}.service" ] ++ lib.optional smtpEnabled "acme-${cfg.mail.hostname}.service";
+      # the challenge needs nginx: it runs before the order of the certificate (nginx starts with the self-signed one of `acme-<name>`)
+      before = lib.optional smtpEnabled "acme-order-renew-${cfg.mail.hostname}.service";
     };
 
     # The relay of the outgoing mails: only the clusters (the addresses of their entry points in the tunnel) can use it, nothing is
