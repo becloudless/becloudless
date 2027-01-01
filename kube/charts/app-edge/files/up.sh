@@ -1,12 +1,12 @@
 set -eu
 # the replica of the StatefulSet (`edge-tunnel-<N>`) gives the address in the tunnel network and the key
 ordinal=${HOSTNAME##*-}
+# (the host ordinal + 1 of `tunnel.cidr`)
 case $ordinal in
-  0) address={{ .Values.tunnel.address }} ;;
-{{- range $i, $a := .Values.tunnel.extraAddresses }}
-  {{ add1 $i }}) address={{ $a }} ;;
+{{- range $i := until (int .Values.tunnel.replicas) }}
+  {{ $i }}) address={{ include "app-edge.replicaAddress" (dict "root" $ "index" $i) }} ;;
 {{- end }}
-  *) echo "no address in the tunnel network for the replica $ordinal (tunnel.extraAddresses)" >&2; exit 1 ;;
+  *) echo "no address in the tunnel network for the replica $ordinal (tunnel.replicas)" >&2; exit 1 ;;
 esac
 
 ip link show wg0 > /dev/null 2>&1 || ip link add wg0 type wireguard

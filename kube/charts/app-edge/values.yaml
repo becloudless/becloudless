@@ -2,7 +2,7 @@
 
 # The entry point of the cluster from the internet through the edge nodes (the nodes with the NixOS module `bcl.edge`, the role `edge` for a plain VPS without cluster): like a Cloudflare Tunnel, no router in
 # the path and the address of the clients is kept. Two workloads:
-#  - `edge-tunnel` (StatefulSet, `1 + len(tunnel.extraAddresses)` replicas): the WireGuard tunnel to every edge node, one address and one key for each
+#  - `edge-tunnel` (StatefulSet, `tunnel.replicas` replicas): the WireGuard tunnel to every edge node, one address and one key for each
 #    replica. What comes from the tunnel is forwarded (DNAT in the pod) to the Service `edge-proxy`, the relay of the outgoing mails and the SOCKS5
 #    proxy of `egress` are here too (they leave by the tunnel);
 #  - `edge` (Deployment, `app.scaling.replicas`): the nginx proxy, behind the LoadBalancer of the LAN (`loadBalancerIP`) and `edge-proxy`.
@@ -18,7 +18,7 @@
 #     by its own address)
 #
 # The tunnel pods dial every edge node (the edge nodes only listen), so the cluster needs no open port nor public address, and each side keeps its own private
-# key. An edge node can serve several clusters (`bcl.edge.destinations`), routed by the SNI and the Host: each cluster has its own tunnel addresses.
+# key. An edge node can serve several clusters (`bcl.edge.destinations`), routed by the SNI and the Host: each cluster has its own block of tunnel addresses (`tunnel.cidr`).
 # The edge node spreads the connections over the replicas of the tunnel and skips one that does not answer (TCP only).
 # The edge node sends the address of the client with the PROXY protocol (v1) through the tunnel to nginx, and nginx (v1) to the Gateway, which takes it as the
 # address of the client (it is logged and forwarded in `X-Forwarded-For` to the apps; the forward auth does not get it). The port 80 of the edge node is HTTP
@@ -37,32 +37,32 @@
 # edge nodes (one record for each edge node), and to `loadBalancerIP` in the LAN.
 #
 # Not done by this chart:
-#  - the private key of the tunnel, in the Secret `edge-wireguard` (key `privatekey`) of the namespace of the app, and its public key in
-#    `bcl.edge.destinations.<name>.publicKey` of the edge nodes. The Secret is committed encrypted in the repository of the cluster (sops):
+#  - the private key of the tunnel, in the Secret `edge-wireguard` (key `privatekey`) of the namespace of the app, and its public key first in
+#    `bcl.edge.destinations.<name>.publicKeys` of the edge nodes. The Secret is committed encrypted in the repository of the cluster (sops):
 #      priv=$(wg genkey); echo "$priv" | wg pubkey   # the public key
 #      printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: edge-wireguard, namespace: edge}\nstringData: {privatekey: %s}\n' "$priv" \
 #        | sops -e --filename-override <cluster>/edge/wireguard.secret.yaml /dev/stdin > <cluster>/edge/wireguard.secret.yaml
-#    The first replica of the tunnel uses this key, the replica N (1, 2, ...) derives its own from it (one Secret for all): its public key, for
-#    `bcl.edge.destinations.<name>.extraPeers` of the edge nodes, is printed in the logs of the container `wireguard` of its pod, or computed with
+#    The first replica of the tunnel uses this key, the replica N (1, 2, ...) derives its own from it (one Secret for all): its public key, the next one of
+#    `bcl.edge.destinations.<name>.publicKeys` of the edge nodes, is printed in the logs of the container `wireguard` of its pod, or computed with
 #      printf '%s%d' "$priv" N | sha256sum | cut -c1-64 | xxd -r -p | base64 | wg pubkey
 #  - the public key and the address of each edge node in `nodes` (`wg show wg-edge public-key` on the edge node, `bcl.edge.address`; the key
 #    is also the one derived from the SSH host key of the node, see `bcl.edge`).
 #
-# Adding a replica of the tunnel: declare its address and public key on the edge nodes first (`extraPeers`, deployed), then add its address to
-# `tunnel.extraAddresses`.
+# Adding a replica of the tunnel: add its public key to `publicKeys` on the edge nodes first (deployed), then increase `tunnel.replicas`.
 
-# The tunnel network (the same as `bcl.edge` of the edge nodes), the address of the first replica of `edge-tunnel` in it
-# (`bcl.edge.destinations.<name>.address` of the edge nodes, different for each cluster an edge node serves), and the ones of the other replicas, in
-# order (`bcl.edge.destinations.<name>.extraPeers`): one replica for each address.
+# The tunnel: `cidr` is the block of the cluster in the tunnel network (`bcl.edge.destinations.<name>.cidr` of the edge nodes, one per cluster an
+# edge node serves, for example `10.99.<vlan>.0/24`), the replica N of `edge-tunnel` (0, 1, ...) has its host N + 1 (10.99.60.1, 10.99.60.2, ...)
+# and the key N of `publicKeys`. `prefixLength` is the one of the whole tunnel network (`bcl.edge.cidr`: the edge nodes and the blocks of the
+# clusters), where the default address of an edge node is taken (see `nodes`).
 tunnel:
-  address: 10.99.0.254
-  extraAddresses: []
-  prefixLength: 24
+  cidr: "" # required
+  replicas: 1
+  prefixLength: 16
   listenPort: 51820 # the UDP port of the edge nodes (`bcl.edge.listenPort`)
 
 # The edge nodes, by name (the hostname of the node): `address` is the public address of the edge node, an IP or a DNS name (resolved once, when
 # the pod starts), `tunnelAddress` its address in the tunnel network. By default the number at the end of the name is the host number in the tunnel
-# network (`edge1` gives 10.99.0.1), like the default of `bcl.edge.address` of the NixOS module.
+# network (`edge1` gives 10.99.0.1 in 10.99.0.0/16), like the default of `bcl.edge.address` of the NixOS module.
 # An edge node without `publicKey` is ignored until it has one.
 #   edge1: {address: edge1.example.com, publicKey: <public key>}
 nodes: {}
@@ -269,7 +269,7 @@ resources:
                   }
 
           statefulSets:
-            # the replicas (one for each address of the tunnel) are generated, see `tunnel.extraAddresses`
+            # the replicas are generated, see `tunnel.replicas`
             edge-tunnel:
               template:
                 metadata:

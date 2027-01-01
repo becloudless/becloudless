@@ -1,6 +1,6 @@
 {{- /*
 What depends on the lists of the values, set in the values before the loader of the library reads them:
-  - the replicas of the StatefulSet `edge-tunnel`: one for `tunnel.address` and one for each of `tunnel.extraAddresses`;
+  - the replicas of the StatefulSet `edge-tunnel`: `tunnel.replicas`;
   - the ports of the Service `edge-proxy` (what the pods of `edge-tunnel` forward from the edge nodes): `tcp-<port>` and `udp-<port>` for each
     `tcp` and `udp` service (the port of nginx, `tcpPortOffset`/`udpPortOffset` + `port`);
   - for each `tcp` service with `lan: true`: the port `lan-<port>` of the LoadBalancer Service `edge` (`port` to `lanPortOffset` + `port`) and
@@ -12,7 +12,7 @@ What depends on the lists of the values, set in the values before the loader of 
   {{- $releaseResources := (($release.values | default dict).resources | default dict) }}
 
   {{- $tunnel := get ($releaseResources.statefulSets | default dict) "edge-tunnel" | default dict }}
-  {{- $_ := set $tunnel "replicas" (add1 (len ($.Values.tunnel.extraAddresses | default list))) }}
+  {{- $_ := set $tunnel "replicas" (int $.Values.tunnel.replicas) }}
 
   {{- $services := $releaseResources.services | default dict }}
   {{- $proxy := get $services "edge-proxy" | default dict }}

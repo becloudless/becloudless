@@ -25,24 +25,23 @@
     },
     "tunnel": {
       "additionalProperties": false,
-      "description": "The tunnel network (the same as `bcl.edge` of the edge nodes) and the addresses of the replicas of `edge-tunnel` in it.",
+      "description": "The block of the cluster in the tunnel network and the replicas of `edge-tunnel` in it.",
       "properties": {
-        "address": {
-          "default": "10.99.0.254",
-          "description": "The address of the first replica of `edge-tunnel` in the tunnel network (`bcl.edge.destinations.<name>.address` of the edge nodes): one per cluster when an edge node serves several clusters.",
+        "cidr": {
+          "default": "",
+          "description": "The block of the cluster in the tunnel network (`bcl.edge.destinations.<name>.cidr` of the edge nodes, one per cluster, for example `10.99.<vlan>.0/24`): the replica N of `edge-tunnel` has its host N + 1. Required.",
+          "pattern": "^$|^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$",
           "type": "string"
         },
-        "extraAddresses": {
-          "default": [],
-          "description": "The addresses of the other replicas of `edge-tunnel`, in order (`bcl.edge.destinations.<name>.extraPeers` of the edge nodes): one replica for each.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+        "replicas": {
+          "default": 1,
+          "description": "The replicas of `edge-tunnel`: each has the next address of `cidr` and its own key (the key N of `bcl.edge.destinations.<name>.publicKeys` of the edge nodes).",
+          "minimum": 1,
+          "type": "integer"
         },
         "prefixLength": {
-          "default": 24,
-          "description": "The prefix length of the tunnel network (the one of `bcl.edge.cidr`).",
+          "default": 16,
+          "description": "The prefix length of the whole tunnel network (the one of `bcl.edge.cidr`: the edge nodes and the blocks of the clusters).",
           "maximum": 30,
           "minimum": 8,
           "type": "integer"

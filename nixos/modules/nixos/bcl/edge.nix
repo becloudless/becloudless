@@ -6,10 +6,12 @@ let
   wgKeyFile = "/run/wireguard/${ifName}.key";
 
   destinations = lib.attrValues cfg.destinations;
-  # the entry points of a destination (the replicas of its tunnel): the first one is `address`/`publicKey`
-  peersOf = d: [ { inherit (d) address publicKey; } ] ++ d.extraPeers;
-  addressesOf = d: map (p: p.address) (peersOf d);
-  allAddresses = lib.concatMap addressesOf destinations;
+  # the entry points of a destination (the replicas of its tunnel): the replica i has the key i of `publicKeys` and the host i + 1 of `cidr`.
+  # Without a key yet, the address of the first replica still makes a valid upstream (that does not answer)
+  peersOf = d: lib.imap0 (i: publicKey: { address = lib.bcl.net.cidrhost d.cidr (i + 1); inherit publicKey; }) d.publicKeys;
+  addressesOf = d: if d.publicKeys == [ ] then [ (lib.bcl.net.cidrhost d.cidr 1) ] else map (p: p.address) (peersOf d);
+  cidrs = map (d: d.cidr) destinations;
+  overlapping = lib.concatLists (lib.imap0 (i: a: map (b: "${a} ${b}") (lib.filter (lib.bcl.net.cidrOverlaps a) (lib.drop (i + 1) cidrs))) cidrs);
   defaults = lib.filter (d: d.default) destinations;
   defaultDestination = if defaults == [ ] then null else lib.head defaults;
 
@@ -80,41 +82,25 @@ let
         readOnly = true;
       };
 
-      address = lib.mkOption {
+      cidr = lib.mkOption {
         type = lib.types.str;
-        example = "10.99.0.254";
+        example = "10.99.60.0/24";
         description = ''
-          Address of the entry point of the cluster in the tunnel network (`tunnel.address` of the chart `app-edge`, its first replica): one
-          per cluster, different from the addresses of the edge nodes.
+          Block of the entry point of the cluster in the tunnel network (`tunnel.cidr` of the chart `app-edge`): the replica i of its tunnel
+          (0, 1, ...) has the host i + 1 of the block (`10.99.60.1`, `10.99.60.2`, ...). One block per cluster, in `bcl.edge.cidr`, without the
+          addresses of the edge nodes.
         '';
       };
 
-      publicKey = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        description = "WireGuard public key of the cluster (its first replica). Without it the tunnel has no peer for this address yet.";
-      };
-
-      extraPeers = lib.mkOption {
-        type = lib.types.listOf (lib.types.submodule {
-          options = {
-            address = lib.mkOption {
-              type = lib.types.str;
-              description = "Address of the replica in the tunnel network (`tunnel.extraAddresses` of the chart `app-edge`).";
-            };
-            publicKey = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
-              default = null;
-              description = "WireGuard public key of the replica (printed in the logs of its pod).";
-            };
-          };
-        });
+      publicKeys = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
         default = [ ];
-        example = [ { address = "10.99.0.250"; publicKey = "<public key>"; } ];
+        example = [ "<public key of the replica 0>" "<public key of the replica 1>" ];
         description = ''
-          The other replicas of the entry point of the cluster (the replicas after the first one of the tunnel of the chart `app-edge`, in
-          order): one WireGuard peer each. The connections are spread over all the replicas, a replica that does not answer is skipped (the
-          TCP ports, not the UDP ones: a datagram that is lost is not seen).
+          WireGuard public keys of the replicas of the tunnel of the cluster, in order (the replica i has its own key and the host i + 1 of
+          `cidr`): one peer each. The first one is the key of the Secret of the chart `app-edge`, the others are derived from it (printed in the
+          logs of their pods). The connections are spread over the replicas, a replica that does not answer is skipped (the TCP ports, not the
+          UDP ones: a datagram that is lost is not seen). Empty: the cluster has no peer yet.
         '';
       };
 
@@ -236,8 +222,11 @@ in
 
     cidr = lib.mkOption {
       type = lib.types.str;
-      default = "10.99.0.0/24";
-      description = "Tunnel network, the same for the nodes and the clusters (the chart `app-edge` has the same default).";
+      default = "10.99.0.0/16";
+      description = ''
+        Tunnel network, the same for the nodes and the clusters (`tunnel.prefixLength` of the chart `app-edge`): the nodes in its first /24
+        (`address`), each cluster in a block of its own (`destinations.<name>.cidr`, for example `10.99.<vlan>.0/24`).
+      '';
     };
 
     address = lib.mkOption {
@@ -247,7 +236,7 @@ in
       example = "10.99.0.1";
       description = ''
         Address of this node in the tunnel network (one per node). By default the trailing digits of the hostname are the host number in
-        `cidr` (hostname `edge1` with `10.99.0.0/24` gives `10.99.0.1`), like the nodes of a cluster.
+        `cidr` (hostname `edge1` with `10.99.0.0/16` gives `10.99.0.1`), like the nodes of a cluster.
       '';
     };
 
@@ -268,22 +257,21 @@ in
       default = { };
       example = lib.literalExpression ''
         {
-          main = { address = "10.99.0.254"; publicKey = "<public key>"; hostnames = [ ".example.com" ]; tcpPorts = [ 25 465 993 ]; };
-          lab = { address = "10.99.0.253"; publicKey = "<public key>"; hostnames = [ ".example.org" ]; };
+          main = { cidr = "10.99.60.0/24"; publicKeys = [ "<public key>" ]; hostnames = [ ".example.com" ]; tcpPorts = [ 25 465 993 ]; };
+          lab = { cidr = "10.99.70.0/24"; publicKeys = [ "<public key>" "<public key of the replica 1>" ]; hostnames = [ ".example.org" ]; };
         }
       '';
       description = ''
-        The clusters this node is the entry point of, by name: one WireGuard peer for each replica of its entry point (`address`, `extraPeers`), the names it
+        The clusters this node is the entry point of, by name: one WireGuard peer for each replica of its entry point (`cidr`, `publicKeys`), the names it
         serves on 80 and 443 and the TCP and UDP ports it owns.
       '';
     };
 
     upstream = {
-      address = lib.mkOption {
+      cidr = lib.mkOption {
         type = lib.types.str;
-        default = lib.bcl.net.cidrhost cfg.cidr (-2);
-        defaultText = lib.literalExpression "last usable address of `bcl.edge.cidr`";
-        description = "Legacy, see `destinations`: `address` of the destination `upstream`.";
+        example = "10.99.50.0/24";
+        description = "Legacy, see `destinations`: `cidr` of the destination `upstream` (one replica, the key `publicKey`).";
       };
 
       publicKey = lib.mkOption {
@@ -328,7 +316,7 @@ in
 
     egress.enable = lib.mkEnableOption ''
       the outgoing connections of the clusters through this node (the SOCKS proxy of the chart `app-edge`, see its `egress`): what comes from
-      the entry point of a destination (its `address`) towards the internet is forwarded and leaves from the public address of the node
+      the entry point of a destination (its `cidr`) towards the internet is forwarded and leaves from the public address of the node
       (NAT), the same one the `tcpPorts` and `udpPorts` are published on. The answers come back by the tunnel. Nothing else is forwarded:
       the other addresses of the tunnel network have no NAT
     '';
@@ -377,7 +365,8 @@ in
   config = lib.mkIf cfg.enable {
     bcl.edge.destinations = lib.mkIf (cfg.upstream.publicKey != null) {
       upstream = {
-        inherit (cfg.upstream) address publicKey httpsPort tcpPorts tcpPortOffset udpPorts udpPortOffset;
+        inherit (cfg.upstream) cidr httpsPort tcpPorts tcpPortOffset udpPorts udpPortOffset;
+        publicKeys = [ cfg.upstream.publicKey ];
         default = true;
       };
     };
@@ -385,7 +374,7 @@ in
     assertions = [
       {
         assertion = lib.length defaults <= 1;
-        message = "bcl.edge.destinations: one default destination at most, not ${toString (map (d: d.address) defaults)}.";
+        message = "bcl.edge.destinations: one default destination at most, not ${toString (map (d: d._name) defaults)}.";
       }
       {
         assertion = duplicates tcpPorts == [ ] && !(lib.elem 80 tcpPorts) && !(lib.elem 443 tcpPorts);
@@ -400,8 +389,12 @@ in
         message = "bcl.edge.destinations: a name belongs to one destination (${toString (duplicates hostnames)}).";
       }
       {
-        assertion = duplicates (allAddresses ++ [ cfg.address ]) == [ ];
-        message = "bcl.edge.destinations: each entry point (`address` and `extraPeers`) has its own address in the tunnel network, not the one of the node (${toString (duplicates (allAddresses ++ [ cfg.address ]))}).";
+        assertion = overlapping == [ ] && lib.all (c: lib.bcl.net.cidrOverlaps cfg.cidr c && !(lib.bcl.net.cidrContains c cfg.address)) cidrs;
+        message = "bcl.edge.destinations: each cluster has a block of its own (`cidr`) in the tunnel network `${cfg.cidr}`, without the address of the node `${cfg.address}` (overlapping: ${toString overlapping}).";
+      }
+      {
+        assertion = lib.all (d: lib.length d.publicKeys <= lib.bcl.net.cidrSize d.cidr - 2) destinations;
+        message = "bcl.edge.destinations: more `publicKeys` than addresses in the `cidr` of a destination.";
       }
       {
         assertion = duplicates mailDomains == [ ] && duplicates mailHostnames == [ ];
@@ -421,7 +414,7 @@ in
       peers = map (p: {
         publicKey = p.publicKey;
         allowedIPs = [ "${p.address}/32" ];
-      }) (lib.filter (p: p.publicKey != null) (lib.concatMap peersOf destinations));
+      }) (lib.concatMap peersOf destinations);
     };
 
     networking.firewall = {
@@ -456,7 +449,7 @@ in
     # node: the address of the tunnel can not be the source of a packet that comes from elsewhere
     networking.nat = lib.mkIf (cfg.egress.enable && destinations != [ ]) {
       enable = true;
-      internalIPs = map (a: "${a}/32") allAddresses;
+      internalIPs = cidrs;
     };
 
     # the queue of the relay holds the mails it accepted and did not deliver yet (the root is a tmpfs), the certificate of the port 25 is
@@ -651,7 +644,7 @@ in
         inet_interfaces = "loopback-only";
         inet_protocols = "ipv4";
         mydestination = [ ];
-        mynetworks = map (a: "${a}/32") allAddresses;
+        mynetworks = cidrs;
         smtpd_relay_restrictions = "permit_mynetworks, reject";
         smtp_tls_security_level = "may";
         smtp_helo_name = "$myhostname";

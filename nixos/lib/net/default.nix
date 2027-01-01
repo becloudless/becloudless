@@ -71,5 +71,16 @@ in {
     # `ipAdd "192.168.1.11" 2` -> "192.168.1.13". The address is added as a
     # single 32-bit integer, so octet rollover is handled correctly.
     ipAdd = ip: offset: intToIp (ipToInt (octetsOf ip) + offset);
+
+    # Number of addresses of a CIDR, e.g. 256 for "10.0.0.0/24".
+    cidrSize = cidr: pow2 (32 - cidrPrefixLength cidr);
+
+    # Whether two CIDRs share at least one address, e.g. true for "10.0.0.0/16" and "10.0.5.0/24".
+    cidrOverlaps = a: b: let
+      start = networkAddressInt;
+    in start a < start b + cidrSize b && start b < start a + cidrSize a;
+
+    # Whether a plain IPv4 address is in a CIDR, e.g. true for "10.0.5.1" and "10.0.0.0/16".
+    cidrContains = cidr: ip: cidrOverlaps cidr "${ip}/32";
   };
 }

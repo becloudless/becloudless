@@ -261,14 +261,15 @@ spec:
               set -eu
               # the replica of the StatefulSet (`edge-tunnel-<N>`) gives the address in the tunnel network and the key
               ordinal=${HOSTNAME##*-}
+              # (the host ordinal + 1 of `tunnel.cidr`)
               case $ordinal in
-                0) address=10.99.0.254 ;;
-                1) address=10.99.0.250 ;;
-                *) echo "no address in the tunnel network for the replica $ordinal (tunnel.extraAddresses)" >&2; exit 1 ;;
+                0) address=10.99.60.1 ;;
+                1) address=10.99.60.2 ;;
+                *) echo "no address in the tunnel network for the replica $ordinal (tunnel.replicas)" >&2; exit 1 ;;
               esac
 
               ip link show wg0 > /dev/null 2>&1 || ip link add wg0 type wireguard
-              ip address replace "$address/24" dev wg0
+              ip address replace "$address/16" dev wg0
               # the first replica takes the key of the Secret, the replica N derives its own from it (the Secret is the seed of all the keys)
               if [ "$ordinal" = 0 ]; then
                 wg set wg0 private-key /wireguard/privatekey
