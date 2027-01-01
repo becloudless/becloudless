@@ -752,6 +752,13 @@ resources:
               enabled: true
               storageClass: longhorn-db
               size: 2Gi
+            # instead of the preset of the chart (500m of CPU, it uses a few millicores): the VPA sizes it, the policy `vpa-pod-limits` of
+            # app-vpa sets the limits, but a new VPA keeps the request of the chart until its bounds narrow
+            resourcesPreset: none
+            resources:
+              requests:
+                cpu: 50m
+                memory: 256Mi
 
         redis:
           master:

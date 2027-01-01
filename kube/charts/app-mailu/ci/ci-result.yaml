@@ -743,7 +743,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  checksum/env: 2b3428a65c15cf90
+                  checksum/env: fe8d1995d789b914
                   policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true"
                   policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
         target:
@@ -886,6 +886,11 @@ spec:
           enabled: true
           size: 2Gi
           storageClass: longhorn-db
+        resources:
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        resourcesPreset: none
     oletools:
       containerSecurityContext:
         allowPrivilegeEscalation: false
