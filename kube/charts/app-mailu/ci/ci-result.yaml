@@ -743,7 +743,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  checksum/env: fef44ead1d424270
+                  checksum/env: 2b3428a65c15cf90
                   policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true"
                   policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
         target:
@@ -758,6 +758,7 @@ spec:
   values:
     admin:
       persistence:
+        size: 1Gi
         storageClass: longhorn-db
       updateStrategy:
         type: Recreate
@@ -808,6 +809,7 @@ spec:
         enabled: true
         runAsUser: 0
       persistence:
+        size: 20Gi
         storageClass: longhorn-files
       resources:
         limits:
@@ -882,6 +884,7 @@ spec:
           value: roundcube
         persistence:
           enabled: true
+          size: 2Gi
           storageClass: longhorn-db
     oletools:
       containerSecurityContext:
@@ -899,6 +902,7 @@ spec:
       single_pvc: false
     postfix:
       persistence:
+        size: 1Gi
         storageClass: longhorn-db
       updateStrategy:
         type: Recreate
@@ -906,6 +910,10 @@ spec:
       create: "true"
       header: Remote-Email
       whitelist: 10.42.0.0/16
+    redis:
+      master:
+        persistence:
+          size: 1Gi
     rspamd:
       persistence:
         storageClass: longhorn-db
@@ -957,6 +965,7 @@ spec:
       - emptyDir: {}
         name: tmp
       persistence:
+        size: 1Gi
         storageClass: longhorn-db
       podSecurityContext:
         enabled: true
@@ -965,6 +974,7 @@ spec:
         type: Recreate
     webmail:
       persistence:
+        size: 1Gi
         storageClass: longhorn-db
       resources:
         limits:

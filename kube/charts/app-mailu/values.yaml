@@ -751,23 +751,35 @@ resources:
             persistence:
               enabled: true
               storageClass: longhorn-db
+              size: 2Gi
+
+        redis:
+          master:
+            persistence:
+              size: 1Gi
 
         # `global.storageClass` is only used by clamav and the databases: the volumes of the other components need their own class, they are
         # created without one (and stay Pending, there is no default class) otherwise.
+        # The sizes of the volumes (the chart asks for 20Gi for most of them, Longhorn reserves the whole size on the disks): only the mailboxes
+        # (dovecot) grow with the use. The queue of postfix holds the mails it cannot deliver yet (retried for 5 days): it refuses new mails
+        # below 1.5 times the size limit of a mail (75MB) free. A volume cannot shrink: a cluster installed with the sizes of the chart sets them.
         admin:
           persistence:
+            size: 1Gi
             storageClass: longhorn-db
           updateStrategy:
             type: Recreate
 
         postfix:
           persistence:
+            size: 1Gi
             storageClass: longhorn-db
           updateStrategy:
             type: Recreate
 
         dovecot:
           persistence:
+            size: 20Gi # the mailboxes
             storageClass: longhorn-files
           # on crio, root is needed to have the SYS_CHROOT capability, required by dovecot to run properly
           # https://github.com/Mailu/Mailu/issues/1714
@@ -833,6 +845,7 @@ resources:
 
         webmail:
           persistence:
+            size: 1Gi
             storageClass: longhorn-db
           updateStrategy:
             type: Recreate
@@ -847,6 +860,7 @@ resources:
         webdav:
           enabled: true
           persistence:
+            size: 1Gi
             storageClass: longhorn-db
           updateStrategy:
             type: Recreate
