@@ -1,29 +1,36 @@
 # yaml-language-server: $schema=./schema/values.schema.json
 
 # The entry point of the cluster from the internet through the edge nodes (the nodes with the NixOS module `bcl.edge`, the role `edge` for a plain VPS without cluster): like a Cloudflare Tunnel, no router in
-# the path and the address of the clients is kept.
+# the path and the address of the clients is kept. Two workloads:
+#  - `edge-tunnel` (StatefulSet, `1 + len(tunnel.extraAddresses)` replicas): the WireGuard tunnel to every edge node, one address and one key for each
+#    replica. What comes from the tunnel is forwarded (DNAT in the pod) to the Service `edge-proxy`, the relay of the outgoing mails and the SOCKS5
+#    proxy of `egress` are here too (they leave by the tunnel);
+#  - `edge` (Deployment, `app.scaling.replicas`): the nginx proxy, behind the LoadBalancer of the LAN (`loadBalancerIP`) and `edge-proxy`.
 #
-#   client -> edge node (nginx: 443 by the SNI, PROXY header) -> WireGuard tunnel -> this pod (haproxy, 8443) -> Gateway `shared` of the cluster
-#   client -> edge node (nginx: 80 by the Host, `X-Forwarded-For`) -> tunnel -> this pod (haproxy, 9080) -> Gateway `shared` (ACME HTTP-01, redirections)
-#   client -> edge node (nginx: the `tcp` ports, 25/465/993 for a mail server) -> tunnel -> this pod -> the service of the mail server
-#   client -> edge node (nginx: the `udp` ports, the media of the calls) -> tunnel -> this pod (nginx, a session for each client) -> the service of the server
-#   mail server -> this pod (service `edge-relay`: the outgoing mails) -> tunnel -> postfix of an edge node -> the internet, from the address of the edge node
-#   torrent client -> this pod (service `edge-egress`: SOCKS5, TCP and UDP) -> tunnel -> NAT of an edge node -> the internet, from the address of the edge node
+#   client -> edge node (nginx: 443 by the SNI, PROXY header) -> WireGuard tunnel -> edge-tunnel -> edge (nginx, 8443) -> Gateway `shared` of the cluster
+#   client -> edge node (nginx: 80 by the Host, `X-Forwarded-For`) -> tunnel -> edge-tunnel -> edge (9080) -> Gateway `shared` (ACME HTTP-01, redirections)
+#   client -> edge node (nginx: the `tcp` ports, 25/465/993 for a mail server) -> tunnel -> edge-tunnel -> edge -> the service of the mail server
+#   client -> edge node (nginx: the `udp` ports, the media of the calls) -> tunnel -> edge-tunnel -> edge (a session for each client) -> the service of the server
+#   client of the LAN -> LoadBalancer (80, 443, the `tcp` ports with `lan`) -> edge -> Gateway `shared` or the service of the server
+#   mail server -> edge-tunnel (service `edge-relay`: the outgoing mails) -> tunnel -> postfix of an edge node -> the internet, from the address of the edge node
+#   torrent client -> edge-tunnel (service `edge-egress`: SOCKS5, TCP and UDP) -> tunnel -> NAT of an edge node -> the internet, from the address of the edge node
 #     (with the `tcp` and `udp` ports of the client published by the edge node: its peers see one address, in and out, and nothing leaves the cluster
 #     by its own address)
 #
-# The pod dials every edge node (the edge nodes only listen), so the cluster needs no open port nor public address, and each side keeps its own private
-# key. An edge node can serve several clusters (`bcl.edge.destinations`), routed by the SNI and the Host: each cluster has its own `tunnel.address`.
-# The edge node sends the address of the client with the PROXY protocol (v1) to this pod, and this pod (v2) to the Gateway, which takes it as the address of the
-# client (it is logged and forwarded in `X-Forwarded-For` to the apps; the forward auth does not get it). The port 80 of the edge node is HTTP routed by the Host:
-# it comes to the port 9080 without PROXY header, the address of the client is in `X-Forwarded-For`. Cilium is set with, in the cluster values of the cilium app:
+# The tunnel pods dial every edge node (the edge nodes only listen), so the cluster needs no open port nor public address, and each side keeps its own private
+# key. An edge node can serve several clusters (`bcl.edge.destinations`), routed by the SNI and the Host: each cluster has its own tunnel addresses.
+# The edge node spreads the connections over the replicas of the tunnel and skips one that does not answer (TCP only).
+# The edge node sends the address of the client with the PROXY protocol (v1) through the tunnel to nginx, and nginx (v1) to the Gateway, which takes it as the
+# address of the client (it is logged and forwarded in `X-Forwarded-For` to the apps; the forward auth does not get it). The port 80 of the edge node is HTTP
+# routed by the Host: it comes to the port 9080 without PROXY header, the address of the client is in `X-Forwarded-For`. Cilium is set with, in the cluster
+# values of the cilium app:
 #   resources.fluxHelmReleases.cilium.values.gatewayAPI: {enableProxyProtocol: true}
 # The Gateway then rejects the connections without the PROXY header (it is global to its listeners): the clients of the LAN and the pods of the
-# cluster come through this pod too, which takes the LoadBalancer IP the Gateway had (`loadBalancerIP`). The Gateway moves to another address
+# cluster come through nginx too, which takes the LoadBalancer IP the Gateway had (`loadBalancerIP`). The Gateway moves to another address
 # (`addresses` of the Gateway `shared` in `cilium-post`), that nobody uses.
 #
-# The `tcp` services (the mail ports) do not go through the Gateway: this pod sends the PROXY header to the service of the server, which must read
-# it from this pod only (stalwart: `overrideProxyTrustedNetworks` of its mail listeners, see its chart; mailu: `ingress.proxyProtocol`, see its chart).
+# The `tcp` services (the mail ports) do not go through the Gateway: nginx sends the PROXY header to the service of the server, which must read
+# it from the pods of `edge` only (stalwart: `overrideProxyTrustedNetworks` of its mail listeners, see its chart; mailu: `ingress.proxyProtocol`, see its chart).
 #
 # Order of the change on a running cluster: deploy this app with `nodes` and the secret but no `loadBalancerIP` (the service takes any address),
 # then move the Gateway and set the Cilium values above, then set `loadBalancerIP`. The names of the apps point to the public addresses of the
@@ -35,13 +42,21 @@
 #      priv=$(wg genkey); echo "$priv" | wg pubkey   # the public key
 #      printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: edge-wireguard, namespace: edge}\nstringData: {privatekey: %s}\n' "$priv" \
 #        | sops -e --filename-override <cluster>/edge/wireguard.secret.yaml /dev/stdin > <cluster>/edge/wireguard.secret.yaml
+#    The first replica of the tunnel uses this key, the replica N (1, 2, ...) derives its own from it (one Secret for all): its public key, for
+#    `bcl.edge.destinations.<name>.extraPeers` of the edge nodes, is printed in the logs of the container `wireguard` of its pod, or computed with
+#      printf '%s%d' "$priv" N | sha256sum | cut -c1-64 | xxd -r -p | base64 | wg pubkey
 #  - the public key and the address of each edge node in `nodes` (`wg show wg-edge public-key` on the edge node, `bcl.edge.address`; the key
 #    is also the one derived from the SSH host key of the node, see `bcl.edge`).
+#
+# Adding a replica of the tunnel: declare its address and public key on the edge nodes first (`extraPeers`, deployed), then add its address to
+# `tunnel.extraAddresses`.
 
-# The tunnel network (the same as `bcl.edge` of the edge nodes), the address of this pod in it (`bcl.edge.destinations.<name>.address` of the edge
-# nodes, different for each cluster an edge node serves).
+# The tunnel network (the same as `bcl.edge` of the edge nodes), the address of the first replica of `edge-tunnel` in it
+# (`bcl.edge.destinations.<name>.address` of the edge nodes, different for each cluster an edge node serves), and the ones of the other replicas, in
+# order (`bcl.edge.destinations.<name>.extraPeers`): one replica for each address.
 tunnel:
   address: 10.99.0.254
+  extraAddresses: []
   prefixLength: 24
   listenPort: 51820 # the UDP port of the edge nodes (`bcl.edge.listenPort`)
 
@@ -53,29 +68,33 @@ tunnel:
 nodes: {}
 
 # The TCP services (not HTTP: the mail protocols) published by the edge nodes (`bcl.edge.destinations.<name>.tcpPorts`), by name: `port` is the public
-# port, `backend` the `host:port` of the server inside the cluster, which gets the PROXY header (v2) of the edge node with the address of the client.
-# This pod listens for the edge nodes on `tcpPortOffset` + `port`. A server that does not read the PROXY header (a media server) sets
-# `proxyProtocol: false`: this pod then sends the plain stream (the server does not see the address of the client).
-# The `backend` needs the full name of the Service (`<name>.<namespace>.svc.cluster.local`): the resolver of HAProxy does not use the search
-# domains, a short name (`<name>.<namespace>.svc`) is never found and every connection is dropped after the PROXY header.
-#   smtp: {port: 25, backend: stalwart.stalwart.svc.cluster.local:25}
+# port, `backend` the `host:port` of the server inside the cluster, which gets the PROXY header (v1) of nginx with the address of the client.
+# nginx listens for the edge nodes on `tcpPortOffset` + `port`. A server that does not read the PROXY header (a media server) sets
+# `proxyProtocol: false`: nginx then sends the plain stream (the server does not see the address of the client).
+# `lan: true` publishes the port on the LoadBalancer too (`loadBalancerIP`, nginx listens on `lanPortOffset` + `port`): the clients of the LAN reach the
+# server by the same name and port as from the internet, with their address in the PROXY header.
+# The `backend` needs the full name of the Service (`<name>.<namespace>.svc.cluster.local`): nginx does not use the search domains, and resolves it
+# when a client comes (the pod starts without the server).
+#   smtp: {port: 25, backend: stalwart.stalwart.svc.cluster.local:25, lan: true}
 #   media: {port: 7881, backend: livekit.livekit.svc.cluster.local:7881, proxyProtocol: false}
 tcp: {}
 tcpPortOffset: 10000
+lanPortOffset: 20000
 
 # The UDP services (the media of the calls) published by the edge nodes (`bcl.edge.destinations.<name>.udpPorts`), by name: `port` is the public port,
 # `backend` the `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`: nginx does
 # not use the search domains, and resolves it when a client comes, so the pod starts without the server). There is no PROXY header for UDP: the
-# server sees the address of this pod. This pod listens for the edge nodes on `udpPortOffset` + `port`, one session for each client (it ends after
+# server sees the address of a pod of `edge`. nginx listens for the edge nodes on `udpPortOffset` + `port`, one session for each client (it ends after
 # 60 seconds without a datagram).
 #   media: {port: 7882, backend: livekit.livekit.svc.cluster.local:7882}
 udp: {}
 udpPortOffset: 10000
 
 # The relay of the outgoing mails: the Service `edge-relay` (port 2525) sends to the postfix of the edge nodes (`bcl.edge.relay`,
-# same port), so the mails leave from the public address of an edge node (one of them, in turn).
+# same port), so the mails leave from the public address of an edge node (one of them, in turn; one that does not answer is skipped for 30
+# seconds, the mail server retries the mail that failed).
 
-# The ports of the Gateway other than 80 and 443 (a TCPRoute, e.g. the relay of syncthing), by name: the LoadBalancer Service and this pod do not carry
+# The ports of the Gateway other than 80 and 443 (a TCPRoute, e.g. the relay of syncthing), by name: the LoadBalancer Service does not carry
 # them by themselves because the Gateway takes the PROXY header on every port (see above), and the address of the LoadBalancer is the one of the
 # Gateway. Each one needs, in the values of the cluster, its port in the Service `edge` (`resources.fluxHelmReleases.edge.values.resources.services.edge.ports`) and
 # the Cilium rules for it in `resources.ciliumNetworkPolicies.edge` (`ingress`: the LAN and the cluster, `egress`: the Gateway); only the LAN and the
@@ -83,9 +102,9 @@ udpPortOffset: 10000
 #   syncthing-relay: 22067
 gatewayPorts: {}
 
-# The outgoing connections of the apps through an edge node: a SOCKS5 proxy (the Service `edge-egress`, TCP and UDP) in this pod, whose connections leave from the
-# address of the tunnel of this pod (`tunnel.address`), routed by the tunnel to the edge node `egress.node` (it needs `bcl.edge.egress.enable`: the NAT
-# of the node makes them leave from its public address). Only the torrent client of the cluster (`qbittorrent`) may use it (policy). Everything else of this
+# The outgoing connections of the apps through an edge node: a SOCKS5 proxy (the Service `edge-egress`, TCP and UDP) in the pods of `edge-tunnel`, whose
+# connections leave from the address of the tunnel of the pod (the interface `wg0`), routed by the tunnel to the edge node `egress.node` (it needs `bcl.edge.egress.enable`: the NAT
+# of the node makes them leave from its public address). Only the torrent client of the cluster (`qbittorrent`) may use it (policy). Everything else of the
 # pod keeps the network of the cluster. Without `egress.node` the proxy has no way out (its connections have no route but the one of the cluster,
 # which the policy of the pod denies): it fails closed.
 egress:
@@ -96,13 +115,28 @@ loadBalancerIP: ""
 
 resources:
 
+  # The ports of the Services `edge` (the `lan` ones) and `edge-proxy`, the ingress `lan` of the policy `edge` and the replicas of `edge-tunnel`
+  # are generated from the values (`templates/features/_generated.tpl`).
   ciliumNetworkPolicies:
     edge:
-      endpointSelector: ref:edge
+      endpointSelector: ref:deployments/edge
       ingress:
         clients: # the LAN through the LoadBalancer IP, the pods of the cluster (the public names of the apps)
           fromEntities: [world, cluster]
           toPorts: [9080, 9443]
+        tunnel: # what comes from the edge nodes, forwarded by the pods of `edge-tunnel`
+          fromEndpoints:
+            tunnel: ref:statefulSets/edge-tunnel
+      egress:
+        gateway: # the connections to the Gateway
+          toEntities: [ingress]
+          toPorts: [80, 443]
+        backends: # the servers of the `tcp` and `udp` services (the ports are the ones of their `backend`)
+          toEntities: [cluster]
+
+    edge-tunnel:
+      endpointSelector: ref:statefulSets/edge-tunnel
+      ingress:
         relay: # the mail servers of the cluster: the outgoing mails
           fromEntities: [cluster]
           toPorts: [2525]
@@ -118,11 +152,9 @@ resources:
               ports:
                 udp: {port: "1024", endPort: 65535, protocol: UDP}
       egress:
-        gateway: # the connections to the Gateway
-          toEntities: [ingress]
-          toPorts: [80, 443]
-        tcp: # the servers of the `tcp` services (the ports are the ones of `tcp.<name>.backend`)
-          toEntities: [cluster]
+        proxy: # what comes from the tunnel, forwarded to nginx (the Service `edge-proxy`)
+          toEndpoints:
+            proxy: ref:deployments/edge
         nodes: # the tunnels, the edge node never initiates one
           toEntities: [world]
           toPorts:
@@ -130,7 +162,7 @@ resources:
               ports:
                 udp: {port: "{{ .Values.tunnel.listenPort }}", protocol: UDP}
 
-  # The public names of the apps now resolve to this pod, not to the Gateway (the `ingress` entity of the policies of the apps).
+  # The public names of the apps now resolve to nginx, not to the Gateway (the `ingress` entity of the policies of the apps).
   ciliumClusterwideNetworkPolicies:
     allow-edge:
       endpointSelector:
@@ -151,101 +183,83 @@ resources:
       values:
         resources:
           configMaps:
-            # The ports 8080 and 8443 only get what comes from the tunnel (the policy of the pod does not let anything else reach
-            # them): the edge nodes send the PROXY header with the address of their client. The ports 9080 and 9443 are the ones of the
-            # LAN and of the cluster, the client is the connection itself. Both go to the Gateway with the address of the client.
+            # `up.sh` and `ready.sh` (the tunnel) are files of the chart, see `templates/loader.yaml`.
+            # nginx: the ports 8443, 9080 and the `tcp`/`udp` ones (the offsets) get what comes from the tunnel (the policy of the pod only lets the
+            # pods of `edge-tunnel` reach them, except 9080): the edge nodes send the PROXY header with the address of their client on 8443 and on
+            # the `tcp` ports. The ports 9080, 9443 and the `lan` ones are the ones of the LAN and of the cluster, the client is the connection
+            # itself. Everything goes to the Gateway or to the server with the address of the client. The names are resolved when a client
+            # comes (they may not exist yet when nginx starts), with the resolver of the pod (nginx does not read `resolv.conf`).
             config:
               data:
-                haproxy.cfg: |
-                  global
-                    maxconn 20000
-
-                  defaults
-                    mode tcp
-                    timeout connect 10s
-                    timeout client 1h
-                    timeout server 1h
-                    timeout tunnel 1h
-
-                  frontend tunnel-http
-                    bind :8080 accept-proxy
-                    default_backend gateway-http
-
-                  frontend tunnel-https
-                    bind :8443 accept-proxy
-                    default_backend gateway-https
-
-                  frontend lan-http
-                    bind :9080
-                    default_backend gateway-http
-
-                  frontend lan-https
-                    bind :9443
-                    default_backend gateway-https
-
-                  backend gateway-http
-                    server gateway cilium-gateway-shared.cilium.svc:80 send-proxy-v2
-
-                  backend gateway-https
-                    server gateway cilium-gateway-shared.cilium.svc:443 send-proxy-v2
-                  {{- range $name, $port := .Values.gatewayPorts }}
-
-                  frontend lan-{{ $name }}
-                    bind :{{ $port }}
-                    default_backend gateway-{{ $name }}
-
-                  backend gateway-{{ $name }}
-                    server gateway cilium-gateway-shared.cilium.svc:{{ $port }} send-proxy-v2
-                  {{- end }}
-
-                  # The `tcp` services: the edge nodes send the PROXY header with the address of their client, it is sent on to the server (it reads
-                  # it from this pod only). The name of the server is resolved when it is used: it may not exist yet when this pod starts.
-                  resolvers cluster
-                    parse-resolv-conf
-                    hold valid 10s
-                  {{- $offset := int .Values.tcpPortOffset }}
-                  {{- range $name, $svc := .Values.tcp }}
-
-                  frontend tcp-{{ $name }}
-                    bind :{{ add (int $svc.port) $offset }} accept-proxy
-                    default_backend svc-{{ $name }}
-
-                  backend svc-{{ $name }}
-                    server {{ $name }} {{ $svc.backend }}{{ if ne (toString $svc.proxyProtocol) "false" }} send-proxy-v2{{ end }} resolvers cluster init-addr none
-                  {{- end }}
-
-                  # The relay of the outgoing mails: one of the edge nodes, in turn (the connection leaves by the tunnel)
-                  frontend relay-in
-                    bind :2525
-                    default_backend relay-nodes
-
-                  backend relay-nodes
-                    balance roundrobin
-                  {{- $root := . }}
-                  {{- range $name, $node := .Values.nodes }}
-                  {{- if $node.publicKey }}
-                    server {{ $name }} {{ $node.tunnelAddress | default (include "app-edge.tunnelAddress" (dict "root" $root "name" $name)) }}:2525 check
-                  {{- end }}
-                  {{- end }}
-
-                # The `udp` services (nginx, a stream proxy keeps a session for each client): the edge nodes send to the tunnel address of this pod.
-                # The resolver is the one of the pod (nginx does not read `resolv.conf`), the names of the backends are resolved when a client comes.
-                udp.sh: |
+                proxy.sh: |
                   set -eu
                   resolver=$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf)
                   sed "s/__RESOLVER__/$resolver/" /config/nginx.conf > /tmp/nginx.conf
                   exec nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;'
 
                 nginx.conf: |
-                  worker_processes 1;
+                  worker_processes auto;
                   pid /tmp/nginx.pid;
                   error_log stderr warn;
-                  events { worker_connections 1024; }
+                  events { worker_connections 4096; }
                   stream {
                     resolver __RESOLVER__ valid=10s ipv6=off;
+                    proxy_connect_timeout 10s;
+                    proxy_timeout 1h;
+
+                    server {
+                      listen 8443 proxy_protocol;
+                      set_real_ip_from 0.0.0.0/0;
+                      set $gateway cilium-gateway-shared.cilium.svc.cluster.local:443;
+                      proxy_pass $gateway;
+                      proxy_protocol on;
+                    }
+                    server {
+                      listen 9080;
+                      set $gateway cilium-gateway-shared.cilium.svc.cluster.local:80;
+                      proxy_pass $gateway;
+                      proxy_protocol on;
+                    }
+                    server {
+                      listen 9443;
+                      set $gateway cilium-gateway-shared.cilium.svc.cluster.local:443;
+                      proxy_pass $gateway;
+                      proxy_protocol on;
+                    }
+                  {{- range $name, $port := .Values.gatewayPorts }}
+                    server { # {{ $name }}
+                      listen {{ $port }};
+                      set $gateway cilium-gateway-shared.cilium.svc.cluster.local:{{ $port }};
+                      proxy_pass $gateway;
+                      proxy_protocol on;
+                    }
+                  {{- end }}
+                  {{- $tcpOffset := int .Values.tcpPortOffset }}
+                  {{- $lanOffset := int .Values.lanPortOffset }}
+                  {{- range $name, $svc := .Values.tcp }}
+                    server { # {{ $name }}, from the tunnel
+                      listen {{ add (int $svc.port) $tcpOffset }} proxy_protocol;
+                      set_real_ip_from 0.0.0.0/0;
+                      set $backend {{ $svc.backend }};
+                      proxy_pass $backend;
+                      {{- if ne (toString $svc.proxyProtocol) "false" }}
+                      proxy_protocol on;
+                      {{- end }}
+                    }
+                  {{- if $svc.lan }}
+                    server { # {{ $name }}, from the LAN
+                      listen {{ add (int $svc.port) $lanOffset }};
+                      set $backend {{ $svc.backend }};
+                      proxy_pass $backend;
+                      {{- if ne (toString $svc.proxyProtocol) "false" }}
+                      proxy_protocol on;
+                      {{- end }}
+                    }
+                  {{- end }}
+                  {{- end }}
                   {{- $udpOffset := int .Values.udpPortOffset }}
                   {{- range $name, $svc := .Values.udp }}
-                    server {
+                    server { # {{ $name }}
                       listen {{ add (int $svc.port) $udpOffset }} udp;
                       set $backend {{ $svc.backend }};
                       proxy_pass $backend;
@@ -254,11 +268,9 @@ resources:
                   {{- end }}
                   }
 
-          deployments:
-            edge:
-              replicas: 1 # a tunnel has a single end, the same key is not shared by two pods
-              strategy:
-                type: Recreate
+          statefulSets:
+            # the replicas (one for each address of the tunnel) are generated, see `tunnel.extraAddresses`
+            edge-tunnel:
               template:
                 metadata:
                   annotations:
@@ -266,11 +278,24 @@ resources:
                 spec:
                   securityContext:
                     runAsNonRoot: false
+                  # the replicas on different nodes when there are enough: a node that goes down takes one tunnel only
+                  topologySpreadConstraints:
+                    - maxSkew: 1
+                      topologyKey: kubernetes.io/hostname
+                      whenUnsatisfiable: ScheduleAnyway
+                      labelSelector:
+                        matchLabels:
+                          app.kubernetes.io/instance: edge
+                          app.kubernetes.io/component: edge-tunnel
                   containers:
                     wireguard:
                       name: wireguard
                       image: ghcr.io/becloudless/alpine-wireguard:1.260202.1735-H7074dbd
                       command: [ sh, /config/up.sh ]
+                      # ready once an edge node answered (the Services `edge-relay` and `edge-egress`)
+                      readinessProbe:
+                        exec:
+                          command: [ sh, /config/ready.sh ]
                       securityContext:
                         capabilities:
                           drop:
@@ -279,76 +304,29 @@ resources:
                             admin: NET_ADMIN
                       volumeMounts:
                         config:
-                          name: wireguard-config
+                          name: config
                           mountPath: /config
                           readOnly: true
                         key:
                           name: wireguard-key
                           mountPath: /wireguard
                           readOnly: true
-                    haproxy:
-                      name: haproxy
-                      image: docker.io/haproxy:3.5.2 # renovate: versioning=loose
-                      # The rendering of the resources removes the last newline of the strings and haproxy refuses a file without one (`Missing
-                      # LF on last line`): it runs on a copy with it, in the /tmp every container has (base chart). The arguments are the ones of the entrypoint of the image.
-                      command:
-                        - sh
-                        - -ec
-                        - |
-                          { cat /usr/local/etc/haproxy/haproxy.cfg; echo; } > /tmp/haproxy.cfg
-                          exec haproxy -W -db -f /tmp/haproxy.cfg
-                      ports:
-                        tunnel-http:
-                          containerPort: 8080
-                        tunnel-https:
-                          containerPort: 8443
-                        lan-http:
-                          containerPort: 9080
-                        lan-https:
-                          containerPort: 9443
-                      probe:
-                        tcpSocket:
-                          port: lan-https
-                      securityContext:
-                        runAsNonRoot: true
-                        runAsUser: 99 # haproxy
-                        runAsGroup: 99
-                        capabilities:
-                          drop:
-                            all: ALL
-                      volumeMounts:
-                        config:
-                          name: haproxy-config
-                          mountPath: /usr/local/etc/haproxy
-                          readOnly: true
-                    udp:
-                      name: udp
-                      image: docker.io/nginxinc/nginx-unprivileged:1.31.7 # renovate: versioning=loose
-                      command: [ sh, /config/udp.sh ]
-                      securityContext:
-                        runAsNonRoot: true
-                        runAsUser: 101 # nginx
-                        runAsGroup: 101
-                        capabilities:
-                          drop:
-                            all: ALL
-                      volumeMounts:
-                        config:
-                          name: udp-config
-                          mountPath: /config
-                          readOnly: true
-                    # the SOCKS5 proxy of `egress`: its connections and its UDP relay leave from the address of the tunnel (the interface `wg0` of this
-                    # pod, see `up.sh`)
-                    egress:
-                      name: egress
+                    # The relay of the outgoing mails (`2525`: one of the edge nodes, in turn, the connection leaves by the tunnel) and the SOCKS5
+                    # proxy of `egress` (its connections and its UDP relay leave from the address of the interface `wg0`, see `up.sh`).
+                    gost:
+                      name: gost
                       image: docker.io/gogost/gost:3.3.3 # renovate: versioning=loose
                       command:
                         - gost
                         - -L
-                        - "socks5://:1080?udp=true&udpBufferSize=65535&notls=true&interface={{ .Values.tunnel.address }}"
+                        - "socks5://:1080?udp=true&udpBufferSize=65535&notls=true&interface=wg0"
+                        - -L
+                        - 'tcp://:2525/{{ include "app-edge.relayTargets" . }}?strategy=round&maxFails=1&failTimeout=30s'
                       ports:
                         socks:
                           containerPort: 1080
+                        relay:
+                          containerPort: 2525
                       probe:
                         tcpSocket:
                           port: socks
@@ -360,16 +338,8 @@ resources:
                           drop:
                             all: ALL
                   volumes:
-                    wireguard-config:
-                      name: wireguard-config
-                      configMap:
-                        name: ref:config
-                    haproxy-config:
-                      name: haproxy-config
-                      configMap:
-                        name: ref:config
-                    udp-config:
-                      name: udp-config
+                    config:
+                      name: config
                       configMap:
                         name: ref:config
                     wireguard-key:
@@ -377,6 +347,44 @@ resources:
                       secret:
                         secretName: edge-wireguard
                         defaultMode: 0400
+
+          deployments:
+            edge:
+              replicas: "{{ .Values.app.scaling.replicas }}"
+              template:
+                spec:
+                  containers:
+                    nginx:
+                      name: nginx
+                      image: docker.io/nginxinc/nginx-unprivileged:1.31.7 # renovate: versioning=loose
+                      command: [ sh, /config/proxy.sh ]
+                      ports:
+                        tunnel-https:
+                          containerPort: 8443
+                        http:
+                          containerPort: 9080
+                        https:
+                          containerPort: 9443
+                      probe:
+                        tcpSocket:
+                          port: https
+                      securityContext:
+                        runAsNonRoot: true
+                        runAsUser: 101 # nginx
+                        runAsGroup: 101
+                        capabilities:
+                          drop:
+                            all: ALL
+                      volumeMounts:
+                        config:
+                          name: config
+                          mountPath: /config
+                          readOnly: true
+                  volumes:
+                    config:
+                      name: config
+                      configMap:
+                        name: ref:config
 
           services:
             edge:
@@ -391,10 +399,22 @@ resources:
                   port: 443
                   targetPort: 9443
 
+            # what comes from the tunnel: the pods of `edge-tunnel` forward it here (DNAT to its ClusterIP, see `up.sh`)
+            edge-proxy:
+              selector:
+                app.kubernetes.io/component: edge
+              ports:
+                tunnel-https:
+                  port: 8443
+                  targetPort: 8443
+                http:
+                  port: 9080
+                  targetPort: 9080
+
             # the mail servers of the cluster send their outgoing mails here (the relay of the edge nodes)
             edge-relay:
               selector:
-                app.kubernetes.io/component: edge
+                app.kubernetes.io/component: edge-tunnel
               ports:
                 relay:
                   port: 2525
@@ -403,7 +423,7 @@ resources:
             # the SOCKS5 proxy of the apps that go out through an edge node (`egress`)
             edge-egress:
               selector:
-                app.kubernetes.io/component: edge
+                app.kubernetes.io/component: edge-tunnel
               ports:
                 socks:
                   port: 1080

@@ -25,12 +25,20 @@
     },
     "tunnel": {
       "additionalProperties": false,
-      "description": "The tunnel network (the same as `bcl.edge` of the edge nodes) and the address of this pod in it.",
+      "description": "The tunnel network (the same as `bcl.edge` of the edge nodes) and the addresses of the replicas of `edge-tunnel` in it.",
       "properties": {
         "address": {
           "default": "10.99.0.254",
-          "description": "The address of this pod in the tunnel network (`bcl.edge.destinations.<name>.address` of the edge nodes): one per cluster when an edge node serves several clusters.",
+          "description": "The address of the first replica of `edge-tunnel` in the tunnel network (`bcl.edge.destinations.<name>.address` of the edge nodes): one per cluster when an edge node serves several clusters.",
           "type": "string"
+        },
+        "extraAddresses": {
+          "default": [],
+          "description": "The addresses of the other replicas of `edge-tunnel`, in order (`bcl.edge.destinations.<name>.extraPeers` of the edge nodes): one replica for each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "prefixLength": {
           "default": 24,
@@ -80,18 +88,23 @@
         "additionalProperties": false,
         "properties": {
           "port": {
-            "description": "The public port, one of `bcl.edge.destinations.<name>.tcpPorts` of the edge nodes. The pod listens for the edge nodes on `tcpPortOffset` + `port`.",
+            "description": "The public port, one of `bcl.edge.destinations.<name>.tcpPorts` of the edge nodes. nginx listens for the edge nodes on `tcpPortOffset` + `port`.",
             "maximum": 65535,
             "minimum": 1,
             "type": "integer"
           },
           "backend": {
-            "description": "The `host:port` of the server inside the cluster, which gets the PROXY header (v2) of the edge node with the address of the client.",
+            "description": "The `host:port` of the server inside the cluster (the full name of the Service), which gets the PROXY header (v1) of nginx with the address of the client.",
             "type": "string"
           },
           "proxyProtocol": {
             "default": true,
             "description": "Send the PROXY header to the backend. `false` for a server that does not read it: it gets the plain stream.",
+            "type": "boolean"
+          },
+          "lan": {
+            "default": false,
+            "description": "Publish the port on the LoadBalancer too (`loadBalancerIP`): nginx listens on `lanPortOffset` + `port` for the clients of the LAN.",
             "type": "boolean"
           }
         },
@@ -112,18 +125,25 @@
       "minimum": 1,
       "type": "integer"
     },
+    "lanPortOffset": {
+      "default": 20000,
+      "description": "Added to a public port of `tcp` with `lan` to get the port nginx listens on for the LAN.",
+      "maximum": 60000,
+      "minimum": 1,
+      "type": "integer"
+    },
     "udp": {
       "additionalProperties": {
         "additionalProperties": false,
         "properties": {
           "port": {
-            "description": "The public port, one of `bcl.edge.destinations.<name>.udpPorts` of the edge nodes. The pod listens for the edge nodes on `udpPortOffset` + `port`.",
+            "description": "The public port, one of `bcl.edge.destinations.<name>.udpPorts` of the edge nodes. nginx listens for the edge nodes on `udpPortOffset` + `port`.",
             "maximum": 65535,
             "minimum": 1,
             "type": "integer"
           },
           "backend": {
-            "description": "The `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`). It gets the plain datagrams (no PROXY header) from this pod.",
+            "description": "The `host:port` of the server inside the cluster, with the full name of the Service (`<name>.<namespace>.svc.cluster.local`). It gets the plain datagrams (no PROXY header) from a pod of `edge`.",
             "type": "string"
           }
         },
@@ -156,7 +176,7 @@
         "type": "integer"
       },
       "default": {},
-      "description": "The ports of the Gateway other than 80 and 443 (a TCPRoute), by name: this pod sends the connections of the LAN and of the cluster on them to the Gateway, with the PROXY header. The port of the Service and the Cilium rules are in the values of the cluster.",
+      "description": "The ports of the Gateway other than 80 and 443 (a TCPRoute), by name: nginx sends the connections of the LAN and of the cluster on them to the Gateway, with the PROXY header. The port of the Service and the Cilium rules are in the values of the cluster.",
       "type": "object"
     },
     "egress": {

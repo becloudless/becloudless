@@ -62,7 +62,7 @@ resources:
             sonarr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": sonarr, "k8s:app.kubernetes.io/instance": sonarr, "k8s:app.kubernetes.io/component": sonarr}
           toPorts: [8080]
-        edge: # the peers, from the edge nodes: TCP (haproxy) and UDP (nginx), the address of the client is the one of `edge`
+        edge: # the peers, from the edge nodes: TCP and UDP (nginx), the address of the client is the one of a pod of `edge`
           fromEndpoints:
             edge:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
@@ -81,10 +81,10 @@ resources:
             lidarr:
               matchLabels: {"k8s:io.kubernetes.pod.namespace": lidarr, "k8s:app.kubernetes.io/instance": lidarr, "k8s:app.kubernetes.io/component": lidarr}
           toPorts: [7878, 8989, 8686]
-        edge: # all that leaves, by the container `tun2socks`: the SOCKS5 proxy of `edge` and its UDP relay (the port is chosen by the proxy for each association)
+        edge: # all that leaves, by the container `tun2socks`: the SOCKS5 proxy of `edge` (the pods of `edge-tunnel`) and its UDP relay (the port is chosen by the proxy for each association)
           toEndpoints:
             edge:
-              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge}
+              matchLabels: {"k8s:io.kubernetes.pod.namespace": edge, "k8s:app.kubernetes.io/instance": edge, "k8s:app.kubernetes.io/component": edge-tunnel}
           toPorts:
             socks:
               ports:

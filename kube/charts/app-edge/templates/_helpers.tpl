@@ -18,3 +18,18 @@ Arguments: `root` (the context of the chart) and `name`.
 {{- $n := add (sub $ip (mod $ip $size)) (atoi $suffix) }}
 {{- printf "%d.%d.%d.%d" (mod (div $n 16777216) 256) (mod (div $n 65536) 256) (mod (div $n 256) 256) (mod $n 256) }}
 {{- end }}
+
+{{- /*
+The targets of the relay of the outgoing mails: `<tunnel address>:2525` of each edge node with a public key, separated by commas (the forward of
+gost). Argument: the context of the chart.
+*/}}
+{{- define "app-edge.relayTargets" -}}
+{{- $root := . }}
+{{- $targets := list }}
+{{- range $name, $node := .Values.nodes }}
+  {{- if $node.publicKey }}
+    {{- $targets = append $targets (printf "%s:2525" ($node.tunnelAddress | default (include "app-edge.tunnelAddress" (dict "root" $root "name" $name)))) }}
+  {{- end }}
+{{- end }}
+{{- join "," $targets }}
+{{- end }}

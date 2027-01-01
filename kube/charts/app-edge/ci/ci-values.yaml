@@ -5,6 +5,7 @@ app:
 
 tunnel:
   address: 10.99.0.254
+  extraAddresses: [10.99.0.250]
   prefixLength: 24
   listenPort: 51820
 
@@ -20,7 +21,7 @@ nodes:
 loadBalancerIP: 192.0.2.10
 
 tcp:
-  smtp: {port: 25, backend: stalwart.stalwart.svc:25}
+  smtp: {port: 25, backend: stalwart.stalwart.svc:25, lan: true}
   imaps: {port: 993, backend: stalwart.stalwart.svc:993}
   media: {port: 7881, backend: livekit.livekit.svc:7881, proxyProtocol: false}
 

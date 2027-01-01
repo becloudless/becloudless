@@ -6,6 +6,10 @@ let
   wgKeyFile = "/run/wireguard/${ifName}.key";
 
   destinations = lib.attrValues cfg.destinations;
+  # the entry points of a destination (the replicas of its tunnel): the first one is `address`/`publicKey`
+  peersOf = d: [ { inherit (d) address publicKey; } ] ++ d.extraPeers;
+  addressesOf = d: map (p: p.address) (peersOf d);
+  allAddresses = lib.concatMap addressesOf destinations;
   defaults = lib.filter (d: d.default) destinations;
   defaultDestination = if defaults == [ ] then null else lib.head defaults;
 
@@ -31,15 +35,31 @@ let
     listen [::]:${toString port}${params};
   '';
 
-  # the connections to a cluster leave from the address of this node in the tunnel, the only source its peer accepts
+  # the connections to a cluster leave from the address of this node in the tunnel, the only source its peer accepts. A replica of the
+  # entry point that does not answer (its tunnel is down: the SYN is lost) is left for the next one after `proxy_connect_timeout`, and
+  # skipped for `fail_timeout`
   streamProxy = ''
     proxy_bind ${cfg.address};
-    proxy_connect_timeout 10s;
+    proxy_connect_timeout 3s;
   '';
+
+  # a group of servers for each destination and port of its entry points: `edge-<destination>-<suffix>`
+  upstreamName = d: suffix: "edge-${d._name}-${suffix}";
+  upstreamBlock = d: suffix: port: ''
+    upstream ${upstreamName d suffix} {
+      ${lib.concatMapStrings (a: "server ${a}:${toString port} max_fails=1 fail_timeout=10s;\n") (addressesOf d)}
+    }
+  '';
+
+  # the port 25 of a destination for the `mail` proxy, which takes one server only (`Auth-Server`): a local stream server of its own
+  # loopback address that forwards to the entry points, with the PROXY header of the sender read and sent on
+  smtpDestinations = lib.filter (d: d.mail.domains != [ ]) destinations;
+  smtpLocalAddress = d: "127.0.1.${toString (1 + lib.lists.findFirstIndex (x: x._name == d._name) 0 smtpDestinations)}";
 
   httpProxy = d: ''
     location / {
-      proxy_pass http://${d.address}:${toString d.httpPort};
+      proxy_pass http://${upstreamName d "http"};
+      proxy_connect_timeout 3s;
       proxy_bind ${cfg.address};
       proxy_http_version 1.1;
       proxy_set_header Host $host;
@@ -51,19 +71,49 @@ let
 
   destinationModule = { name, ... }: {
     options = {
+      _name = lib.mkOption {
+        type = lib.types.str;
+        default = name;
+        internal = true;
+        readOnly = true;
+      };
+
       address = lib.mkOption {
         type = lib.types.str;
         example = "10.99.0.254";
         description = ''
-          Address of the entry point of the cluster in the tunnel network (`tunnel.address` of the chart `app-edge`): one per cluster,
-          different from the addresses of the edge nodes.
+          Address of the entry point of the cluster in the tunnel network (`tunnel.address` of the chart `app-edge`, its first replica): one
+          per cluster, different from the addresses of the edge nodes.
         '';
       };
 
       publicKey = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
-        description = "WireGuard public key of the cluster. Without it the tunnel has no peer for this cluster yet.";
+        description = "WireGuard public key of the cluster (its first replica). Without it the tunnel has no peer for this address yet.";
+      };
+
+      extraPeers = lib.mkOption {
+        type = lib.types.listOf (lib.types.submodule {
+          options = {
+            address = lib.mkOption {
+              type = lib.types.str;
+              description = "Address of the replica in the tunnel network (`tunnel.extraAddresses` of the chart `app-edge`).";
+            };
+            publicKey = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "WireGuard public key of the replica (printed in the logs of its pod).";
+            };
+          };
+        });
+        default = [ ];
+        example = [ { address = "10.99.0.250"; publicKey = "<public key>"; } ];
+        description = ''
+          The other replicas of the entry point of the cluster (the replicas after the first one of the tunnel of the chart `app-edge`, in
+          order): one WireGuard peer each. The connections are spread over all the replicas, a replica that does not answer is skipped (the
+          TCP ports, not the UDP ones: a datagram that is lost is not seen).
+        '';
       };
 
       hostnames = lib.mkOption {
@@ -221,7 +271,7 @@ in
         }
       '';
       description = ''
-        The clusters this node is the entry point of, by name: one WireGuard peer each (its `address` in the tunnel network), the names it
+        The clusters this node is the entry point of, by name: one WireGuard peer for each replica of its entry point (`address`, `extraPeers`), the names it
         serves on 80 and 443 and the TCP and UDP ports it owns.
       '';
     };
@@ -348,8 +398,8 @@ in
         message = "bcl.edge.destinations: a name belongs to one destination (${toString (duplicates hostnames)}).";
       }
       {
-        assertion = duplicates (map (d: d.address) destinations ++ [ cfg.address ]) == [ ];
-        message = "bcl.edge.destinations: each destination has its own address in the tunnel network, not the one of the node.";
+        assertion = duplicates (allAddresses ++ [ cfg.address ]) == [ ];
+        message = "bcl.edge.destinations: each entry point (`address` and `extraPeers`) has its own address in the tunnel network, not the one of the node (${toString (duplicates (allAddresses ++ [ cfg.address ]))}).";
       }
       {
         assertion = duplicates mailDomains == [ ] && duplicates mailHostnames == [ ];
@@ -366,10 +416,10 @@ in
       listenPort = cfg.listenPort;
       mtu = 1380; # the tunnel runs over the pod network of the cluster (vxlan)
       privateKeyFile = wgKeyFile;
-      peers = map (d: {
-        publicKey = d.publicKey;
-        allowedIPs = [ "${d.address}/32" ];
-      }) (lib.filter (d: d.publicKey != null) destinations);
+      peers = map (p: {
+        publicKey = p.publicKey;
+        allowedIPs = [ "${p.address}/32" ];
+      }) (lib.filter (p: p.publicKey != null) (lib.concatMap peersOf destinations));
     };
 
     networking.firewall = {
@@ -404,7 +454,7 @@ in
     # node: the address of the tunnel can not be the source of a packet that comes from elsewhere
     networking.nat = lib.mkIf (cfg.egress.enable && destinations != [ ]) {
       enable = true;
-      internalIPs = map (d: "${d.address}/32") destinations;
+      internalIPs = map (a: "${a}/32") allAddresses;
     };
 
     # the queue of the relay holds the mails it accepted and did not deliver yet (the root is a tmpfs), the certificate of the port 25 is
@@ -429,12 +479,14 @@ in
       package = lib.mkIf smtpEnabled (lib.mkDefault (pkgs.nginx.override { withMail = true; }));
       # 443: forwarded as it is (the certificates are the ones of the clusters), routed by the SNI. The TCP ports: forwarded to the cluster
       # that owns them, which reads the PROXY header (v1, the client is the connection) in its entry point. The UDP ports: a session for each
-      # client address, ended after `proxy_timeout` without a datagram; `reuseport` keeps the datagrams of a client on one worker.
+      # client address, ended after `proxy_timeout` without a datagram; `reuseport` keeps the datagrams of a client on one worker. Each
+      # destination and port is a group of servers (`upstreamBlock`), the replicas of the entry point of the cluster.
       streamConfig = ''
+        ${lib.concatMapStrings (d: upstreamBlock d "https" d.httpsPort) destinations}
         map $ssl_preread_server_name $edge_https {
           hostnames;
-          ${lib.concatMapStrings (d: lib.concatMapStrings (h: "${h} ${d.address}:${toString d.httpsPort};\n") d.hostnames) destinations}
-          ${lib.optionalString (defaultDestination != null) "default ${defaultDestination.address}:${toString defaultDestination.httpsPort};"}
+          ${lib.concatMapStrings (d: lib.concatMapStrings (h: "${h} ${upstreamName d "https"};\n") d.hostnames) destinations}
+          ${lib.optionalString (defaultDestination != null) "default ${upstreamName defaultDestination "https"};"}
         }
 
         server {
@@ -446,26 +498,29 @@ in
           ${streamProxy}
         }
         ${lib.concatMapStrings (d: lib.concatMapStrings (port: ''
+          ${upstreamBlock d "tcp-${toString port}" (port + d.tcpPortOffset)}
           server {
             ${listen port ""}
-            proxy_pass ${d.address}:${toString (port + d.tcpPortOffset)};
+            proxy_pass ${upstreamName d "tcp-${toString port}"};
             proxy_protocol on;
             proxy_timeout 1h;
             ${streamProxy}
           }
         '') d.tcpPorts) destinations}
         ${lib.concatMapStrings (d: lib.concatMapStrings (port: ''
+          ${upstreamBlock d "udp-${toString port}" (port + d.udpPortOffset)}
           server {
             ${listen port " udp reuseport"}
-            proxy_pass ${d.address}:${toString (port + d.udpPortOffset)};
+            proxy_pass ${upstreamName d "udp-${toString port}"};
             proxy_timeout 60s;
             ${streamProxy}
           }
         '') d.udpPorts) destinations}
         ${lib.concatMapStrings (port: ''
+          ${lib.concatMapStrings (d: upstreamBlock d "mail-${toString port}" (port + d.tcpPortOffset)) (lib.filter (d: d.mail.hostnames != [ ]) destinations)}
           map $ssl_preread_server_name $edge_mail_${toString port} {
             hostnames;
-            ${lib.concatMapStrings (d: lib.concatMapStrings (h: "${h} ${d.address}:${toString (port + d.tcpPortOffset)};\n") d.mail.hostnames) destinations}
+            ${lib.concatMapStrings (d: lib.concatMapStrings (h: "${h} ${upstreamName d "mail-${toString port}"};\n") d.mail.hostnames) destinations}
           }
 
           server {
@@ -477,6 +532,19 @@ in
             ${streamProxy}
           }
         '') mailTlsPorts}
+        ${lib.concatMapStrings (d: ''
+          # the port 25 of the destination `${d._name}`, from the `mail` proxy below (`Auth-Server`): the PROXY header it sends (the
+          # sender) is read and sent on to the entry point
+          ${upstreamBlock d "smtp" (25 + d.tcpPortOffset)}
+          server {
+            listen ${smtpLocalAddress d}:${toString (25 + d.tcpPortOffset)} proxy_protocol;
+            set_real_ip_from 127.0.0.0/8;
+            proxy_pass ${upstreamName d "smtp"};
+            proxy_protocol on;
+            proxy_timeout 10m;
+            ${streamProxy}
+          }
+        '') smtpDestinations}
       '';
 
       # 25: the domain of the first recipient (`RCPT TO`) gives the destination. nginx answers the sender until then (STARTTLS ends here), asks
@@ -507,6 +575,7 @@ in
       # 80: routed by the `Host` (the ACME HTTP-01 challenges of each cluster, its redirections to HTTPS). A name of no destination goes to
       # the default destination, or is closed without an answer.
       appendHttpConfig = ''
+        ${lib.concatMapStrings (d: upstreamBlock d "http" d.httpPort) destinations}
         server {
           ${listen 80 " default_server"}
           ${if defaultDestination != null then httpProxy defaultDestination else "return 444;"}
@@ -531,10 +600,11 @@ in
             }
           }
 
-          # `auth_http` of the port 25: `Auth-Server` and `Auth-Port` of the cluster of the domain of the recipient, or the refusal
+          # `auth_http` of the port 25: `Auth-Server` and `Auth-Port` of the cluster of the domain of the recipient (its local stream server,
+          # see `smtpLocalAddress`), or the refusal
           map $http_auth_smtp_to $edge_mail_server {
             default "";
-            ${lib.concatMapStrings (d: lib.concatMapStrings (domain: "\"${recipientRegex domain}\" ${d.address};\n") d.mail.domains) destinations}
+            ${lib.concatMapStrings (d: lib.concatMapStrings (domain: "\"${recipientRegex domain}\" ${smtpLocalAddress d};\n") d.mail.domains) destinations}
           }
 
           map $http_auth_smtp_to $edge_mail_port {
@@ -579,7 +649,7 @@ in
         inet_interfaces = "loopback-only";
         inet_protocols = "ipv4";
         mydestination = [ ];
-        mynetworks = map (d: "${d.address}/32") destinations;
+        mynetworks = map (a: "${a}/32") allAddresses;
         smtpd_relay_restrictions = "permit_mynetworks, reject";
         smtp_tls_security_level = "may";
         smtp_helo_name = "$myhostname";

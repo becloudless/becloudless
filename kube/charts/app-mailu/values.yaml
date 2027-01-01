@@ -4,8 +4,9 @@
 # the client) through `edge` to the service `mailu-front-ext` of the front. In the cluster values of `edge`:
 #   tcp:
 #     smtp: {port: 25, backend: mailu-front-ext.mailu.svc.cluster.local:25}
-#     submissions: {port: 465, backend: mailu-front-ext.mailu.svc.cluster.local:465}
-#     imaps: {port: 993, backend: mailu-front-ext.mailu.svc.cluster.local:993}
+#     submissions: {port: 465, backend: mailu-front-ext.mailu.svc.cluster.local:465, lan: true}
+#     imaps: {port: 993, backend: mailu-front-ext.mailu.svc.cluster.local:993, lan: true}
+# (`lan`: the clients of the LAN reach them on the LoadBalancer of `edge`, by the same names, with their address in the PROXY header too.)
 # The front reads the PROXY header on the ports of this service (`ingress.proxyProtocol`), and the policy `mailu-front` only lets `edge` in on them.
 # The outgoing mails leave directly, unless the cluster has the relay of the edge nodes (`edge-relay`, they leave from the address of an edge
 # node): in the cluster values of the release `mailu` (the credentials of the relay are the generated secret `mailu-external-relay`, so that the
@@ -187,7 +188,7 @@ resources:
               matchLabels:
                 "k8s:io.kubernetes.pod.namespace": edge
                 "k8s:app.kubernetes.io/instance": edge
-                "k8s:app.kubernetes.io/component": edge
+                "k8s:app.kubernetes.io/component": edge-tunnel
           toPorts: [2525]
         internet: # the outgoing mails without a relay: the smtp of the other servers, and the MTA-STS policies (https)
           toEntities: [world]
@@ -720,8 +721,12 @@ resources:
           existingSecret: tls-mailu # the certificate of the mail protocols
           # the front serves the web UI in plain http, and the mail protocols with the certificate
           tlsFlavorOverride: mail
-          realIpFrom: 10.0.0.0/8
-          realIpHeader: ""
+          # The web requests come from the Gateway, whose `X-Forwarded-For` ends with the address of the client (the one of the PROXY header of
+          # `edge`): the front takes the last address of the header that is not a pod (recursive), for its logs and the rate limit of the logins.
+          # The trusted proxies are the pods (the Gateway, the pods of `edge` that send the PROXY header on the mail ports): the same network as
+          # `proxyAuth.whitelist`, which still sees the Gateway (`X-Forwarded-By`).
+          realIpFrom: 10.42.0.0/16
+          realIpHeader: X-Forwarded-For
           proxyProtocol:
             pop3: true
             pop3s: true

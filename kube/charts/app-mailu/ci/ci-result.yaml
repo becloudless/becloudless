@@ -407,7 +407,7 @@ spec:
         protocol: TCP
   - toEndpoints:
     - matchLabels:
-        k8s:app.kubernetes.io/component: edge
+        k8s:app.kubernetes.io/component: edge-tunnel
         k8s:app.kubernetes.io/instance: edge
         k8s:io.kubernetes.pod.namespace: edge
     toPorts:
@@ -757,7 +757,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  checksum/env: fe8d1995d789b914
+                  checksum/env: 86a004463406bff2
                   policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true"
                   policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
         target:
@@ -871,8 +871,8 @@ spec:
         smtp: true
         smtps: true
         submission: true
-      realIpFrom: 10.0.0.0/8
-      realIpHeader: ""
+      realIpFrom: 10.42.0.0/16
+      realIpHeader: X-Forwarded-For
       tlsFlavorOverride: mail
     initialAccount:
       domain: test.com

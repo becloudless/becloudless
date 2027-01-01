@@ -1,8 +1,9 @@
 {{- /*
-The script `up.sh` of the ConfigMap `config` of the release `edge` is a file of the chart (`files/up.sh`): the interface of the tunnel (the key is
-mounted from the secret), a peer for each edge node. Run again by a container restart in the same network namespace: the interface may exist
-already. It is a template like the strings of `values.yaml` (the nodes are the ones of the values).
+The scripts `up.sh` and `ready.sh` of the ConfigMap `config` of the release `edge` are files of the chart (`files/`): the interface of the tunnel (the
+key is mounted from the secret), a peer for each edge node, the forward to nginx. Run again by a container restart in the same network namespace: the
+interface and the chains may exist already. They are templates like the strings of `values.yaml` (the nodes are the ones of the values).
 */}}
-{{- include "app.files.configMap" (dict "rootContext" $ "release" "edge" "configMap" "config" "files" (list "up.sh")) }}
+{{- include "app.files.configMap" (dict "rootContext" $ "release" "edge" "configMap" "config" "files" (list "up.sh" "ready.sh")) }}
 
+{{- include "app-edge.features.generated" $ }}
 {{- include "app.loader.all" $ }}

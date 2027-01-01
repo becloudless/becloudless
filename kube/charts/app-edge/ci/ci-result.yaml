@@ -31,6 +31,8 @@ metadata:
 spec:
   egress:
   - toEntities:
+    - cluster
+  - toEntities:
     - ingress
     toPorts:
     - ports:
@@ -38,14 +40,6 @@ spec:
         protocol: TCP
       - port: "80"
         protocol: TCP
-  - toEntities:
-    - world
-    toPorts:
-    - ports:
-      - port: "51820"
-        protocol: UDP
-  - toEntities:
-    - cluster
   endpointSelector:
     matchLabels:
       app.kubernetes.io/component: edge
@@ -60,6 +54,41 @@ spec:
         protocol: TCP
       - port: "9443"
         protocol: TCP
+  - fromEntities:
+    - world
+    - cluster
+    toPorts:
+    - ports:
+      - port: "20025"
+        protocol: TCP
+  - fromEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: edge-tunnel
+        app.kubernetes.io/instance: edge
+---
+# Source: app-edge/templates/loader.yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: edge-tunnel
+  namespace: default
+spec:
+  egress:
+  - toEntities:
+    - world
+    toPorts:
+    - ports:
+      - port: "51820"
+        protocol: UDP
+  - toEndpoints:
+    - matchLabels:
+        app.kubernetes.io/component: edge
+        app.kubernetes.io/instance: edge
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: edge-tunnel
+      app.kubernetes.io/instance: edge
+  ingress:
   - fromEndpoints:
     - matchLabels:
         k8s:app.kubernetes.io/component: qbittorrent
@@ -135,139 +164,263 @@ spec:
           edge-egress:
             name: edge-egress
             namespace: default
+          edge-proxy:
+            name: edge-proxy
+            namespace: default
           edge-relay:
             name: edge-relay
+            namespace: default
+        statefulSets:
+          edge-tunnel:
+            labels:
+              app.kubernetes.io/component: edge-tunnel
+              app.kubernetes.io/instance: edge
+            name: edge-tunnel
             namespace: default
     resources:
       configMaps:
         config:
           data:
-            haproxy.cfg: |-
-              global
-                maxconn 20000
-
-              defaults
-                mode tcp
-                timeout connect 10s
-                timeout client 1h
-                timeout server 1h
-                timeout tunnel 1h
-
-              frontend tunnel-http
-                bind :8080 accept-proxy
-                default_backend gateway-http
-
-              frontend tunnel-https
-                bind :8443 accept-proxy
-                default_backend gateway-https
-
-              frontend lan-http
-                bind :9080
-                default_backend gateway-http
-
-              frontend lan-https
-                bind :9443
-                default_backend gateway-https
-
-              backend gateway-http
-                server gateway cilium-gateway-shared.cilium.svc:80 send-proxy-v2
-
-              backend gateway-https
-                server gateway cilium-gateway-shared.cilium.svc:443 send-proxy-v2
-
-              frontend lan-relay
-                bind :22067
-                default_backend gateway-relay
-
-              backend gateway-relay
-                server gateway cilium-gateway-shared.cilium.svc:22067 send-proxy-v2
-
-              # The `tcp` services: the edge nodes send the PROXY header with the address of their client, it is sent on to the server (it reads
-              # it from this pod only). The name of the server is resolved when it is used: it may not exist yet when this pod starts.
-              resolvers cluster
-                parse-resolv-conf
-                hold valid 10s
-
-              frontend tcp-imaps
-                bind :10993 accept-proxy
-                default_backend svc-imaps
-
-              backend svc-imaps
-                server imaps stalwart.stalwart.svc:993 send-proxy-v2 resolvers cluster init-addr none
-
-              frontend tcp-media
-                bind :17881 accept-proxy
-                default_backend svc-media
-
-              backend svc-media
-                server media livekit.livekit.svc:7881 resolvers cluster init-addr none
-
-              frontend tcp-smtp
-                bind :10025 accept-proxy
-                default_backend svc-smtp
-
-              backend svc-smtp
-                server smtp stalwart.stalwart.svc:25 send-proxy-v2 resolvers cluster init-addr none
-
-              # The relay of the outgoing mails: one of the edge nodes, in turn (the connection leaves by the tunnel)
-              frontend relay-in
-                bind :2525
-                default_backend relay-nodes
-
-              backend relay-nodes
-                balance roundrobin
-                server edge1 10.99.0.1:2525 check
-                server edge2 10.99.0.2:2525 check
             nginx.conf: |-
-              worker_processes 1;
+              worker_processes auto;
               pid /tmp/nginx.pid;
               error_log stderr warn;
-              events { worker_connections 1024; }
+              events { worker_connections 4096; }
               stream {
                 resolver __RESOLVER__ valid=10s ipv6=off;
+                proxy_connect_timeout 10s;
+                proxy_timeout 1h;
+
                 server {
+                  listen 8443 proxy_protocol;
+                  set_real_ip_from 0.0.0.0/0;
+                  set $gateway cilium-gateway-shared.cilium.svc.cluster.local:443;
+                  proxy_pass $gateway;
+                  proxy_protocol on;
+                }
+                server {
+                  listen 9080;
+                  set $gateway cilium-gateway-shared.cilium.svc.cluster.local:80;
+                  proxy_pass $gateway;
+                  proxy_protocol on;
+                }
+                server {
+                  listen 9443;
+                  set $gateway cilium-gateway-shared.cilium.svc.cluster.local:443;
+                  proxy_pass $gateway;
+                  proxy_protocol on;
+                }
+                server { # relay
+                  listen 22067;
+                  set $gateway cilium-gateway-shared.cilium.svc.cluster.local:22067;
+                  proxy_pass $gateway;
+                  proxy_protocol on;
+                }
+                server { # imaps, from the tunnel
+                  listen 10993 proxy_protocol;
+                  set_real_ip_from 0.0.0.0/0;
+                  set $backend stalwart.stalwart.svc:993;
+                  proxy_pass $backend;
+                  proxy_protocol on;
+                }
+                server { # media, from the tunnel
+                  listen 17881 proxy_protocol;
+                  set_real_ip_from 0.0.0.0/0;
+                  set $backend livekit.livekit.svc:7881;
+                  proxy_pass $backend;
+                }
+                server { # smtp, from the tunnel
+                  listen 10025 proxy_protocol;
+                  set_real_ip_from 0.0.0.0/0;
+                  set $backend stalwart.stalwart.svc:25;
+                  proxy_pass $backend;
+                  proxy_protocol on;
+                }
+                server { # smtp, from the LAN
+                  listen 20025;
+                  set $backend stalwart.stalwart.svc:25;
+                  proxy_pass $backend;
+                  proxy_protocol on;
+                }
+                server { # media
                   listen 17882 udp;
                   set $backend livekit.livekit.svc.cluster.local:7882;
                   proxy_pass $backend;
                   proxy_timeout 60s;
                 }
               }
-            udp.sh: |-
+            proxy.sh: |-
               set -eu
               resolver=$(awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf)
               sed "s/__RESOLVER__/$resolver/" /config/nginx.conf > /tmp/nginx.conf
               exec nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;'
+            ready.sh: |-
+              # ready once an edge node answered in the last 3 minutes (the edge nodes send a keepalive every 25 seconds)
+              wg show wg0 latest-handshakes | awk -v now="$(date +%s)" '$2 > now - 180 {ok = 1} END {exit !ok}'
             up.sh: |-
               set -eu
+              # the replica of the StatefulSet (`edge-tunnel-<N>`) gives the address in the tunnel network and the key
+              ordinal=${HOSTNAME##*-}
+              case $ordinal in
+                0) address=10.99.0.254 ;;
+                1) address=10.99.0.250 ;;
+                *) echo "no address in the tunnel network for the replica $ordinal (tunnel.extraAddresses)" >&2; exit 1 ;;
+              esac
+
               ip link show wg0 > /dev/null 2>&1 || ip link add wg0 type wireguard
-              ip address replace 10.99.0.254/24 dev wg0
-              wg set wg0 private-key /wireguard/privatekey
+              ip address replace "$address/24" dev wg0
+              # the first replica takes the key of the Secret, the replica N derives its own from it (the Secret is the seed of all the keys)
+              if [ "$ordinal" = 0 ]; then
+                wg set wg0 private-key /wireguard/privatekey
+              else
+                printf '%s%d' "$(cat /wireguard/privatekey)" "$ordinal" | sha256sum | cut -c1-64 | xxd -r -p | base64 | wg set wg0 private-key /dev/stdin
+              fi
               wg set wg0 peer Hl0aZ5Qe4kYhX1b7w0M4k1c2p0kR3q9d1m0vQy2s0Xk= endpoint edge1.example.com:51820 allowed-ips 10.99.0.1/32,0.0.0.0/0 persistent-keepalive 25
               wg set wg0 peer yb1oEw3r9sN8m5x1c0p7t6v4q2z0k8j9h7g6f5d4s3A= endpoint 203.0.113.20:51820 allowed-ips 10.99.0.2/32 persistent-keepalive 25
               ip link set wg0 mtu 1380 up
+              echo "replica $ordinal: address $address, public key $(wg show wg0 public-key)"
               # what leaves with the address of the tunnel (the SOCKS5 proxy of `egress`) goes through the tunnel; everything else keeps the routes of the cluster
               ip route replace default dev wg0 table 51820
-              ip rule show | grep -q "from 10.99.0.254 lookup 51820" || ip rule add from 10.99.0.254 lookup 51820
-              exec sleep infinity
+              ip rule show | grep -q "from $address lookup 51820" || ip rule add from "$address" lookup 51820
+
+              # What comes from the edge nodes is forwarded to nginx (the ClusterIP of the Service `edge-proxy`, translated by Cilium to one of its pods), from
+              # the address of this pod (the reverse path, and the only source Cilium lets out of the pod). In chains of their own: a restart of the container
+              # (same network namespace) starts them again.
+              proxy() { getent hosts edge-proxy | awk '{print $1; exit}'; }
+              until proxyIP=$(proxy) && [ -n "$proxyIP" ]; do echo "waiting for the Service edge-proxy" >&2; sleep 2; done
+              podIP=$(ip -4 -o address show dev eth0 | awk '{split($4, a, "/"); print a[1]; exit}')
+              iptables -t nat -N EDGE-IN 2> /dev/null || iptables -t nat -F EDGE-IN
+              iptables -t nat -N EDGE-OUT 2> /dev/null || iptables -t nat -F EDGE-OUT
+              iptables -t nat -C PREROUTING -i wg0 -j EDGE-IN 2> /dev/null || iptables -t nat -A PREROUTING -i wg0 -j EDGE-IN
+              iptables -t nat -C POSTROUTING -o eth0 -j EDGE-OUT 2> /dev/null || iptables -t nat -A POSTROUTING -o eth0 -j EDGE-OUT
+              for port in 8443 9080 10993 17881 10025; do
+                iptables -t nat -A EDGE-IN -d "$address" -p tcp --dport "$port" -j DNAT --to-destination "$proxyIP"
+              done
+              for port in 17882; do
+                iptables -t nat -A EDGE-IN -d "$address" -p udp --dport "$port" -j DNAT --to-destination "$proxyIP"
+              done
+              iptables -t nat -A EDGE-OUT -d "$proxyIP" -j SNAT --to-source "$podIP"
+
+              # a new ClusterIP (the Service recreated) restarts the container, which forwards to it
+              while sleep 30; do
+                current=$(proxy || true)
+                if [ -n "$current" ] && [ "$current" != "$proxyIP" ]; then
+                  echo "the Service edge-proxy moved from $proxyIP to $current" >&2
+                  exit 1
+                fi
+              done
       deployments:
         edge:
-          replicas: 1
-          strategy:
-            type: Recreate
+          replicas: 2
+          template:
+            spec:
+              containers:
+                nginx:
+                  command:
+                  - sh
+                  - /config/proxy.sh
+                  image: docker.io/nginxinc/nginx-unprivileged:1.31.7
+                  name: nginx
+                  ports:
+                    http:
+                      containerPort: 9080
+                    https:
+                      containerPort: 9443
+                    tunnel-https:
+                      containerPort: 8443
+                  probe:
+                    tcpSocket:
+                      port: https
+                  securityContext:
+                    capabilities:
+                      drop:
+                        all: ALL
+                    runAsGroup: 101
+                    runAsNonRoot: true
+                    runAsUser: 101
+                  volumeMounts:
+                    config:
+                      mountPath: /config
+                      name: config
+                      readOnly: true
+              volumes:
+                config:
+                  configMap:
+                    name: ref:config
+                  name: config
+      services:
+        edge:
+          externalTrafficPolicy: Local
+          loadBalancerIP: 192.0.2.10
+          ports:
+            http:
+              port: 80
+              targetPort: 9080
+            https:
+              port: 443
+              targetPort: 9443
+            lan-25:
+              port: 25
+              targetPort: 20025
+          type: LoadBalancer
+        edge-egress:
+          ports:
+            socks:
+              port: 1080
+              targetPort: 1080
+          selector:
+            app.kubernetes.io/component: edge-tunnel
+        edge-proxy:
+          ports:
+            http:
+              port: 9080
+              targetPort: 9080
+            tcp-10025:
+              port: 10025
+              targetPort: 10025
+            tcp-10993:
+              port: 10993
+              targetPort: 10993
+            tcp-17881:
+              port: 17881
+              targetPort: 17881
+            tunnel-https:
+              port: 8443
+              targetPort: 8443
+            udp-17882:
+              port: 17882
+              protocol: UDP
+              targetPort: 17882
+          selector:
+            app.kubernetes.io/component: edge
+        edge-relay:
+          ports:
+            relay:
+              port: 2525
+              targetPort: 2525
+          selector:
+            app.kubernetes.io/component: edge-tunnel
+      statefulSets:
+        edge-tunnel:
+          replicas: 2
           template:
             metadata:
               annotations:
                 policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
             spec:
               containers:
-                egress:
+                gost:
                   command:
                   - gost
                   - -L
-                  - socks5://:1080?udp=true&udpBufferSize=65535&notls=true&interface=10.99.0.254
+                  - socks5://:1080?udp=true&udpBufferSize=65535&notls=true&interface=wg0
+                  - -L
+                  - tcp://:2525/10.99.0.1:2525,10.99.0.2:2525?strategy=round&maxFails=1&failTimeout=30s
                   image: docker.io/gogost/gost:3.3.3
-                  name: egress
+                  name: gost
                   ports:
+                    relay:
+                      containerPort: 2525
                     socks:
                       containerPort: 1080
                   probe:
@@ -280,63 +433,17 @@ spec:
                     runAsGroup: 65534
                     runAsNonRoot: true
                     runAsUser: 65534
-                haproxy:
-                  command:
-                  - sh
-                  - -ec
-                  - |-
-                    { cat /usr/local/etc/haproxy/haproxy.cfg; echo; } > /tmp/haproxy.cfg
-                    exec haproxy -W -db -f /tmp/haproxy.cfg
-                  image: docker.io/haproxy:3.5.2
-                  name: haproxy
-                  ports:
-                    lan-http:
-                      containerPort: 9080
-                    lan-https:
-                      containerPort: 9443
-                    tunnel-http:
-                      containerPort: 8080
-                    tunnel-https:
-                      containerPort: 8443
-                  probe:
-                    tcpSocket:
-                      port: lan-https
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    runAsGroup: 99
-                    runAsNonRoot: true
-                    runAsUser: 99
-                  volumeMounts:
-                    config:
-                      mountPath: /usr/local/etc/haproxy
-                      name: haproxy-config
-                      readOnly: true
-                udp:
-                  command:
-                  - sh
-                  - /config/udp.sh
-                  image: docker.io/nginxinc/nginx-unprivileged:1.31.7
-                  name: udp
-                  securityContext:
-                    capabilities:
-                      drop:
-                        all: ALL
-                    runAsGroup: 101
-                    runAsNonRoot: true
-                    runAsUser: 101
-                  volumeMounts:
-                    config:
-                      mountPath: /config
-                      name: udp-config
-                      readOnly: true
                 wireguard:
                   command:
                   - sh
                   - /config/up.sh
                   image: ghcr.io/becloudless/alpine-wireguard:1.260202.1735-H7074dbd
                   name: wireguard
+                  readinessProbe:
+                    exec:
+                      command:
+                      - sh
+                      - /config/ready.sh
                   securityContext:
                     capabilities:
                       add:
@@ -346,7 +453,7 @@ spec:
                   volumeMounts:
                     config:
                       mountPath: /config
-                      name: wireguard-config
+                      name: config
                       readOnly: true
                     key:
                       mountPath: /wireguard
@@ -354,47 +461,21 @@ spec:
                       readOnly: true
               securityContext:
                 runAsNonRoot: false
+              topologySpreadConstraints:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: edge-tunnel
+                    app.kubernetes.io/instance: edge
+                maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: ScheduleAnyway
               volumes:
-                haproxy-config:
+                config:
                   configMap:
                     name: ref:config
-                  name: haproxy-config
-                udp-config:
-                  configMap:
-                    name: ref:config
-                  name: udp-config
-                wireguard-config:
-                  configMap:
-                    name: ref:config
-                  name: wireguard-config
+                  name: config
                 wireguard-key:
                   name: wireguard-key
                   secret:
                     defaultMode: 256
                     secretName: edge-wireguard
-      services:
-        edge:
-          externalTrafficPolicy: Local
-          loadBalancerIP: 192.0.2.10
-          ports:
-            http:
-              port: 80
-              targetPort: 9080
-            https:
-              port: 443
-              targetPort: 9443
-          type: LoadBalancer
-        edge-egress:
-          ports:
-            socks:
-              port: 1080
-              targetPort: 1080
-          selector:
-            app.kubernetes.io/component: edge
-        edge-relay:
-          ports:
-            relay:
-              port: 2525
-              targetPort: 2525
-          selector:
-            app.kubernetes.io/component: edge
