@@ -566,6 +566,9 @@ resources:
                           checksum/env: "{{ list .Values.app.domain .Values.resources.fluxHelmReleases.mailu.values | toJson | sha256sum | trunc 16 }}"
         # The image of ClamAV has a second entrypoint for the non root user (it does not chown the volume, it needs `/tmp`, `/var/log/clamav`
         # and the database directory to be writable).
+        # Its VPA is pinned to the request of the chart: clamd holds the whole signature database in memory (~1.2GB) and loads a second
+        # copy while it reloads it after an update (`ConcurrentDatabaseReload`). The first minutes (before the database is loaded) show
+        # far less, the VPA then resizes it below the database and it is OOM killed on every start.
         clamav-unprivileged:
           kustomize:
             patches:
@@ -578,6 +581,9 @@ resources:
                   kind: StatefulSet
                   metadata:
                     name: mailu-clamav
+                    annotations:
+                      vpa.bcl.tf/min-memory: 2Gi # limit 3Gi (1.5 times)
+                      vpa.bcl.tf/max-memory: 2Gi # above `defaultMaxMemoryMi` of app-vpa
                   spec:
                     template:
                       spec:
