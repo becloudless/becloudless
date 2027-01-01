@@ -1,4 +1,4 @@
-FROM rust:1.100.1-alpine3.24 AS pam-oauth2-device
+FROM rust:1.101.0-alpine3.24 AS pam-oauth2-device
 
 RUN apk add --no-cache build-base curl linux-pam-dev openssl-dev pkgconf
 
