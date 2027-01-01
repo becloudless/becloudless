@@ -44,6 +44,10 @@ resources:
 
         kubeProxyReplacement: true
 
+        # a change of the configuration (`cilium-config`, read at start only) restarts the pods: otherwise they keep the old one until
+        # something restarts them (the PROXY protocol of the Gateway, `gatewayAPI.enableProxyProtocol`, is read by the operator)
+        rollOutCiliumPods: true
+
         # The masquerade is the iptables one (`bpf.masquerade` unset, the default). It rewrites the connections of the gateway envoy to the
         # address of its own node, and the large replies are lost: no route of the Gateway has a node address as endpoint (`apiserver-proxy`
         # of app-kube for the apiserver). The eBPF masquerade does not have this problem, but on some clusters envoy then does not reach the
@@ -51,6 +55,7 @@ resources:
 
         operator:
           replicas: "{{ .Values.app.scaling.replicas }}"
+          rollOutPods: true
           # The operator and the envoy are the network of the cluster, they run as root with a writable root filesystem (the envoy
           # has the capabilities NET_ADMIN and SYS_ADMIN): opted out of the audit policies of app-kyverno.
           # They use the network of the host, like the agent.
@@ -84,6 +89,7 @@ resources:
           enabled: true
         envoy:
           streamIdleTimeoutDurationSeconds: 600 # required by immich for big files upload
+          rollOutPods: true
           podAnnotations: # see operator
             policy.bcl.tf/skipContainerRequireRunAsNonRoot: "true"
             policy.bcl.tf/skipContainerRequireReadOnlyRootFilesystem: "true"
