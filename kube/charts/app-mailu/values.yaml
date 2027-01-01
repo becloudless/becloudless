@@ -946,6 +946,8 @@ resources:
     #    each run
     #  - the forwards (`forwards`): the account of the id has the forward to the address, with a copy kept in the account, set again at each run (the
     #    account must exist: an id that is not a member of `app_mailu` stops the Job)
+    #  - the aliases `postmaster@<domain>` (RFC 5321: the notices of postfix, the delays and bounces) and `abuse@<domain>` (RFC 2142, written to by the
+    #    blocklists), to `postmaster`, set again at each run
     # The Job is named after its revision, the users, the relayed domains, the forwards, its script and its spec (immutable fields, ex: the image bumped by Renovate), or delete it to run
     # it again (a new database).
     mailu-post:
@@ -955,7 +957,7 @@ resources:
         resources:
           jobs:
             mailu-accounts:
-              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) (.Values.forwards | default dict) (index .Values.resources.fluxHelmReleases "mailu-post" "values" "resources" "configMaps" "mailu-accounts" "data" "accounts.sh") (index .Values.resources.fluxHelmReleases "mailu-post" "values" "resources" "jobs" "mailu-accounts" "template") | toJson | sha256sum | trunc 10 }}'
+              fullNameOverride: 'mailu-accounts-{{ list 4 .Values.app.domain (.Values.app.lldapUsers | default dict) (.Values.relayedDomains | default dict) (.Values.forwards | default dict) (.Values.postmaster | default list) (index .Values.resources.fluxHelmReleases "mailu-post" "values" "resources" "configMaps" "mailu-accounts" "data" "accounts.sh") (index .Values.resources.fluxHelmReleases "mailu-post" "values" "resources" "jobs" "mailu-accounts" "template") | toJson | sha256sum | trunc 10 }}'
               backoffLimit: 0
               activeDeadlineSeconds: 1200
               template:
@@ -983,6 +985,25 @@ resources:
                       env:
                         DOMAIN: "{{ .Values.app.domain }}"
                         AUTHELIA_EMAIL: authelia@{{ .Values.app.domain }}
+                        # the destinations of postmaster@ and abuse@: `postmaster`, or the users who may elevate to the admin of mailu (`su`),
+                        # or the first admin account
+                        POSTMASTERS: >-
+                          {{- $to := list }}
+                          {{- range $entry := (.Values.postmaster | default list) }}
+                          {{- $to = append $to (contains "@" $entry | ternary $entry (printf "%s@%s" $entry $.Values.app.domain)) }}
+                          {{- end }}
+                          {{- if not $to }}
+                          {{- range $id, $user := (.Values.app.lldapUsers | default dict) }}
+                          {{- $su := get ($user | default dict) "su" | default "" }}
+                          {{- if or (eq (toString $su) "all") (and (kindIs "slice" $su) (has "mailu" $su)) }}
+                          {{- $to = append $to (printf "%s@%s" $id $.Values.app.domain) }}
+                          {{- end }}
+                          {{- end }}
+                          {{- end }}
+                          {{- if not $to }}
+                          {{- $to = list (printf "%s@%s" (index .Values.resources.fluxHelmReleases "mailu" "values" "initialAccount" "username") .Values.app.domain) }}
+                          {{- end }}
+                          {{- join " " $to }}
                         RELAYS: |
                           # <domain> <smtp>, the `relayedDomains`
                           {{- range $name, $smtp := (.Values.relayedDomains | default dict) }}
@@ -1126,3 +1147,8 @@ relayedDomains: {}
 
 # The accounts whose mails are sent on to another address too (a copy is kept), by id of the user of lldap (see the top of the file): `<address>`
 forwards: {}
+
+# The destinations of `postmaster@<domain>` and `abuse@<domain>` (aliases made by `mailu-post`): ids of users of lldap (the account `<id>@<domain>`,
+# it must exist) or addresses. Empty: the users of `app.lldapUsers` who may elevate to the admin of mailu (`su: all`, or `mailu` in `su`), or the
+# first admin account (`initialAccount`) when there is none.
+postmaster: []
