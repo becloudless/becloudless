@@ -171,10 +171,11 @@ in
       (`destinations`) dials the node with WireGuard: the node only listens, and each side keeps its own private key, only the public keys
       are exchanged. An nginx owns the public ports: 443 is routed by the SNI and forwarded as it is (TLS ends in the cluster) with the
       address of the client in the PROXY protocol, 80 is routed by the `Host`, and the other TCP and UDP ports by port. Several nodes can do
-      it for the same clusters (one DNS record each): each has its own tunnel `address`. The private key of the tunnel is the SSH host key
-      of the node (`sshKeyFile`) converted to X25519 (the conversion of `ssh-to-age`): the public key to declare on the clusters is given by
-      `wg show ${ifName} public-key` on the node, or computed offline from the SSH private key with
-      `grep -v -e '^-----' <key> | base64 -d | tail -c +162 | head -c 32 | openssl dgst -sha512 -binary | head -c 32 | base64 | wg pubkey`.
+      it for the same clusters (one DNS record each): each has its own tunnel `address`. The private key of the tunnel is derived from the SSH host
+      key of the node (`sshKeyFile`) and its hostname: the first 32 bytes of the SHA-512 of the ed25519 seed followed by the hostname, so
+      the nodes that share an SSH host key (a group) still have their own key (a cluster peers by the public key). The public key to
+      declare on the clusters is given by `wg show ${ifName} public-key` on the node, or computed offline from the SSH private key with
+      `{ grep -v -e '^-----' <key> | base64 -d | tail -c +162 | head -c 32; printf %s <hostname>; } | openssl dgst -sha512 -binary | head -c 32 | base64 | wg pubkey`.
 
       This is only the service: the network, the firewall (it has to be enabled, the module opens its ports) and the disk of the node are
       the business of the host, see the role `edge` for a plain VPS. The ports 80 and 443 must be free (not the ones of a Gateway running
@@ -378,7 +379,7 @@ in
     };
 
     # an OpenSSH ed25519 key file has a fixed layout (no passphrase): the 32 bytes of the seed are at the offset 161 of the decoded body. The
-    # X25519 key is the first 32 bytes of the SHA-512 of the seed (WireGuard clamps it itself)
+    # X25519 key is the first 32 bytes of the SHA-512 of the seed and the hostname (WireGuard clamps it itself)
     systemd.services."wireguard-${ifName}-key" = {
       description = "WireGuard key of ${ifName} from the SSH host key";
       before = [ "wireguard-${ifName}.service" ];
@@ -391,7 +392,9 @@ in
       script = ''
         umask 077
         mkdir -p "$(dirname ${wgKeyFile})"
-        grep -v -e '^-----' ${lib.escapeShellArg cfg.sshKeyFile} | base64 -d | tail -c +162 | head -c 32 \
+        # the hostname makes the key of each node unique, also when nodes share the SSH host key (a group)
+        { grep -v -e '^-----' ${lib.escapeShellArg cfg.sshKeyFile} | base64 -d | tail -c +162 | head -c 32
+          printf '%s' ${lib.escapeShellArg config.networking.hostName}; } \
           | openssl dgst -sha512 -binary | head -c 32 | base64 > ${wgKeyFile}
         [ "$(wc -c < ${wgKeyFile})" -eq 45 ]
       '';
