@@ -727,6 +727,18 @@ spec:
       name: RetryOnFailure
       retryInterval: 5m
   interval: 10m
+  postRenderers:
+  - kustomize:
+      patches:
+      - patch: |-
+          - op: add
+            path: /spec/template/spec/containers/0/livenessProbe/timeoutSeconds
+            value: 5
+          - op: add
+            path: /spec/template/spec/containers/0/livenessProbe/failureThreshold
+            value: 6
+        target:
+          kind: Deployment
   timeout: 10m
   upgrade:
     cleanupOnFail: true
