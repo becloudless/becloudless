@@ -206,7 +206,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-2f3a616e
+            name: vpa-generate-a3b1d656
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -528,7 +528,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-2f3a616e
+            name: vpa-generate-a3b1d656
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1703,7 +1703,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-2f3a616e
+            name: vpa-generate-a3b1d656
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits
@@ -1760,7 +1760,7 @@ spec:
       kyvernoClusterPolicies:
         vpa-generate:
           failurePolicy: Ignore
-          fullNameOverride: vpa-generate-2f3a616e
+          fullNameOverride: vpa-generate-a3b1d656
           rules:
           - context:
             - apiCall:
@@ -1783,8 +1783,9 @@ spec:
                   resourcePolicy:
                     containerPolicies:
                     - containerName: '*'
-                      controlledResources: '{{"{{"}} (horizontalPodAutoscalerCount
-                        > `0` && ''memory'' || ''cpu,memory'') | split(@, '','') {{"}}"}}'
+                      controlledResources: '{{"{{"}} (request.object.metadata.annotations."vpa.bcl.tf/controlled-resources"
+                        || (horizontalPodAutoscalerCount > `0` && ''memory'' || ''cpu,memory''))
+                        | split(@, '','') {{"}}"}}'
                       controlledValues: RequestsAndLimits
                       maxAllowed:
                         memory: '{{"{{"}} request.object.metadata.annotations."vpa.bcl.tf/max-memory"
@@ -2015,7 +2016,7 @@ spec:
             namespace: default
         kyvernoClusterPolicies:
           vpa-generate:
-            name: vpa-generate-2f3a616e
+            name: vpa-generate-a3b1d656
             namespace: default
           vpa-pod-limits:
             name: vpa-pod-limits

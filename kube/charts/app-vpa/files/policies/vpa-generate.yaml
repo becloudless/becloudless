@@ -10,6 +10,9 @@
 #  - `vpa.bcl.tf/update-mode`: the `updateMode` of the VPA (`Off` to only recommend, `Initial` to size the pods when they are created,
 #    `InPlace`, `InPlaceOrRecreate`, `Recreate`), `InPlaceOrRecreate` (`InPlace` for a DaemonSet) by default;
 #  - `vpa.bcl.tf/skip: "true"`: no VPA, e.g. a chart that ships its own for the workload (a workload must not have two);
+#  - `vpa.bcl.tf/controlled-resources`: the resources the VPA sizes (`memory`, `cpu`, `cpu,memory`), `cpu,memory` by default (`memory` with an
+#    HPA). `memory` keeps the CPU request of the chart, for a workload whose CPU usage is mostly a long startup (the load of a database):
+#    the recommendation follows those peaks and the pod no longer fits on a small node;
 #  - `vpa.bcl.tf/min-memory`: the smallest memory request of its containers (`minAllowed`), for a workload whose usage does not show
 #    what it needs: the memory limit is 1.5 times the request, and a process whose files (its binary, a cache) do not fit under it is
 #    slowed down by their eviction and fails its probes, without an OOM kill to raise the recommendation;
@@ -70,7 +73,7 @@ rules:
             containerPolicies:
               - containerName: "*"
                 controlledValues: __VPA_CONTROLLED_VALUES__
-                controlledResources: "{{ (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory') | split(@, ',') }}"
+                controlledResources: "{{ (request.object.metadata.annotations.\"vpa.bcl.tf/controlled-resources\" || (horizontalPodAutoscalerCount > `0` && 'memory' || 'cpu,memory')) | split(@, ',') }}"
                 minAllowed:
                   memory: "{{ request.object.metadata.annotations.\"vpa.bcl.tf/min-memory\" || '0' }}"
                 maxAllowed:
