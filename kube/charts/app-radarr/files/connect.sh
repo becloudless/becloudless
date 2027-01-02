@@ -68,7 +68,10 @@ naming() {
 # The release of a single file is often named without a year, a quality or a language (`BASIC INSTINCT_remux.mkv`): Radarr can not parse the
 # name and blocks the import (`Unable to parse file`), although it grabbed the release for a movie and knows its quality and languages (the
 # ones of the queue item). Those downloads are imported by a manual import of the files of the download, with the movie, the quality and the
-# languages of the grab, and the id of the download (the item of the queue and the torrent are handled as for any import). The mode `auto` is
+# languages of the grab, and the id of the download (the item of the queue and the torrent are handled as for any import). The same for a
+# release grabbed for a movie picked by its id (interactive search, a request), whose name gives another movie or none: Radarr 7 blocks it
+# (`Found matching movie via grab history, but release was matched to movie by ID. Manual Import required.`, a French title for example).
+# Not imported, a download is never removed by `free-space` of app-qbittorrent and fills the downloads. The mode `auto` is
 # the one of the download client: a copy, the torrent keeps seeding. A download is tried once by start of the container (a failed import of a
 # file of 70 GB is not tried again every minute).
 tried=
@@ -88,7 +91,7 @@ unparsed() {
     id=$(call POST /command "$(jq -nc --argjson f "$files" '{name: "ManualImport", importMode: "auto", files: $f}')" | jq -r .id) || continue
     until [[ "$(call GET "/command/$id" | jq -r .status)" =~ ^(completed|failed|aborted|cancelled|orphaned)$ ]]; do sleep 5; done
     echo "unparsed $title: $(call GET "/command/$id" | jq -r '"\(.status) \(.result)"')"
-  done < <(jq -c '.records[] | select(.movieId != null and .downloadId != null and any(.statusMessages[]?.messages[]?; . == "Unable to parse file")) | {title, movieId, downloadId, quality, languages}' <<< "$queue")
+  done < <(jq -c '.records[] | select(.movieId != null and .downloadId != null and any(.statusMessages[]?.messages[]?; . == "Unable to parse file" or endswith("matched to movie by ID. Manual Import required."))) | {title, movieId, downloadId, quality, languages}' <<< "$queue")
 }
 
 # the root folders, the download client and the naming are checked every 10 minutes (every 30 seconds until they are set), the queue every minute,
