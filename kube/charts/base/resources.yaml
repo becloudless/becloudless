@@ -211,17 +211,17 @@ resources:
     kind: NetworkPolicy
   - name: gateways
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
       crdVersion: v1
   - name: gatewayClasses
     clusterScoped: true
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
       crdVersion: v1
   - name: httpRoutes
     sourceCRD:
       # experimental channel for the ExternalAuth filter (forward auth), keep in sync with app-gateway-api
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/experimental/gateway.networking.k8s.io_httproutes.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/experimental/gateway.networking.k8s.io_httproutes.yaml
       crdVersion: v1
     mutations:
       refs:
@@ -229,30 +229,30 @@ resources:
         rules.backendRefs.name: {kinds: [services], as: name}
   - name: listenerSets
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_listenersets.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_listenersets.yaml
       crdVersion: v1
     mutations:
       refs:
         listeners.tls.certificateRefs.name: {kinds: *secretKinds, as: secretName}
   - name: grpcRoutes
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
       crdVersion: v1
   - name: referenceGrants
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
       crdVersion: v1beta1
   - name: tcpRoutes
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_tcproutes.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_tcproutes.yaml
       crdVersion: v1
   - name: tlsRoutes
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_tlsroutes.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_tlsroutes.yaml
       crdVersion: v1
   - name: udpRoutes
     sourceCRD:
-      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.6.1/config/crd/standard/gateway.networking.k8s.io_udproutes.yaml
+      url: https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.1/config/crd/standard/gateway.networking.k8s.io_udproutes.yaml
       crdVersion: v1
   - name: storageClasses
     clusterScoped: true
