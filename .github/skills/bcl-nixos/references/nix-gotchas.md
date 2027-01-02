@@ -31,6 +31,10 @@ Symptoms: `error parsing derivation '/nix/store/..drv': file is empty (possible 
 
 `self.pkgs.<system>` is resolved from the outer flake's fixpoint, not from the `mkFlake` that built the host. `bclOverrides` must merge each override's own `pkgs` into the wrapper output or overlays only present in the override input are invisible ("<pkg> cannot be found in pkgs"). The fix lives in the `mkFlake` wrapper, so it only helps consumers whose `bcl` input (not just the override input) points at code that has it.
 
+## Every flake input is fetched by every host
+
+snowfall `mkLib` reads `lib` of every user input (`get-libs`: `value.lib or null`), which fetches it, even when only some hosts' modules use it. A private input that some hosts' deploy keys cannot read fails the `--git` deploy and the auto-upgrade of those hosts (`Failed to fetch git repository`), with a trace ending at `root.result` of `call-flake.nix`. Keep a flake's inputs readable by all its hosts: copy what a few hosts need from another private repository into this one instead of adding it as an input.
+
 ## Misc
 
 - `systemd` scripts written in nix: `path = [ pkgs.x ];` puts tools on PATH; a `script` with a `for` over `/dev/cpu/[0-9]*` and `$(( 0x$v & ~1 ))` works in `sh`.

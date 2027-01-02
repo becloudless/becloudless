@@ -52,3 +52,10 @@ Measurement tools without installing anything: `nix shell nixpkgs#linuxPackages.
 ## Boot
 
 - Stall before the login manager with Plymouth: see [bcl-nixos](../bcl-nixos/SKILL.md) (boot patterns). Capture `systemctl list-jobs` and `systemd-analyze blame` on the stuck machine before rebooting; for the next boot add `systemd.log_level=debug`.
+
+## /nix full, `nix-collect-garbage` frees nothing
+
+A build fails for space (ex the ISO: `xorriso : FAILURE : Image size ... exceeds free space on media`) and the gc does not help: the space is not in dead store paths. Look before deleting:
+
+- `sudo du -xsh /nix/*` and `sudo du -xh --max-depth=3 /nix/var | sort -rh | head`: on a server the containerd of a kubelet node (`/nix/var/containers/<node>/var-lib-containerd`, `bcl.serverContainerKubeletNode`) shares the disk with the store. Its image GC thresholds are near 100% (the usage of the store counts), unused images are dropped by age (`imageMaximumGCAge`), right away with `docker exec <node> crictl rmi --prune` (set `CONTAINER_RUNTIME_ENDPOINT`/`IMAGE_SERVICE_ENDPOINT` to `unix:///run/containerd/containerd.sock`).
+- `nix-store -q --roots <path>` on the big paths: an install ISO stays alive while a VM started with it runs (`/proc/<qemu pid>/fd`, the domain opens the target of `bcl.vm.defaultIso`'s link at start) and through `/run/booted-system` until the reboot. Neither is freed by the gc; the old system generations are (`sudo nix-collect-garbage -d`).

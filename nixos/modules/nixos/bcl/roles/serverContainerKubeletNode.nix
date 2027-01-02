@@ -126,6 +126,9 @@ let
     volumeStatsAggPeriod: "0"
     imageGCHighThresholdPercent: 99
     imageGCLowThresholdPercent: 97
+    # the images share the disk of the host (/nix, with the store): the thresholds above almost never trigger, drop the unused
+    # images by age instead, or the old versions of every image pile up until the host cannot build anymore.
+    imageMaximumGCAge: 168h
     clusterDNS:
     ${lib.concatMapStringsSep "\n" (ns: "- ${ns}") kn.clusterDNS}
     clusterDomain: cluster.local
@@ -260,6 +263,7 @@ let
         volumeStatsAggPeriod: "0"
         imageGCHighThresholdPercent: 99
         imageGCLowThresholdPercent: 97
+        imageMaximumGCAge: 168h # see the worker config
         clusterDNS:
         ${lib.concatMapStringsSep "\n" (ns: "- ${ns}") kn.clusterDNS}
         featureGates:
