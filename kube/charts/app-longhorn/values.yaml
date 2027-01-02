@@ -43,6 +43,29 @@ volumeReplicas:
   longhorn-db: 2
   longhorn-files: 2
 
+# The backups. A Longhorn volume is in the recurring job groups of its labels `recurring-job-group.longhorn.io/<group>: enabled`, and in
+# the group `default` when it has no recurring job label at all. The `longhornRecurringJobs` of `longhorn-post` define the groups:
+#  - `default`: a backup every day, the last 2 kept (the logs, the metrics, the caches, the configurations: losing a few days is fine);
+#  - `history`: a backup every day (the last 7 kept), every week (the last 4) and every month (the last 6), for the data of the users.
+#    The backups are incremental and share their blocks in the backup target: a weekly or monthly backup only costs the blocks that the
+#    dailies already deleted, so the history costs about the data changed over 6 months, not 17 times the size of the volumes;
+#  - `none`: no backup (the data can be recreated, or is not worth it).
+# All of them get the weekly snapshot `weekly-base`, for the fast rebuild of the replicas after a reboot: a replica that comes back is
+# only compared to the healthy one for the snapshots whose checksums differ or are missing. Removing a snapshot folds its child into it
+# and drops its checksum, so with only the daily backup snapshots the oldest one, that holds nearly all the data, lost its checksum every
+# day and was compared in full (hours for a big volume). `weekly-base` (Sunday, an hour before the backups) becomes the oldest snapshot
+# on Sunday and is not touched for the week; the setting `snapshot-data-integrity-cronjob` computes its checksum on Sunday after the
+# backups. It holds the data overwritten during the week: up to a week of changes more on the disks.
+#
+# The CronJob `volume-replicas` also puts the volumes in their group (second container, `files/volume-groups.sh`): `volumeBackupGroups`
+# maps the name of a volume, `<namespace>/<pvc>`, `<namespace>/*` or a StorageClass (in this order of priority) to the group of its
+# volumes. The group labels of a matching volume are replaced by the one of its group; the volumes that match nothing are not touched
+# (`default`, unless they were labeled by hand). A group that no recurring job uses is refused (a typo would silently stop the backups
+# of its volumes). An event `VolumeBackupGroupChanged` is created on the `Volume`. A PVC with the label
+# `recurring-job.longhorn.io/source: enabled` makes Longhorn copy its recurring job labels to the volume: do not use both on a volume.
+# ex: `volumeBackupGroups: {seafile/*: history, prometheus/*: none, pvc-1234abcd-...: history}`
+volumeBackupGroups: {}
+
 resources:
 
   fluxHelmRepositories:
@@ -491,6 +514,7 @@ resources:
           namespace: external-snapshotter
       values:
         resources:
+          # the groups and their jobs: see `volumeBackupGroups`
           longhornRecurringJobs:
             daily-backups:
               cron: 0 4 * * * # Daily at 4am
@@ -499,6 +523,38 @@ resources:
                 - default
               retain: 2
               concurrency: 1
+            history-daily:
+              cron: 0 4 * * *
+              task: backup
+              groups:
+                - history
+              retain: 7
+              concurrency: 1
+            history-weekly:
+              cron: 0 5 * * 0 # Sunday, after the dailies
+              task: backup
+              groups:
+                - history
+              retain: 4
+              concurrency: 1
+            history-monthly:
+              cron: 0 6 1 * *
+              task: backup
+              groups:
+                - history
+              retain: 6
+              concurrency: 1
+            # before the backups of Sunday: the removal of the previous base and of the last daily snapshot leaves it as the oldest
+            # snapshot for the week (taken after the backups, it would be folded into the next day)
+            weekly-base:
+              cron: 0 3 * * 0
+              task: snapshot
+              groups:
+                - default
+                - history
+                - none
+              retain: 1
+              concurrency: 2
 
             # The state of Longhorn (https://longhorn.io/docs/1.13.0/advanced-resources/system-backup-restore/backup-longhorn-system/):
             # the volumes, PVs, PVCs, settings, recurring jobs, storage classes, engine images... in a bundle uploaded to the backup
@@ -571,6 +627,12 @@ resources:
               annotations:
                 helm.sh/resource-policy: keep
               value: replica-data
+            # The checksums of the snapshots that have none (the fast rebuild of the replicas needs them), once the snapshots of Sunday
+            # are settled (see `weekly-base`; default every 7 days of the month at midnight): it reads the whole new base of each replica.
+            snapshot-data-integrity-cronjob:
+              annotations:
+                helm.sh/resource-policy: keep
+              value: '{"v1":"0 12 * * 0","v2":"0 12 * * 0"}'
 
           storageClasses:
             # for the databases: 2 replicas, and small backup blocks (2Mi) so that the incremental backups of the
@@ -739,7 +801,7 @@ resources:
                           configMap:
                             name: attachment-repair
 
-    # the number of replicas of the live volumes (see the header), once longhorn is installed
+    # the number of replicas and the backup group of the live volumes (see the header), once longhorn is installed
     longhorn-volume-replicas:
       dependsOn:
         - ref:longhorn
@@ -785,6 +847,11 @@ resources:
                   apiGroups: [ longhorn.io ]
                   resources: [ volumes ]
                   verbs: [ get, list, patch ]
+                # the groups of `volumeBackupGroups` must be used by a recurring job
+                recurringJobs:
+                  apiGroups: [ longhorn.io ]
+                  resources: [ recurringjobs ]
+                  verbs: [ get, list ]
                 events:
                   apiGroups: [ "" ]
                   resources: [ events ]
@@ -829,6 +896,23 @@ resources:
                             HOME: /tmp
                             NAMESPACE: "{{ .Release.Namespace }}"
                             REPLICAS: '{{ toJson .Values.volumeReplicas }}'
+                          securityContext:
+                            capabilities:
+                              drop:
+                                all: ALL
+                          volumeMounts:
+                            script:
+                              name: script
+                              mountPath: /scripts
+                              readOnly: true
+                        groups:
+                          name: groups
+                          image: docker.io/alpine/k8s:1.38.0 # renovate: versioning=loose
+                          command: [ bash, /scripts/volume-groups.sh ]
+                          env:
+                            HOME: /tmp
+                            NAMESPACE: "{{ .Release.Namespace }}"
+                            GROUPS_BY_VOLUME: '{{ toJson .Values.volumeBackupGroups }}'
                           securityContext:
                             capabilities:
                               drop:
