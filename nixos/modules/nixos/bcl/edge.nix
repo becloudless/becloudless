@@ -641,14 +641,17 @@ in
     services.postfix = lib.mkIf cfg.relay.enable {
       enable = true;
       settings.main = {
-        myhostname = cfg.relay.hostname;
+        # the MX of the domains of the destinations are the nodes: a mail between two of them goes through the port 25 of a node, maybe
+        # this one, whose EHLO is `mail.hostname`. Postfix takes an EHLO with its own `myhostname` for a loop and bounces the mail, so it
+        # gets another name (only in its headers), the HELO stays the reverse DNS name
+        myhostname = "relay.${cfg.relay.hostname}";
         inet_interfaces = "loopback-only";
         inet_protocols = "ipv4";
         mydestination = [ ];
         mynetworks = cidrs;
         smtpd_relay_restrictions = "permit_mynetworks, reject";
         smtp_tls_security_level = "may";
-        smtp_helo_name = "$myhostname";
+        smtp_helo_name = cfg.relay.hostname;
       };
       # the smtpd of the master.cf listens on the tunnel address and the port of the relay, not on the port 25 of every address (nginx has
       # it)
