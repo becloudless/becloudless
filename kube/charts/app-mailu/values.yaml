@@ -725,8 +725,10 @@ resources:
           # `edge`): the front takes the last address of the header that is not a pod (recursive), for its logs and the rate limit of the logins.
           # The trusted proxies are the pods (the Gateway, the pods of `edge` that send the PROXY header on the mail ports): the same network as
           # `proxyAuth.whitelist`, which still sees the Gateway (`X-Forwarded-By`).
+          # The header is set by `front.extraEnvVars` (`REAL_IP_HEADER`): the upstream chart fails when `realIpHeader` is set with `proxyProtocol`,
+          # while the front uses the header for the web and the PROXY header for the mail ports.
           realIpFrom: 10.42.0.0/16
-          realIpHeader: X-Forwarded-For
+          realIpHeader: ""
           proxyProtocol:
             pop3: true
             pop3s: true
@@ -749,6 +751,10 @@ resources:
 
           updateStrategy:
             type: Recreate # the volumes are ReadWriteOnce
+
+          extraEnvVars:
+            - name: REAL_IP_HEADER # see `ingress.realIpHeader`
+              value: X-Forwarded-For
 
           # the service `mailu-front-ext` of the mail ports, for `edge` (the PROXY protocol is enabled on the ports it exposes)
           externalService:
@@ -952,7 +958,7 @@ resources:
     #  - the forwards (`forwards`): the account of the id has the forward to the address, with a copy kept in the account, set again at each run (the
     #    account must exist: an id that is not a member of `app_mailu` stops the Job)
     #  - the aliases `postmaster@<domain>` (RFC 5321: the notices of postfix, the delays and bounces) and `abuse@<domain>` (RFC 2142, written to by the
-    #    blocklists), to `postmaster`, set again at each run
+    #    blocklists) of every domain of mailu (the ones added in the web UI too, at the next run), to `postmaster`, set again at each run
     # The Job is named after its revision, the users, the relayed domains, the forwards, its script and its spec (immutable fields, ex: the image bumped by Renovate), or delete it to run
     # it again (a new database).
     mailu-post:

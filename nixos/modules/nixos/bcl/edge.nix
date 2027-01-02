@@ -195,7 +195,8 @@ let
           description = ''
             Names of the mail server of this cluster for the clients (the ports 465 and 993, implicit TLS, shared by the destinations): routed
             by the SNI and forwarded as they are (TLS ends in the cluster) to `tcpPortOffset` + the port, with the PROXY protocol. Same forms
-            as `hostnames`. The ports with STARTTLS (587, 143, 4190) can not be routed: they are `tcpPorts` of a single destination.
+            as `hostnames`. The ports with STARTTLS (587, 143, 4190) can not be routed: they are `tcpPorts` of a single destination. The port 80
+            routes them to the cluster too (the ACME HTTP-01 challenges of its certificate).
           '';
         };
       };
@@ -567,18 +568,18 @@ in
         }
       '';
 
-      # 80: routed by the `Host` (the ACME HTTP-01 challenges of each cluster, its redirections to HTTPS). A name of no destination goes to
-      # the default destination, or is closed without an answer.
+      # 80: routed by the `Host` (the ACME HTTP-01 challenges of each cluster, its redirections to HTTPS), the `mail.hostnames` too (the
+      # certificate of the mail server of the cluster). A name of no destination goes to the default destination, or is closed without an answer.
       appendHttpConfig = ''
         ${lib.concatMapStrings (d: upstreamBlock d "http" d.httpPort) destinations}
         server {
           ${listen 80 " default_server"}
           ${if defaultDestination != null then httpProxy defaultDestination else "return 444;"}
         }
-        ${lib.concatMapStrings (d: lib.optionalString (d.hostnames != [ ]) ''
+        ${lib.concatMapStrings (d: let names = lib.unique (d.hostnames ++ d.mail.hostnames); in lib.optionalString (names != [ ]) ''
           server {
             ${listen 80 ""}
-            server_name ${toString d.hostnames};
+            server_name ${toString names};
             ${httpProxy d}
           }
         '') destinations}

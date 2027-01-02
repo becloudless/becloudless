@@ -48,16 +48,20 @@ printf '%s\n' "$FORWARDS" | while read -r id to; do
     *) echo "unexpected status $code for the forward of $email (is $id a member of app_mailu?)"; exit 1 ;;
   esac
 done
-# postmaster@ (RFC 5321) and abuse@ (RFC 2142) of the domain, to `POSTMASTERS`: set again at each run
+# postmaster@ (RFC 5321) and abuse@ (RFC 2142) of every domain of mailu (the one of the app and the ones added in the web UI), to
+# `POSTMASTERS`: set again at each run
 destination=""
 for to in $POSTMASTERS; do destination="$destination${destination:+,}\"$to\""; done
-for alias in postmaster abuse; do
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/alias/$alias@$DOMAIN")
-  case "$code" in
-    200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
-           -d "{\"destination\":[$destination]}" "$api/alias/$alias@$DOMAIN" ;;
-    404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
-           -d "{\"email\":\"$alias@$DOMAIN\",\"destination\":[$destination],\"comment\":\"postmaster\"}" "$api/alias" ;;
-    *) echo "unexpected status $code for the alias $alias@$DOMAIN"; exit 1 ;;
-  esac
+domains=$(curl -fsS -H "$auth" "$api/domain" | grep -o '"name": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+for domain in $domains; do
+  for alias in postmaster abuse; do
+    code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/alias/$alias@$domain")
+    case "$code" in
+      200) curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' \
+             -d "{\"destination\":[$destination]}" "$api/alias/$alias@$domain" ;;
+      404) curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' \
+             -d "{\"email\":\"$alias@$domain\",\"destination\":[$destination],\"comment\":\"postmaster\"}" "$api/alias" ;;
+      *) echo "unexpected status $code for the alias $alias@$domain"; exit 1 ;;
+    esac
+  done
 done
