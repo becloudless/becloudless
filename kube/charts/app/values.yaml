@@ -18,6 +18,12 @@ app:
   # list the others (homer)
   enabledApps: []
 
+  # The scale of the apps, in two tiers (see `templates/features/_scaling.tpl`): `standard` for most of the apps, `critical` for the pods
+  # every app or the recovery of the cluster depends on (edge, authelia, lldap, coredns, the admission controller of kyverno). Each tier
+  # has `replicas` (the stateless parts) and `dbReplicas` (the instances of the databases). What is not set is computed from `nodes`, the
+  # number of nodes that run the workloads: `standard` 1 and 1, `critical` min(nodes, 3) and min(nodes, 2).
+  # ex: `scaling: {nodes: 1}` for a single node cluster
   scaling:
-    replicas: 2
-    dbReplicas: 2
+    nodes: 3
+    standard: {}
+    critical: {}

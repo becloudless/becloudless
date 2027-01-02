@@ -5,7 +5,7 @@
 #  - `edge-tunnel` (StatefulSet, `tunnel.replicas` replicas): the WireGuard tunnel to every edge node, one address and one key for each
 #    replica. What comes from the tunnel is forwarded (DNAT in the pod) to the Service `edge-proxy`, the relay of the outgoing mails and the SOCKS5
 #    proxy of `egress` are here too (they leave by the tunnel);
-#  - `edge` (Deployment, `app.scaling.replicas`): the nginx proxy, behind the LoadBalancer of the LAN (`loadBalancerIP`) and `edge-proxy`.
+#  - `edge` (Deployment, `app.scaling.critical.replicas`): the nginx proxy, behind the LoadBalancer of the LAN (`loadBalancerIP`) and `edge-proxy`.
 #
 #   client -> edge node (nginx: 443 by the SNI, PROXY header) -> WireGuard tunnel -> edge-tunnel -> edge (nginx, 8443) -> Gateway `shared` of the cluster
 #   client -> edge node (nginx: 80 by the Host, `X-Forwarded-For`) -> tunnel -> edge-tunnel -> edge (9080) -> Gateway `shared` (ACME HTTP-01, redirections)
@@ -350,9 +350,18 @@ resources:
 
           deployments:
             edge:
-              replicas: "{{ .Values.app.scaling.replicas }}"
+              replicas: "{{ .Values.app.scaling.critical.replicas }}" # every request of the cluster goes through it
               template:
                 spec:
+                  # on different nodes when there are enough: a node that goes down takes one proxy only
+                  topologySpreadConstraints:
+                    - maxSkew: 1
+                      topologyKey: kubernetes.io/hostname
+                      whenUnsatisfiable: ScheduleAnyway
+                      labelSelector:
+                        matchLabels:
+                          app.kubernetes.io/instance: edge
+                          app.kubernetes.io/component: edge
                   containers:
                     nginx:
                       name: nginx
@@ -385,6 +394,21 @@ resources:
                       name: config
                       configMap:
                         name: ref:config
+
+          # a drain (kured) never stops all the proxies, nor all the tunnels, at once
+          podDisruptionBudgets:
+            edge:
+              maxUnavailable: 1
+              selector:
+                matchLabels:
+                  app.kubernetes.io/instance: edge
+                  app.kubernetes.io/component: edge
+            edge-tunnel:
+              maxUnavailable: 1
+              selector:
+                matchLabels:
+                  app.kubernetes.io/instance: edge
+                  app.kubernetes.io/component: edge-tunnel
 
           services:
             edge:

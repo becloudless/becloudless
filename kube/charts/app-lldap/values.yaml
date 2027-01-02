@@ -146,7 +146,7 @@ resources:
         - name: app-longhorn
           namespace: longhorn-system
       values:
-        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        instances: "{{ .Values.app.scaling.critical.dbReplicas }}"
         clientCertAuth: true
         clients:
           lldap:
@@ -317,9 +317,18 @@ resources:
 
           deployments:
             lldap:
-              replicas: "{{ .Values.app.scaling.replicas }}"
+              replicas: "{{ .Values.app.scaling.critical.replicas }}" # the logins of authelia check the users here
               template:
                 spec:
+                  # on different nodes when there are enough: a node that goes down takes one replica only
+                  topologySpreadConstraints:
+                    - maxSkew: 1
+                      topologyKey: kubernetes.io/hostname
+                      whenUnsatisfiable: ScheduleAnyway
+                      labelSelector:
+                        matchLabels:
+                          app.kubernetes.io/instance: lldap
+                          app.kubernetes.io/component: lldap
                   securityContext:
                     runAsUser: 1000
                     runAsGroup: 1000
@@ -378,6 +387,15 @@ resources:
                       name: dbcert
                       secret:
                         secretName: lldap-postgresql-app-tls
+
+          # a drain (kured) never stops all the replicas at once
+          podDisruptionBudgets:
+            lldap:
+              maxUnavailable: 1
+              selector:
+                matchLabels:
+                  app.kubernetes.io/instance: lldap
+                  app.kubernetes.io/component: lldap
 
           services:
             lldap:

@@ -82,9 +82,11 @@ spec:
     k8sAppLabelOverride: kube-dns
     livenessProbe:
       initialDelaySeconds: 0
+    podDisruptionBudget:
+      maxUnavailable: 1
     readinessProbe:
       initialDelaySeconds: 0
-    replicaCount: 2
+    replicaCount: 3
     servers:
     - plugins:
       - name: errors
@@ -124,6 +126,13 @@ spec:
     - effect: NoSchedule
       key: node-role.kubernetes.io/control-plane
       operator: Exists
+    topologySpreadConstraints:
+    - labelSelector:
+        matchLabels:
+          k8s-app: kube-dns
+      maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
 ---
 # Source: app-coredns/templates/loader.yaml
 apiVersion: source.toolkit.fluxcd.io/v1

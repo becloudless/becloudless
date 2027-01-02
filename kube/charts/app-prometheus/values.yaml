@@ -359,7 +359,7 @@ resources:
             podAntiAffinity: hard
             externalUrl: https://alertmanager.{{ .Values.app.domain }}
             # over 1, the pods form a cluster (port 9094, see the network policy) that shares the silences and sends a notification once
-            replicas: "{{ .Values.app.scaling.replicas }}"
+            replicas: "{{ .Values.app.scaling.standard.replicas }}"
             # the password of ntfy, mounted in /etc/alertmanager/secrets/alertmanager-ntfy (copied by `prometheus-pre`)
             secrets:
               - alertmanager-ntfy
@@ -581,7 +581,7 @@ resources:
           prometheusSpec:
             podAntiAffinity: hard
             # each replica scrapes everything and has its own volume; the alerts are the same without the label `replica` (see below)
-            replicas: "{{ .Values.app.scaling.replicas }}"
+            replicas: "{{ .Values.app.scaling.standard.replicas }}"
             externalUrl: https://prometheus.{{ .Values.app.domain }}/
             scrapeInterval: 30s
             evaluationInterval: 30s

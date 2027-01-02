@@ -253,7 +253,7 @@ resources:
               path: /spec/template/spec/containers/0/args/-
               value: --helm-index-max-size=102428800
 
-        # The controllers that elect a leader run `app.scaling.replicas` pods: one reconciles, the others take over when it is gone.
+        # The controllers that elect a leader run `app.scaling.standard.replicas` pods: one reconciles, the others take over when it is gone.
         # It is availability, not throughput (see `--concurrent`). Their readiness probe (`/readyz`) does not wait for the lease, so the
         # standby pods are Ready.
         # TODO source-controller and source-watcher: a standby could rebuild its own artifacts when it becomes the leader (as a restart
@@ -268,7 +268,7 @@ resources:
           patch: |
             - op: replace
               path: /spec/replicas
-              value: {{ .Values.app.scaling.replicas }}
+              value: {{ .Values.app.scaling.standard.replicas }}
 
         kustomizeControllerConcurrent:
           target:

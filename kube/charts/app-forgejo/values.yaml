@@ -102,7 +102,7 @@ resources:
 
     forgejo-postgresql:
       values:
-        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        instances: "{{ .Values.app.scaling.standard.dbReplicas }}"
         clients:
           forgejo:
             matchLabels: {app.kubernetes.io/name: forgejo}
@@ -277,7 +277,7 @@ resources:
 
           deployments:
             ssh-tls:
-              replicas: "{{ .Values.app.scaling.replicas }}"
+              replicas: "{{ .Values.app.scaling.standard.replicas }}"
               template:
                 spec:
                   securityContext:

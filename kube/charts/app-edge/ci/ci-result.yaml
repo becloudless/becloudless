@@ -157,6 +157,13 @@ spec:
               app.kubernetes.io/instance: edge
             name: edge
             namespace: default
+        podDisruptionBudgets:
+          edge:
+            name: edge
+            namespace: default
+          edge-tunnel:
+            name: edge-tunnel
+            namespace: default
         services:
           edge:
             name: edge
@@ -312,7 +319,7 @@ spec:
               done
       deployments:
         edge:
-          replicas: 2
+          replicas: 3
           template:
             spec:
               containers:
@@ -344,11 +351,32 @@ spec:
                       mountPath: /config
                       name: config
                       readOnly: true
+              topologySpreadConstraints:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: edge
+                    app.kubernetes.io/instance: edge
+                maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: ScheduleAnyway
               volumes:
                 config:
                   configMap:
                     name: ref:config
                   name: config
+      podDisruptionBudgets:
+        edge:
+          maxUnavailable: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/component: edge
+              app.kubernetes.io/instance: edge
+        edge-tunnel:
+          maxUnavailable: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/component: edge-tunnel
+              app.kubernetes.io/instance: edge
       services:
         edge:
           externalTrafficPolicy: Local

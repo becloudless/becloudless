@@ -31,17 +31,46 @@
         },
         "scaling": {
           "additionalProperties": false,
-          "description": "The scale of the apps. Used in the values of the app charts as `\"{{ .Values.app.scaling.replicas }}\"`, which is replaced by an integer.",
+          "description": "The scale of the apps, in two tiers. Used in the values of the app charts as `\"{{ .Values.app.scaling.<tier>.replicas }}\"`, which is replaced by an integer. The values not set are computed from `nodes`.",
           "properties": {
-            "dbReplicas": {
-              "description": "The number of instances of the databases (the `instances` of the postgresql chart).",
+            "critical": {
+              "additionalProperties": false,
+              "description": "The pods every app or the recovery of the cluster depends on (the entry point, the authentication, the DNS, the admission webhooks that fail closed). Default: `replicas` min(nodes, 3), `dbReplicas` min(nodes, 2).",
+              "properties": {
+                "dbReplicas": {
+                  "description": "The number of instances of the databases (the `instances` of the postgresql chart).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "replicas": {
+                  "description": "The number of replicas of the stateless parts (the pods that have no volume and no state of their own).",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "nodes": {
+              "description": "The number of nodes that run the workloads, the defaults of the tiers are computed from it.",
               "minimum": 1,
               "type": "integer"
             },
-            "replicas": {
-              "description": "The number of replicas of the stateless parts (the pods that have no volume and no state of their own).",
-              "minimum": 1,
-              "type": "integer"
+            "standard": {
+              "additionalProperties": false,
+              "description": "Most of the apps. Default: `replicas` 1, `dbReplicas` 1.",
+              "properties": {
+                "dbReplicas": {
+                  "description": "The number of instances of the databases (the `instances` of the postgresql chart).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "replicas": {
+                  "description": "The number of replicas of the stateless parts (the pods that have no volume and no state of their own).",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
             }
           },
           "type": "object"

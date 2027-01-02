@@ -131,23 +131,27 @@ spec:
       retryInterval: 5m
   values:
     admissionController:
-      replicas: 2
+      podDisruptionBudget:
+        enabled: true
+        maxUnavailable: 1
+        minAvailable: 0
+      replicas: 3
     backgroundController:
-      replicas: 2
+      replicas: 1
       resources:
         limits:
           memory: 384Mi
         requests:
           memory: 192Mi
     cleanupController:
-      replicas: 2
+      replicas: 1
       resources:
         limits:
           memory: 256Mi
         requests:
           memory: 128Mi
     reportsController:
-      replicas: 2
+      replicas: 1
       resources:
         limits:
           memory: 384Mi

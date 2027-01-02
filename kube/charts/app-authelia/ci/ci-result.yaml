@@ -957,7 +957,7 @@ spec:
           name: secret-authelia-oidc-vikunja
           readOnly: true
       kind: Deployment
-      replicas: 2
+      replicas: 3
       securityContext:
         container:
           allowPrivilegeEscalation: false
@@ -971,6 +971,19 @@ spec:
           runAsUser: 2000
           seccompProfile:
             type: RuntimeDefault
+      selectors:
+        affinity:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+            - podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: authelia
+                topologyKey: kubernetes.io/hostname
+              weight: 100
+    podDisruptionBudget:
+      enabled: true
+      maxUnavailable: 1
     secret:
       additionalSecrets:
         authelia-generated: {}

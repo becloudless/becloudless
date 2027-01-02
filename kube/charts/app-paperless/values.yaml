@@ -72,7 +72,7 @@ resources:
     paperless-postgresql:
       values:
         storageSize: 5Gi
-        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        instances: "{{ .Values.app.scaling.standard.dbReplicas }}"
         clients:
           paperless:
             matchLabels: {app.kubernetes.io/instance: paperless, app.kubernetes.io/component: paperless}
@@ -235,7 +235,7 @@ resources:
                         claimName: ref:paperless-data
 
             tika:
-              replicas: "{{ .Values.app.scaling.replicas }}"
+              replicas: "{{ .Values.app.scaling.standard.replicas }}"
               template:
                 spec:
                   containers:
@@ -256,7 +256,7 @@ resources:
                             all: ALL
 
             gotenberg:
-              replicas: "{{ .Values.app.scaling.replicas }}"
+              replicas: "{{ .Values.app.scaling.standard.replicas }}"
               template:
                 spec:
                   containers:

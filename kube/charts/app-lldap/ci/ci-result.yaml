@@ -152,6 +152,10 @@ spec:
               app.kubernetes.io/instance: lldap
             name: lldap
             namespace: default
+        podDisruptionBudgets:
+          lldap:
+            name: lldap
+            namespace: default
         services:
           lldap:
             name: lldap
@@ -293,7 +297,7 @@ spec:
               cert_file="/cert/tls.crt"
       deployments:
         lldap:
-          replicas: 2
+          replicas: 3
           template:
             spec:
               containers:
@@ -341,6 +345,14 @@ spec:
               securityContext:
                 runAsGroup: 1000
                 runAsUser: 1000
+              topologySpreadConstraints:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: lldap
+                    app.kubernetes.io/instance: lldap
+                maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: ScheduleAnyway
               volumes:
                 cert:
                   name: cert
@@ -354,6 +366,13 @@ spec:
                   name: dbcert
                   secret:
                     secretName: lldap-postgresql-app-tls
+      podDisruptionBudgets:
+        lldap:
+          maxUnavailable: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/component: lldap
+              app.kubernetes.io/instance: lldap
       services:
         lldap:
           ports:
@@ -416,6 +435,10 @@ spec:
             labels:
               app.kubernetes.io/component: lldap
               app.kubernetes.io/instance: lldap
+            name: lldap
+            namespace: default
+        podDisruptionBudgets:
+          lldap:
             name: lldap
             namespace: default
         services:
@@ -682,6 +705,10 @@ spec:
             labels:
               app.kubernetes.io/component: lldap
               app.kubernetes.io/instance: lldap
+            name: lldap
+            namespace: default
+        podDisruptionBudgets:
+          lldap:
             name: lldap
             namespace: default
         services:
@@ -1067,6 +1094,10 @@ spec:
               app.kubernetes.io/instance: lldap
             name: lldap
             namespace: default
+        podDisruptionBudgets:
+          lldap:
+            name: lldap
+            namespace: default
         services:
           lldap:
             name: lldap
@@ -1366,6 +1397,10 @@ spec:
             labels:
               app.kubernetes.io/component: lldap
               app.kubernetes.io/instance: lldap
+            name: lldap
+            namespace: default
+        podDisruptionBudgets:
+          lldap:
             name: lldap
             namespace: default
         services:

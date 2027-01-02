@@ -48,17 +48,46 @@
         },
         "scaling": {
           "additionalProperties": false,
-          "description": "The scale of the apps, shared as `app.scaling`.",
+          "description": "The scale of the apps, shared as `app.scaling` (see the `app` chart): the tiers `standard` and `critical`, computed from `nodes` when not set.",
           "properties": {
-            "dbReplicas": {
-              "description": "The number of instances of the databases.",
+            "critical": {
+              "additionalProperties": false,
+              "description": "The pods every app or the recovery of the cluster depends on. Default: `replicas` min(nodes, 3), `dbReplicas` min(nodes, 2).",
+              "properties": {
+                "dbReplicas": {
+                  "description": "The number of instances of the databases.",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "replicas": {
+                  "description": "The number of replicas of the stateless parts.",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "nodes": {
+              "description": "The number of nodes that run the workloads (default 3).",
               "minimum": 1,
               "type": "integer"
             },
-            "replicas": {
-              "description": "The number of replicas of the stateless parts.",
-              "minimum": 1,
-              "type": "integer"
+            "standard": {
+              "additionalProperties": false,
+              "description": "Most of the apps. Default: `replicas` 1, `dbReplicas` 1.",
+              "properties": {
+                "dbReplicas": {
+                  "description": "The number of instances of the databases.",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "replicas": {
+                  "description": "The number of replicas of the stateless parts.",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
             }
           },
           "type": [

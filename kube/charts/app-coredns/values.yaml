@@ -52,8 +52,18 @@ resources:
         image:
           repository: mirror.gcr.io/coredns/coredns
           tag: 1.15.0
-        replicaCount: "{{ .Values.app.scaling.replicas }}"
+        replicaCount: "{{ .Values.app.scaling.critical.replicas }}" # the DNS of every pod
         k8sAppLabelOverride: kube-dns
+        # a drain (kured) never stops all the replicas at once, and they are on different nodes when there are enough
+        podDisruptionBudget:
+          maxUnavailable: 1
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                k8s-app: kube-dns
         serviceAccount:
           create: true
         service:

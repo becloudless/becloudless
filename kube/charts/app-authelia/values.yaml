@@ -44,7 +44,7 @@ resources:
   fluxHelmReleases:
     authelia-postgresql:
       values:
-        instances: "{{ .Values.app.scaling.dbReplicas }}"
+        instances: "{{ .Values.app.scaling.critical.dbReplicas }}"
         clients:
           authelia:
             matchLabels: {app.kubernetes.io/name: authelia}
@@ -277,9 +277,26 @@ resources:
         ingress:
           enabled: false # Gateway instead
 
+        # a drain (kured) never stops all the replicas at once
+        podDisruptionBudget:
+          enabled: true
+          maxUnavailable: 1
+
+        # every route behind the forward auth goes through it; the sessions are in valkey, shared by the replicas
         pod:
           kind: Deployment
-          replicas: "{{ .Values.app.scaling.replicas }}"
+          replicas: "{{ .Values.app.scaling.critical.replicas }}"
+          # on different nodes when there are enough: a node that goes down takes one replica only
+          selectors:
+            affinity:
+              podAntiAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 100
+                    podAffinityTerm:
+                      topologyKey: kubernetes.io/hostname
+                      labelSelector:
+                        matchLabels:
+                          app.kubernetes.io/name: authelia
           env:
             - name: TZ
               value: Europe/Paris
