@@ -100,8 +100,10 @@ resources:
               groups:
                 - name: longhorn
                   rules:
+                    # The metric is one series per `state` label (unknown, healthy, degraded, faulted) valued 1 for the current state, not an
+                    # enum: `== 2` never matched and kured rebooted the next node while the volumes were still rebuilding.
                     - alert: LonghornVolumeDegraded # a replica is missing or rebuilding
-                      expr: max by (volume) (longhorn_volume_robustness == 2)
+                      expr: max by (volume) (longhorn_volume_robustness{state="degraded"} == 1)
                       for: 1m
                       labels:
                         severity: warning
